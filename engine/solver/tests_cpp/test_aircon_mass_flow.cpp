@@ -163,6 +163,12 @@ int main() {
     // 枝・節点が無い・流量 0 では 1。
     {
         TwoAirconFixture f;
+        for (const char* missing : {"", "NOPE"}) {
+            expectNear(f.controller.calculateHeatCapacity(f.thermal, "cooling", missing, "B", f.flowRates),
+                       0., 0., "missing inlet gives zero capacity");
+            expectNear(f.controller.calculateSignedProcessedHeat(f.thermal, "IN", missing, f.flowRates),
+                       0., 0., "missing coil gives zero signed heat");
+        }
         expectNear(aircon::network_utils::getAirconProcessMassFlowRatio(f.thermal, "IN", "B"), 1.0, 0.0,
                    "no advection branch");
         expectNear(aircon::network_utils::getAirconProcessMassFlowRatio(f.thermal, "", "B"), 1.0, 0.0,

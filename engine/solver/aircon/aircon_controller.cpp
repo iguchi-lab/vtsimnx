@@ -30,6 +30,20 @@
 #include <utility>
 
 namespace {
+struct ProcessConditions {
+    double inletTemp, outletTemp, equivalentFlow;
+};
+
+std::optional<ProcessConditions> processConditions(const ThermalNetwork& network,
+        const std::string& inlet, const std::string& coil, const FlowRateMap& flows) {
+    ProcessConditions c;
+    if (!aircon::network_utils::tryGetTempFromThermalNetwork(network, inlet, c.inletTemp) ||
+        !aircon::network_utils::tryGetTempFromThermalNetwork(network, coil, c.outletTemp))
+        return std::nullopt;
+    c.equivalentFlow = aircon::network_utils::processFlow(network, inlet, coil, &flows).equivalent;
+    return c;
+}
+
 // 設定室から直接吸い込む個別空調（温度優先）で、室温が設定の不要側にあるか。
 // 最短停止時間があると OFF から起動できないので対象にしない。
 bool startsSatisfied(const ThermalNetwork& network, const VertexProperties& unit) {
@@ -163,40 +177,22 @@ double AirconController::calculateHeatCapacity(ThermalNetwork& thermalNetwork,
                                                const std::string& inNode,
                                                const std::string& airconNode,
                                                const FlowRateMap& flowRates) const {
-    if (inNode.empty()) {
-        return 0.0;
-    }
-
-    double inletTemp = 0.0;
-    double outletTemp = 0.0;
-    if (!aircon::network_utils::tryGetTempFromThermalNetwork(thermalNetwork, inNode, inletTemp) ||
-        !aircon::network_utils::tryGetTempFromThermalNetwork(thermalNetwork, airconNode, outletTemp)) {
-        return 0.0;
-    }
-
-    const auto flow = aircon::network_utils::processFlow(thermalNetwork, inNode, airconNode, &flowRates);
-    return aircon::capacity::sensibleCapacityW(parseOperationModeOrDefaultCooling(mode), inletTemp, outletTemp, flow.equivalent);
+    const auto c = processConditions(thermalNetwork, inNode, airconNode, flowRates);
+    if (!c) return 0.;
+    return aircon::capacity::sensibleCapacityW(parseOperationModeOrDefaultCooling(mode),
+                                             c->inletTemp, c->outletTemp, c->equivalentFlow);
 }
 
 double AirconController::calculateSignedProcessedHeat(ThermalNetwork& thermalNetwork,
                                                       const std::string& inNode,
                                                       const std::string& airconNode,
                                                       const FlowRateMap& flowRates) const {
-    if (inNode.empty() || airconNode.empty()) {
-        return 0.0;
-    }
-    double inletTemp = 0.0;
-    double outletTemp = 0.0;
-    if (!aircon::network_utils::tryGetTempFromThermalNetwork(thermalNetwork, inNode, inletTemp) ||
-        !aircon::network_utils::tryGetTempFromThermalNetwork(thermalNetwork, airconNode, outletTemp)) {
-        return 0.0;
-    }
-    const double flowRate =
-        aircon::network_utils::processFlow(thermalNetwork, inNode, airconNode, &flowRates).equivalent;
+    const auto c = processConditions(thermalNetwork, inNode, airconNode, flowRates);
+    if (!c) return 0.;
     const double xIn = aircon::network_utils::getAbsoluteHumidityFromNode(thermalNetwork, inNode);
     const double xOut = aircon::network_utils::getAbsoluteHumidityFromNode(thermalNetwork, airconNode);
     return thermal_moist_air::signedProcessedHeatW(
-        inletTemp, xIn, outletTemp, xOut, flowRate, moistEnthalpyEnabled_);
+        c->inletTemp, xIn, c->outletTemp, xOut, c->equivalentFlow, moistEnthalpyEnabled_);
 }
 
 AirconValidationData AirconController::validateAirconData(const std::string& airconKey,
@@ -267,16 +263,19 @@ aircon::latent::LatentProcessResult AirconController::evaluateLoads(
         unit, moistEnthalpyEnabled_);
 }
 
+template<class Network, class Visit>
+void AirconController::forEachUnit(Network& network, Visit visit) const {
+    const auto& keys = getAirconKeys();
+    for (std::size_t i = 0; i < keys.size(); ++i)
+        visit(keys[i], network.getGraph()[unitVertex(network, i)]);
+}
+
 void AirconController::syncHumidityBoundariesBeforeSolve(ThermalNetwork& thermalNetwork) const {
     // Pass-through humidity is solved with the room, never copied from its
     // previous iterate. Only clear the obsolete condensation diagnostic here.
-    const auto& keys = getAirconKeys();
-    for (std::size_t unitIndex = 0; unitIndex < keys.size(); ++unitIndex) {
-        auto& node = thermalNetwork.getGraph()[unitVertex(thermalNetwork, unitIndex)];
-        if (airconHumidityPassthrough(node)) {
-            node.aircon_moisture_removal_kg_s = 0.0;
-        }
-    }
+    forEachUnit(thermalNetwork, [](const std::string&, VertexProperties& node) {
+        if (airconHumidityPassthrough(node)) node.aircon_moisture_removal_kg_s = 0.0;
+    });
 }
 
 // Only inlet/unit pairs are read by control, acceptance and equipment
@@ -298,13 +297,12 @@ FlowRateMap AirconController::collectProcessFlows(const ThermalNetwork& thermal,
         }
         if (found) flows.emplace(std::make_pair(graph[from].key, graph[to].key), total);
     };
-    for (std::size_t i = 0; i < getAirconKeys().size(); ++i) {
-        const auto& unit = thermal.getGraph()[unitVertex(thermal, i)];
+    forEachUnit(thermal, [&](const std::string&, const VertexProperties& unit) {
         const auto inlet = vertices.find(unit.in_node), ac = vertices.find(unit.key);
-        if (inlet == vertices.end() || ac == vertices.end()) continue;
+        if (inlet == vertices.end() || ac == vertices.end()) return;
         collect(inlet->second, ac->second);
         collect(ac->second, inlet->second);
-    }
+    });
     return flows;
 }
 
@@ -728,23 +726,17 @@ bool AirconController::shouldForceMinTwoCouplingIters(std::uint64_t currentSig) 
 }
 
 void AirconController::beginOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) {
-    const auto& keys = getAirconKeys();
-    for (std::size_t unitIndex = 0; unitIndex < keys.size(); ++unitIndex) {
-        const auto& airconKey = keys[unitIndex];
-        const auto& nodeProps = thermalNetwork.getGraph()[unitVertex(thermalNetwork, unitIndex)];
-        warm_.onOffDurationBeganOn[airconKey] = nodeProps.on;
-        aircon::onoff::beginTimestepDuration(warm_.onOffDuration[airconKey]);
-    }
+    forEachUnit(thermalNetwork, [&](const std::string& key, const VertexProperties& unit) {
+        warm_.onOffDurationBeganOn[key] = unit.on;
+        aircon::onoff::beginTimestepDuration(warm_.onOffDuration[key]);
+    });
 }
 
 void AirconController::endOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) {
-    const auto& keys = getAirconKeys();
-    for (std::size_t unitIndex = 0; unitIndex < keys.size(); ++unitIndex) {
-        const auto& airconKey = keys[unitIndex];
-        const auto& nodeProps = thermalNetwork.getGraph()[unitVertex(thermalNetwork, unitIndex)];
-        const bool beganOn = warm_.onOffDurationBeganOn[airconKey];
-        aircon::onoff::endTimestepDuration(warm_.onOffDuration[airconKey], beganOn, nodeProps.on);
-    }
+    forEachUnit(thermalNetwork, [&](const std::string& key, const VertexProperties& unit) {
+        const bool beganOn = warm_.onOffDurationBeganOn[key];
+        aircon::onoff::endTimestepDuration(warm_.onOffDuration[key], beganOn, unit.on);
+    });
 }
 
 void AirconController::applyPreset(ThermalNetwork& thermalNetwork,
@@ -757,18 +749,14 @@ void AirconController::applyPreset(ThermalNetwork& thermalNetwork,
     const auto& keys = getAirconKeys();
     for (std::size_t unitIndex = 0; unitIndex < keys.size(); ++unitIndex) {
         const auto& airconKey = keys[unitIndex];
-        auto& nodeProps = thermalNetwork.getGraph()[unitVertex(thermalNetwork, unitIndex)];
+        auto& nodeProps = graph[unitVertex(thermalNetwork, unitIndex)];
         const AirconRequestedMode mode = nodeProps.current_mode;
         if (mode == AirconRequestedMode::Off) {
             nodeProps.on = false;
         } else {
             const auto it = warm_.lastAppliedMode.find(airconKey);
-            const bool firstOrWasOff =
-                (it == warm_.lastAppliedMode.end() || it->second == AirconRequestedMode::Off);
-            const bool modeSwitched = (it != warm_.lastAppliedMode.end() &&
-                                       it->second != AirconRequestedMode::Off && it->second != mode);
             // 初回・OFF→運転・暖房↔冷房切替は ON で開始。モード継続時は前ステップの ON/OFF を維持。
-            if (firstOrWasOff || modeSwitched) {
+            if (it == warm_.lastAppliedMode.end() || it->second != mode) {
                 const auto minimum = aircon::onoff::resolveMinOffTimesteps(
                     nodeProps.min_off_timesteps, minOffTimesteps);
                 const auto duration = warm_.onOffDuration.find(airconKey);
@@ -778,7 +766,7 @@ void AirconController::applyPreset(ThermalNetwork& thermalNetwork,
             }
             // スケジュール起動（OFF→運転）で前時刻の室温がすでに設定を満たすなら、ON と仮定した
             // 計算はほぼ取り消される。OFF から解き始め、要否は controlAllAircons が判定する。
-            if (predictStart && firstOrWasOff && it != warm_.lastAppliedMode.end() &&
+            if (predictStart && it != warm_.lastAppliedMode.end() && it->second == AirconRequestedMode::Off &&
                 startsSatisfied(thermalNetwork, nodeProps)) {
                 nodeProps.on = false;
                 warm_.startedOff.insert(airconKey);

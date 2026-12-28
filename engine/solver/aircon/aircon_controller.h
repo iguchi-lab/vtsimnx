@@ -90,6 +90,8 @@ private:
     mutable std::vector<UnitBinding> bindings_;
     mutable const ThermalNetwork* boundNetwork_ = nullptr;
     mutable std::uint64_t boundRevision_ = 0;
+    template<class Network, class Visit>
+    void forEachUnit(Network& network, Visit visit) const;
     Vertex unitVertex(const ThermalNetwork& network, std::size_t index) const;
     const VertexProperties& controlRoom(const ThermalNetwork& network, std::size_t index,
                                         const std::string& key) const;

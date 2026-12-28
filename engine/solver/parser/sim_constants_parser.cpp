@@ -1,7 +1,6 @@
 #include "sim_constants_parser.h"
 #include <cmath>
 #include <stdexcept>
-#include <type_traits>
 #include <sstream>
 #include "parser_utils.h"
 #include "utils/utils.h"
@@ -26,13 +25,9 @@ template<class T>
 bool readField(const Json& object, const char* key, const char* group, T& dest, bool required) {
     const auto it = object.find(key);
     if (!required && it == object.end()) return false;
-    constexpr bool boolean = std::is_same_v<T, bool>;
-    constexpr bool string = std::is_same_v<T, std::string>;
-    constexpr auto type = boolean ? "boolean" : string ? "string" : "number";
-    if (it == object.end() || !(boolean ? it->is_boolean() : string ? it->is_string() : it->is_number())) {
+    if (it == object.end() || !parser_utils::matchesFieldType<T>(*it))
         throw std::runtime_error(std::string("Missing or invalid 'simulation.") + group + "." + key +
-                                 "' (" + type + " required)");
-    }
+                                 "' (" + parser_utils::fieldType<T>() + " required)");
     dest = *it;
     return true;
 }
@@ -359,100 +354,51 @@ void readCalculationFlags(const Json& sim, SimulationConstants& outConstants, co
 }
 
 void readControl(const Json& sim, SimulationConstants& outConstants, const ParseLog& logLine) {
-    auto readNonNegativeU32 = [](const nlohmann::json& value, const char* path) -> std::uint32_t {
-        if (!value.is_number_integer()) {
-            throw std::runtime_error(std::string("Missing or invalid '") + path +
-                                     "' (non-negative integer required)");
-        }
-        const int raw = value.get<int>();
-        if (raw < 0) {
-            throw std::runtime_error(std::string("Invalid '") + path +
-                                     "' (non-negative integer required)");
-        }
-        return static_cast<std::uint32_t>(raw);
+    const auto control = sim.find("control");
+    if (control == sim.end() || control->is_null()) return;
+    if (!control->is_object()) throw std::runtime_error("Missing or invalid 'simulation.control' object");
+
+    struct Duration {
+        const char* steps;
+        const char* seconds;
+        std::uint32_t& value;
+        const char* context;
     };
-    if (sim.contains("control") && !sim["control"].is_null()) {
-        if (!sim["control"].is_object()) {
-            throw std::runtime_error("Missing or invalid 'simulation.control' object");
+    const Duration durations[] = {
+        {"min_on_timesteps", "min_on_seconds", outConstants.airconMinOnTimesteps, "simulation.control duration"},
+        {"min_off_timesteps", "min_off_seconds", outConstants.airconMinOffTimesteps, "simulation.control duration"},
+        {"control_interval_timesteps", "control_interval_seconds",
+         outConstants.airconControlIntervalTimesteps, "simulation.control control_interval"},
+    };
+    for (const auto& field : durations) {
+        const auto steps = control->find(field.steps);
+        if (steps != control->end()) {
+            const std::string path = std::string("simulation.control.") + field.steps;
+            if (!steps->is_number_integer())
+                throw std::runtime_error("Missing or invalid '" + path + "' (non-negative integer required)");
+            const auto n = steps->get<int>();
+            if (n < 0) throw std::runtime_error("Invalid '" + path + "' (non-negative integer required)");
+            field.value = static_cast<std::uint32_t>(n);
+            continue;
         }
-        const auto& control = sim["control"];
-        const double dtSeconds = static_cast<double>(outConstants.timestep);
-        auto readDurationSteps = [&](const char* stepsKey,
-                                     const char* secondsKey,
-                                     std::uint32_t& outSteps) {
-            if (control.contains(stepsKey)) {
-                outSteps = readNonNegativeU32(control[stepsKey],
-                                                ("simulation.control." + std::string(stepsKey)).c_str());
-            } else if (control.contains(secondsKey)) {
-                if (!control[secondsKey].is_number()) {
-                    throw std::runtime_error(std::string("Missing or invalid 'simulation.control.") +
-                                             secondsKey + "' (number required)");
-                }
-                const double seconds = control[secondsKey].get<double>();
-                if (!(seconds >= 0.0) || !std::isfinite(seconds)) {
-                    throw std::runtime_error(std::string("Invalid 'simulation.control.") + secondsKey +
-                                             "' (non-negative finite number required)");
-                }
-                if (seconds == 0.0) {
-                    outSteps = 0;
-                } else {
-                    if (!(dtSeconds > 0.0)) {
-                        throw std::runtime_error(
-                            "simulation.control duration in seconds requires positive simulation.index.timestep");
-                    }
-                    outSteps = static_cast<std::uint32_t>(std::ceil(seconds / dtSeconds));
-                }
-            }
-        };
-        readDurationSteps("min_on_timesteps", "min_on_seconds", outConstants.airconMinOnTimesteps);
-        readDurationSteps("min_off_timesteps", "min_off_seconds", outConstants.airconMinOffTimesteps);
-        if (control.contains("control_interval_timesteps")) {
-            outConstants.airconControlIntervalTimesteps =
-                readNonNegativeU32(control["control_interval_timesteps"],
-                                   "simulation.control.control_interval_timesteps");
-        } else if (control.contains("control_interval_seconds")) {
-            if (!control["control_interval_seconds"].is_number()) {
-                throw std::runtime_error(
-                    "Missing or invalid 'simulation.control.control_interval_seconds' (number required)");
-            }
-            const double seconds = control["control_interval_seconds"].get<double>();
-            if (!(seconds >= 0.0) || !std::isfinite(seconds)) {
-                throw std::runtime_error(
-                    "Invalid 'simulation.control.control_interval_seconds' "
-                    "(non-negative finite number required)");
-            }
-            if (seconds == 0.0) {
-                outConstants.airconControlIntervalTimesteps = 0;
-            } else {
-                if (!(dtSeconds > 0.0)) {
-                    throw std::runtime_error(
-                        "simulation.control control_interval in seconds requires positive "
-                        "simulation.index.timestep");
-                }
-                outConstants.airconControlIntervalTimesteps =
-                    static_cast<std::uint32_t>(std::ceil(seconds / dtSeconds));
-            }
-        }
-        if (control.contains("min_on_timesteps") && control.contains("min_on_seconds")) {
-            throw std::runtime_error(
-                "simulation.control: specify only one of min_on_timesteps and min_on_seconds");
-        }
-        if (control.contains("min_off_timesteps") && control.contains("min_off_seconds")) {
-            throw std::runtime_error(
-                "simulation.control: specify only one of min_off_timesteps and min_off_seconds");
-        }
-        if (control.contains("control_interval_timesteps") &&
-            control.contains("control_interval_seconds")) {
-            throw std::runtime_error(
-                "simulation.control: specify only one of control_interval_timesteps and "
-                "control_interval_seconds");
-        }
-        logLine([&](std::ostringstream& oss) {
-            oss << "  空調最小ON継続[step]: " << outConstants.airconMinOnTimesteps
-                << ", 最小OFF継続[step]: " << outConstants.airconMinOffTimesteps
-                << ", 制御間引き[step]: " << outConstants.airconControlIntervalTimesteps;
-        });
+        double seconds;
+        if (!readOptional(*control, field.seconds, "control", seconds)) continue;
+        if (!(seconds >= 0.) || !std::isfinite(seconds))
+            throw std::runtime_error(std::string("Invalid 'simulation.control.") + field.seconds +
+                                     "' (non-negative finite number required)");
+        field.value = parser_utils::durationSteps(seconds, outConstants.timestep, field.context);
     }
+    // Keep type errors ahead of duplicate-unit diagnostics, in field order.
+    for (const auto& field : durations) {
+        if (control->contains(field.steps) && control->contains(field.seconds))
+            throw std::runtime_error(std::string("simulation.control: specify only one of ") +
+                                     field.steps + " and " + field.seconds);
+    }
+    logLine([&](std::ostringstream& oss) {
+        oss << "  空調最小ON継続[step]: " << outConstants.airconMinOnTimesteps
+            << ", 最小OFF継続[step]: " << outConstants.airconMinOffTimesteps
+            << ", 制御間引き[step]: " << outConstants.airconControlIntervalTimesteps;
+    });
 }
 
 void readWindPressure(const Json& sim, SimulationConstants& outConstants, const ParseLog& logLine) {

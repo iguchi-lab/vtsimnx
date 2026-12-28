@@ -33,6 +33,25 @@ int main() {
     const auto branches = parse(rc);
     expectTrue(branches.size() == 1 && branches[0].conductance == 5.0 && branches[0].area == 10.0,
                "preserve RC conductance and area");
+    auto reject = [&](const json& branch, const std::string& reason) {
+        try {
+            (void)parse(branch);
+            fail("accepted invalid branch: " + reason);
+        } catch (const std::runtime_error& e) {
+            expectTrue(std::string(e.what()).find(reason) != std::string::npos, reason);
+        }
+    };
+    auto invalid = rc;
+    invalid.erase("source");
+    reject(invalid, "source is required");
+    invalid["source"] = 1;
+    reject(invalid, "source must be string");
+    invalid = rc;
+    invalid["comment"] = nullptr;
+    reject(invalid, "comment must be string");
+    invalid = rc;
+    invalid["area"] = false;
+    reject(invalid, "area must be number");
     for (const char* key : {"type", "response", "resp_a_src", "resp_b_src", "resp_c_src",
                             "resp_a_tgt", "resp_b_tgt", "resp_c_tgt"}) {
         auto old = rc;

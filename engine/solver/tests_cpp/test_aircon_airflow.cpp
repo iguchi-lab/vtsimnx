@@ -821,6 +821,8 @@ int main() {
             {"Q", {{"heating", {{"rtd", 7.2}}}}},
             {"V_inner", {{"heating", {{"dsgn", 0.2}}}}},
         };
+        node.ac_spec["Q"]["cooling"]["rtd"] = 6.0;
+        node.ac_spec["V_inner"]["cooling"]["dsgn"] = 0.2;
         node.initializeAirconSpec();
         VentilationNetwork vent;
         auto& vg = vent.getGraph();
@@ -958,6 +960,16 @@ int main() {
         expectTrue(!update(), "opposite load sign is left to ON/OFF control");
         node.required_heat_w = std::numeric_limits<double>::quiet_NaN();
         expectTrue(!update(), "non-finite load does not change fan");
+        node.current_mode = AirconRequestedMode::Auto;
+        node.required_heat_w = -3600.0;
+        expectTrue(update(), "AUTO negative load selects cooling");
+        expectNear(vg[edge].q_max, 0.12, 1e-12, "AUTO uses cooling rating");
+        vg[edge] = fan;
+        node.required_heat_w = 3600.0;
+        expectTrue(update(), "AUTO positive load selects heating");
+        expectNear(vg[edge].q_max, 0.1, 1e-12, "AUTO uses heating rating");
+        vg[edge] = fan;
+        node.current_mode = AirconRequestedMode::Heating;
         node.required_heat_w = 3600.0;
         node.aircon_step.aircon_min_process_hold = true;
         expectTrue(update(), "ON/OFF hold must not freeze the fan below the required load");

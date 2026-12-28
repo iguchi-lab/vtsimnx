@@ -890,6 +890,27 @@ void testParserPositiveIntegerIterations() {
 
     {
         auto j = minimalSimJson();
+        j["simulation"]["index"]["timestep"] = 900;
+        auto& control = j["simulation"]["control"];
+        control = {{"min_on_seconds", 0}, {"min_off_seconds", 900.1}, {"control_interval_seconds", 1}};
+        const auto c = parseSimulationConstants(j, logs);
+        expectTrue(c.airconMinOnTimesteps == 0 && c.airconMinOffTimesteps == 2 &&
+                   c.airconControlIntervalTimesteps == 1, "parser: round each duration up independently");
+        for (const std::string key : {"min_on", "min_off", "control_interval"}) {
+            control[key + "_timesteps"] = 0;
+            try {
+                (void)parseSimulationConstants(j, logs);
+                expectTrue(false, "parser: reject mixed time units");
+            } catch (const std::runtime_error& e) {
+                expectTrue(std::string(e.what()) == "simulation.control: specify only one of " +
+                           key + "_timesteps and " + key + "_seconds", "parser: identify duplicate duration");
+            }
+            control.erase(key + "_timesteps");
+        }
+    }
+
+    {
+        auto j = minimalSimJson();
         j["simulation"]["tolerance"]["aircon_restart_band"] = -0.1;
         bool threw = false;
         try {

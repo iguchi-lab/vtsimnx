@@ -1,6 +1,9 @@
 #pragma once
 
+#include <cmath>
+#include <cstdint>
 #include <set>
+#include <type_traits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -58,71 +61,62 @@ namespace parser_utils {
             throw std::runtime_error(where + ": 重複する" + kind + "名が検出されました: \"" + key + "\"");
     }
 
-    inline void requireString(const nlohmann::json& obj, std::string_view key, const std::string& prefix) {
-        const std::string path = makePath(prefix, key);
-        if (!obj.contains(std::string(key))) {
-            throw std::runtime_error(path + " is required");
-        }
-        if (!obj[std::string(key)].is_string()) {
-            throw std::runtime_error(path + " must be string");
-        }
+    template<class T>
+    constexpr const char* fieldType() {
+        if constexpr (std::is_same_v<T, bool>) return "boolean";
+        if constexpr (std::is_same_v<T, std::string>) return "string";
+        return "number";
     }
 
-    inline void checkStringIfPresent(const nlohmann::json& obj, std::string_view key, const std::string& prefix) {
-        const std::string k(key);
-        if (!obj.contains(k)) return;
-        const std::string path = makePath(prefix, key);
-        if (!obj[k].is_string()) {
-            throw std::runtime_error(path + " must be string");
-        }
+    template<class T>
+    bool matchesFieldType(const nlohmann::json& value) {
+        if constexpr (std::is_same_v<T, bool>) return value.is_boolean();
+        if constexpr (std::is_same_v<T, std::string>) return value.is_string();
+        return value.is_number();
     }
 
-    inline void checkNumberIfPresent(const nlohmann::json& obj, std::string_view key, const std::string& prefix) {
-        const std::string k(key);
-        if (!obj.contains(k)) return;
-        const std::string path = makePath(prefix, key);
-        if (!obj[k].is_number()) {
-            throw std::runtime_error(path + " must be number");
-        }
+    // A missing field may use a default. Explicit null is still a type error.
+    template<class T>
+    const nlohmann::json* optionalField(const nlohmann::json& obj, std::string_view key,
+                                        const std::string& prefix) {
+        const auto it = obj.find(std::string(key));
+        if (it == obj.end()) return nullptr;
+        if (!matchesFieldType<T>(*it))
+            throw std::runtime_error(makePath(prefix, key) + " must be " + fieldType<T>());
+        return &*it;
     }
 
-    inline void checkBooleanIfPresent(const nlohmann::json& obj, std::string_view key, const std::string& prefix) {
-        const std::string k(key);
-        if (!obj.contains(k)) return;
-        const std::string path = makePath(prefix, key);
-        if (!obj[k].is_boolean()) {
-            throw std::runtime_error(path + " must be boolean");
-        }
+    inline std::string requireString(const nlohmann::json& obj, std::string_view key, const std::string& prefix) {
+        const auto* value = optionalField<std::string>(obj, key, prefix);
+        if (!value) throw std::runtime_error(makePath(prefix, key) + " is required");
+        return value->get<std::string>();
     }
 
-    inline std::string getStringIfPresent(const nlohmann::json& obj,
-                                          std::string_view key,
-                                          const std::string& prefix,
-                                          const std::string& fallback = {}) {
-        checkStringIfPresent(obj, key, prefix);
-        const std::string k(key);
-        if (!obj.contains(k)) return fallback;
-        return obj[k].get<std::string>();
+    inline std::string getStringIfPresent(const nlohmann::json& obj, std::string_view key,
+                                          const std::string& prefix, const std::string& fallback = {}) {
+        const auto* value = optionalField<std::string>(obj, key, prefix);
+        return value ? value->get<std::string>() : fallback;
     }
 
-    inline double getNumberIfPresent(const nlohmann::json& obj,
-                                     std::string_view key,
-                                     const std::string& prefix,
-                                     double fallback) {
-        checkNumberIfPresent(obj, key, prefix);
-        const std::string k(key);
-        if (!obj.contains(k)) return fallback;
-        return obj[k].get<double>();
+    inline double getNumberIfPresent(const nlohmann::json& obj, std::string_view key,
+                                     const std::string& prefix, double fallback) {
+        const auto* value = optionalField<double>(obj, key, prefix);
+        return value ? value->get<double>() : fallback;
     }
 
-    inline bool getBooleanIfPresent(const nlohmann::json& obj,
-                                    std::string_view key,
-                                    const std::string& prefix,
-                                    bool fallback) {
-        checkBooleanIfPresent(obj, key, prefix);
-        const std::string k(key);
-        if (!obj.contains(k)) return fallback;
-        return obj[k].get<bool>();
+    inline bool getBooleanIfPresent(const nlohmann::json& obj, std::string_view key,
+                                    const std::string& prefix, bool fallback) {
+        const auto* value = optionalField<bool>(obj, key, prefix);
+        return value ? value->get<bool>() : fallback;
+    }
+
+    // Both per-unit overrides and global controls round up to whole steps.
+    // Callers validate seconds and supply the original diagnostic prefix.
+    inline std::uint32_t durationSteps(double seconds, double dt, const std::string& context) {
+        if (seconds == 0.) return 0;
+        if (!(dt > 0.))
+            throw std::runtime_error(context + " in seconds requires positive simulation.index.timestep");
+        return static_cast<std::uint32_t>(std::ceil(seconds / dt));
     }
 
     // 数値または配列を読み、timestep の値を返す。配列は storage に入れる。
