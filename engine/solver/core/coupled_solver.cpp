@@ -138,8 +138,6 @@ struct NewtonProfile {
     }
 };
 
-// Linear moisture elimination is an optional block of this same Newton
-// model, not an independently assembled heat or pressure solver.
 // Shared pressure/thermal Newton system. The humidity block is optional
 // for sensible heat and moist enthalpy uses the same assembly.
 struct CoupledSystem {
@@ -451,28 +449,40 @@ struct CoupledSystem {
 
     MoistHeatRows moistHeat() const { return {tg,plan,np,water.get()}; }
 
-    void addMoistSources(ThermalNetwork& net) {
+    // Both paths reset the entire RHS. A wet cache hit retains wall
+    // coefficients, so a source touching a wall forces a full rebuild.
+    bool resetThermalRows(ThermalNetwork& net, int rows) {
+        for (int i=0; i<rows; ++i) {
+            full.A[i].clear();
+            full.colIndices[i].clear();
+        }
+        for (std::size_t i=0; i<vertexAtRow.size(); ++i)
+            plan.resetHeatSource(tg,i,water ? water->appliedPhaseHeat : nullptr);
+        if (!moist.enabled) return true;
         auto add = [&](Vertex v, double slope, double rhs) {
             const int i = plan.row[v];
-            if (i < 0) return;
+            if (i < 0) return true;
+            if (i >= rows) return false;
             full.A[i].push_back(slope);
             full.colIndices[i].push_back(i);
             full.b[i] += rhs;
+            return true;
         };
         const auto& topo = net.directTContext().topology;
         for (Vertex v : topo.vapourOnlyVertices) {
             const auto& term = topo.vapourOnly.at(v);
-            add(v,term.slope,term.previousW);
+            if (!add(v,term.slope,term.previousW)) return false;
         }
         // Before syncFlowRatesFromVentilationNetwork the schedule on the
         // thermal copy can be stale. Injection stays at the declared target.
         for (auto edge : vg.edges()) {
             const double rate = thermal_edge_physics::vapourInjectionRate(vg[edge]);
             if (rate == 0.) continue;
-            add(plan.thermalIndex[vg.target(edge)],
+            if (!add(plan.thermalIndex[vg.target(edge)],
                 -rate * archenv::SPECIFIC_HEAT_WATER_VAPOR,
-                rate * archenv::LATENT_HEAT_VAPORIZATION);
+                rate * archenv::LATENT_HEAT_VAPORIZATION)) return false;
         }
+        return true;
     }
 
     // Index only the graph structure. Wet trials retain these indices and
@@ -499,22 +509,22 @@ struct CoupledSystem {
         return true;
     }
 
-    bool initializeAssemblyRows(Result& result) {
+    void recordDimensions(Result& result) {
+        np = plan.np;
         nt = plan.nt;
         result.pressures = np;
         result.temperatures = nt;
         result.walls = static_cast<int>(plan.wallCount());
+    }
+
+    bool initializeAssemblyRows(ThermalNetwork& net, Result& result) {
+        recordDimensions(result);
         if (!nt || nt > 256 || np > 256 || plan.wallCount() > 8000000u / nt) return false;
         const int total = nt + result.walls;
         full.A.resize(total);
         full.colIndices.resize(total);
         full.b.resize(total);
-        for (int i = 0; i < total; ++i) {
-            full.A[i].clear();
-            full.colIndices[i].clear();
-            plan.resetHeatSource(tg, i, water ? water->appliedPhaseHeat : nullptr);
-        }
-        return true;
+        return resetThermalRows(net,total);
     }
 
     bool assembleHeatEdges() {
@@ -545,41 +555,17 @@ struct CoupledSystem {
         }
     }
 
-    // Same accumulation order as a full wet assembly, without the wall rows'
-    // matrix. Any changed link, or a humidity term on a wall row, falls back.
-    bool refreshWet(ThermalNetwork& net) {
-        const auto& row = plan.row;
-        const auto& topo = net.directTContext().topology;
-        if (moist.enabled) {
-            for (Vertex v : topo.vapourOnlyVertices) if (row[v] >= nt) return false;
-            for (auto e : vg.edges())
-                if (thermal_edge_physics::vapourInjectionRate(vg[e]) != 0. &&
-                    row[plan.thermalIndex[vg.target(e)]] >= nt) return false;
-        }
-        for (int i = 0; i < nt; ++i) {
-            full.A[i].clear();
-            full.colIndices[i].clear();
-        }
-        for (std::size_t i = 0; i < vertexAtRow.size(); ++i)
-            plan.resetHeatSource(tg, i, water->appliedPhaseHeat);
-        if (moist.enabled) addMoistSources(net);
-        return plan.refreshEdges(tg, &moist);
-    }
-
-    bool rebuild(ThermalNetwork& net, Result& result, const std::vector<bool>& extra) {
-        if (!water || !plan.matchesTopology(vg,tg,extra)) {
+    bool rebuild(ThermalNetwork& net, Result& result, const std::vector<bool>& extra, bool indexed) {
+        if (!water || !indexed) {
             plan = Assembly{};
             if (!indexAssembly(net,extra)) return false;
             plan.np = np;
         }
-        np = plan.np;
         plan.valid = false;
         plan.links.clear();
         plan.wetWalls.reset();
         // Clear every numerical row, retaining vector capacity on wet hits.
-        if (!initializeAssemblyRows(result)) return false;
-        if (moist.enabled) addMoistSources(net);
-        if (!assembleHeatEdges()) return false;
+        if (!initializeAssemblyRows(net,result) || !assembleHeatEdges()) return false;
         if (!water) rememberDryControlRows(extra);
         plan.valid = true;
         return true;
@@ -669,21 +655,15 @@ struct CoupledSystem {
     }
 
     bool prepareThermalRows(ThermalNetwork& net, const std::vector<bool>& extra, Result& result) {
-        const auto reuse = [&] {
-            if (!plan.matches(vg,tg,extra)) return false;
-            if (!water) return plan.refresh(tg);
-            if (!plan.wetWalls || plan.wetWalls->revision != net.getTopologyRevision()) return false;
-            nt = plan.nt;
-            return refreshWet(net);
-        };
-        if (reuse()) {
-            result.reusedAssembly = true;
-            result.pressures = np = plan.np;
-            result.temperatures = nt = plan.nt;
-            result.walls = static_cast<int>(plan.wallCount());
-        } else if (!rebuild(net,result,extra)) return false;
-        if (water && np+nt > kReducedUnknownLimit) return false;
-        return true;
+        const bool indexed = plan.matchesTopology(vg,tg,extra);
+        if (indexed && plan.links.size() == tg.edgeCount()) {
+            recordDimensions(result);
+            result.reusedAssembly = !water ? plan.refresh(tg) :
+                plan.wetWalls && plan.wetWalls->revision == net.getTopologyRevision() &&
+                resetThermalRows(net,nt) && plan.refreshEdges(tg,&moist);
+        }
+        if (!result.reusedAssembly && !rebuild(net,result,extra,indexed)) return false;
+        return !water || np+nt <= kReducedUnknownLimit;
     }
 
     bool applyControlRows(ThermalNetwork& net, const std::vector<bool>& extra, bool coupled, Result& result) {
@@ -694,6 +674,12 @@ struct CoupledSystem {
         // T_room = T_set (a row permutation of the sequential thermal solve).
         heatRows.assign(nt,HeatRow::Balance);
         std::vector<bool> controlled(nt,false);
+        const auto constrain = [&](int i, int column, double value) {
+            heatRows[i] = HeatRow::Control;
+            full.A[i] = {1.};
+            full.colIndices[i] = {column};
+            full.b[i] = value;
+        };
         for (int i=0; i<nt; ++i) {
             const auto& ac = tg[vertexAtRow[i]];
             if (ac.type != "aircon") continue;
@@ -713,16 +699,13 @@ struct CoupledSystem {
             const int j = row[room->second];
             if (j<0 || j>=nt || controlled[j] || extra[room->second]) return false;
             controlled[j] = true;
-            heatRows[i] = HeatRow::Control;
             outlets.push_back(i);
             if (water && ac.current_mode==AirconRequestedMode::Cooling) {
                 const int inlet=airconInlet(i,j);
                 if (inlet<0) return false;
                 reducedCooling.push_back({i,inlet});
             }
-            full.A[i] = {1.};
-            full.colIndices[i] = {j};
-            full.b[i] = ac.current_pre_temp;
+            constrain(i,j,ac.current_pre_temp);
         }
         // Supply and exhaust are auxiliary unknowns. Their equations include
         // the return temperature and therefore its Jacobian column.
@@ -730,10 +713,7 @@ struct CoupledSystem {
             const int i = row[r.target];
             if (i<0 || i>=nt || heatRows[i]==HeatRow::Control || row[r.inlet]>=nt ||
                 row[r.other]>=nt || row[r.reverseInlet]>=nt) return false;
-            heatRows[i] = HeatRow::Control;
-            full.A[i] = {1.};
-            full.colIndices[i] = {i};
-            full.b[i] = 0.;
+            constrain(i,i,0.);
             // The inlet terms and mass-flow-dependent effectiveness are
             // added at each candidate evaluation (including their Jacobian).
         }
@@ -1005,11 +985,12 @@ bool seedPressure(const CoupledSystem& model, Vec& y, const std::vector<double>&
                   Result& result, int& iterations, int budget) {
     const int limit=std::min(32,budget);
     Vec trial=y;
-    auto p=model.pressureRows().pressureSeed(trial,humidity,result);
+    const auto rows=model.pressureRows();
+    auto p=rows.pressureSeed(trial,humidity,result);
     while (std::isfinite(p.mass) && p.mass>massTol && iterations<limit) {
         const Vec d=newton::direction(p.jac,p.residual);
         if (!d.size() || !tryDirection(model,trial,p,d,
-                [&](const Vec& z) { return model.pressureRows().pressureSeed(z,humidity,result); },
+                [&](const Vec& z) { return rows.pressureSeed(z,humidity,result); },
                 [&](const Evaluation& e) { return e.mass<p.mass; })) return false;
         ++iterations;
     }
@@ -1231,12 +1212,10 @@ struct TrialCandidate {
 
     void prepareCommittedTopology(ThermalNetwork& thermal, bool coupled) const {
         auto& ctx = thermal.directTContext();
-        if (model.moist.enabled) {
-            ctx.topology.moist = model.moist;
-            ctx.topology.rhsCoeffSig = 0;
-        } else ctx.topology.moist.enabled = false;
+        if (model.moist.enabled) ctx.topology.moist = model.moist;
+        else ctx.topology.moist.enabled = false;
+        if (model.moist.enabled || coupled) ctx.topology.rhsCoeffSig = 0;
         if (coupled) {
-            ctx.topology.rhsCoeffSig = 0;
             ThermalSolverLinearDirect::detail::fillFixedRowAirconVertex(
                 thermal.getGraph(),ctx.topology);
         }
@@ -1484,20 +1463,20 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const std::vector<double>* appliedPhaseHeat, bool* controlOnly) {
     const auto method = mode.method();
     if (!method) return false;
-    const bool downstreamHumidity = *method == Method::CoupledNewton && !constants.needsCoupledHumidity();
+    const bool coupledWater = constants.needsCoupledHumidity();
     const bool direct = isDirectMethod(*method);
     std::optional<NewtonProfile> profile;
     const char* flag = std::getenv("VTSIMNX_NEWTON_PROFILE");
     if (flag && std::string_view(flag)=="1") profile.emplace();
     Result result;
-    if (mode.moist() != constants.needsCoupledHumidity())
+    if (mode.moist() != coupledWater)
         result.rejection = "unsupported_mode";
     else
         result = solveWithHumidityPolicy({vent, thermal, constants, *method,
                                    profile ? &*profile : nullptr, solveDuct,
                                    refreshLimit && *refreshLimit, humidity, appliedPhaseHeat, controlOnly});
     if (profile) profile->enter(NewtonProfile::Control);
-    if (downstreamHumidity && result.accepted) {
+    if (result.accepted && *method == Method::CoupledNewton && !coupledWater) {
         // Update latent boundaries with the same eta_x and recovery mode as
         // the sequential path, then compute load before any fan/control trial.
         hrv::updateSupplyBoundaries(thermal,vent,false,logs,constants.logVerbosity,false,true);
@@ -1526,7 +1505,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
              << " ductCoolingLimited=" << result.ductCoolingLimited
              << " rejection=" << (result.rejection ? result.rejection : "none")
              << " iterations=" << result.iterations << " evaluations=" << result.evaluations
-             << " method=" << (*method == Method::Newton ? std::string_view("newton") : mode.name)
+             << " method=" << mode.name
              << " p=" << result.pressures << " t=" << result.temperatures
              << " xEliminated=" << result.humidities
              << " walls=" << result.walls << " reused=" << result.reusedWallFactor

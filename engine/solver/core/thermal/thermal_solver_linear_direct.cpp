@@ -782,10 +782,10 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
     std::string method = "LLT";
     const bool canReusePreviousSolution =
         canReuseFactorization && key.matches(ctx.solutionReuse) && ctx.solutionReuse.temperatures.size() == n;
+    const double linearTolerance = effectiveThermalLinearResidualRelativeTolerance(constants);
     if (ctx.condensedMode) {
         detail::prepareWallFactor(graph, ctx);
-        solved = ctx.schur->solve(ctx.system, temperatures,
-                                  effectiveThermalLinearResidualRelativeTolerance(constants));
+        solved = ctx.schur->solve(ctx.system, temperatures, linearTolerance);
         if (solved) {
             ++ctx.stats.solveFull;
             method = "Schur";
@@ -802,22 +802,12 @@ void solveTemperaturesLinearDirect(ThermalNetwork& network,
             if (ctx.rhsBuffer.size() != static_cast<int>(n)) ctx.rhsBuffer.resize(static_cast<int>(n));
             for (size_t i = 0; i < n; ++i) ctx.rhsBuffer[static_cast<int>(i)] = ctx.system.b[i];
             solved = detail::solveWithCachedFactorization(
-                ctx,
-                ctx.rhsBuffer,
-                temperatures,
-                effectiveThermalLinearResidualRelativeTolerance(constants),
-                logFile,
-                method);
+                ctx, ctx.rhsBuffer, temperatures, linearTolerance, logFile, method);
         }
     } else if (!solved) {
         ++ctx.stats.solveFull;
         solved = detail::solveSparseDirect(
-            ctx,
-            ctx.system,
-            temperatures,
-            effectiveThermalLinearResidualRelativeTolerance(constants),
-            logFile,
-            method);
+                ctx, ctx.system, temperatures, linearTolerance, logFile, method);
         if (solved) {
             ctx.sparseLu.coeffSig = coeffSig;
         }

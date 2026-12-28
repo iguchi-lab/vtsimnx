@@ -96,10 +96,6 @@ struct CoupledAssembly {
         return true;
     }
 
-    bool matches(const Graph& vg, const Graph& tg, const std::vector<bool>& auxiliary) const {
-        return links.size() == tg.edgeCount() && matchesTopology(vg,tg,auxiliary);
-    }
-
     // The reduced equations use the opposite sign from DirectT. Keep
     // diagonal-first insertion so a cache hit and rebuild sum in the same order.
     void addHeatEdge(const Graph& tg, Edge e, const Link& link, int rebuildRows,

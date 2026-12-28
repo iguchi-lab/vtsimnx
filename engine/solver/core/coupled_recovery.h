@@ -1,5 +1,7 @@
 #pragma once
 
+#include <utility>
+
 #include "core/coupled_balance.h"
 #include "aircon/aircon_saturation.h"
 #include "hrv/hrv_controller.h"
@@ -13,6 +15,16 @@ struct Recovery {
     Vertex supply;
     bool exhaust;
     MassTerms own, opposite;
+
+    auto humidityBoundary(const Evaluation& ev) const {
+        const double m = mass(own,ev);
+        return std::make_pair(m < 0. ? reverseInlet : inlet,
+                              hrv::recoveryFraction(m,mass(opposite,ev),etaX));
+    }
+
+    auto outdoorAndReturn() const {
+        return exhaust ? std::make_pair(other,inlet) : std::make_pair(inlet,other);
+    }
 };
 bool bindRecovery(const Graph& vg, const Graph& tg, const ThermalNetwork& net,
                   Vertex v, bool withWater, std::vector<bool>& extra, std::vector<Recovery>& recovery) {
@@ -65,9 +77,7 @@ struct RecoveryRows {
     bool addRecoveryHumidityRows(const Evaluation& ev) const {
         auto& terms = heat.water->terms;
         for (const auto& r : recovery) {
-            const double own = mass(r.own,ev), other = mass(r.opposite,ev);
-            const auto fraction = hrv::recoveryFraction(own,other,r.etaX);
-            const Vertex inlet = own < 0. ? r.reverseInlet : r.inlet;
+            const auto [inlet,fraction] = r.humidityBoundary(ev);
             if (!terms.addRecoveryRow(heat.tg,r.target,inlet,r.other,fraction.value)) return false;
         }
         return true;
@@ -81,8 +91,7 @@ struct RecoveryRows {
     template<class Temperature>
     hrv::DryOutletRow forwardDryRow(const Recovery& r, const Evaluation& ev,
                                     Temperature temperature) const {
-        const auto oa=r.exhaust ? r.other : r.inlet;
-        const auto ra=r.exhaust ? r.inlet : r.other;
+        const auto [oa,ra] = r.outdoorAndReturn();
         const double own=mass(r.own,ev), other=mass(r.opposite,ev);
         const auto rows=hrv::dryRecoveryRows({temperature(oa),ev.humidity[oa]},
             {temperature(ra),ev.humidity[ra]},r.exhaust ? other : own,
@@ -140,9 +149,7 @@ struct RecoveryRows {
                 rhs(i,heat.np+t)=d;
                 continue;
             }
-            const double own = mass(r.own,ev), other = mass(r.opposite,ev);
-            const auto fraction = hrv::recoveryFraction(own,other,r.etaX);
-            const Vertex inlet = own < 0. ? r.reverseInlet : r.inlet;
+            const auto [inlet,fraction] = r.humidityBoundary(ev);
             const auto blend = hrv::recoveryBlend(ev.humidity[inlet],ev.humidity[r.other],fraction);
             const int i = ctx.rowAt(r.target);
             flow.addMassColumns(rhs,i,r.own,blend.dOwnMass,ev);
@@ -195,8 +202,7 @@ struct RecoveryRows {
     void addWetRecoveryRow(const Vec& y, Evaluation& out, const Mat* sensitivity,
                            std::size_t k) const {
         const auto& r=recovery[k];
-        const auto oa=r.exhaust ? r.other : r.inlet;
-        const auto ra=r.exhaust ? r.inlet : r.other;
+        const auto [oa,ra] = r.outdoorAndReturn();
         const auto i=heat.plan.row[r.target];
         const auto temperature=[&](Vertex v){return recoveryTemperatureAt(y,v);};
         const auto dry=forwardDryRow(r,out,temperature);
@@ -226,10 +232,7 @@ struct RecoveryRows {
             }
             const auto& r=recovery[k];
             const int i = heat.plan.row[r.target];
-            auto temperature = [&](Vertex v) {
-                const int t = heat.plan.row[v];
-                return t >= 0 ? y[heat.np+t] : heat.tg[v].current_t;
-            };
+            auto temperature = [&](Vertex v) { return recoveryTemperatureAt(y,v); };
             const auto boundaryState = recoveryTemperature(r,out,temperature);
             out.residual[heat.np+i] -= boundaryState.value;
             for (const auto& [v,coeff] : boundaryState.t) {
