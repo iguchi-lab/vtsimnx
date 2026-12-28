@@ -268,7 +268,6 @@ EXCEPTIONS = [
     ("core/thermal/thermal_solver_linear_direct.cpp", "solveHeatingConstraint", 32),
     ("core/thermal/thermal_solver_linear_direct.cpp", "solveCoolingConstraint", 35),
     ("core/thermal/thermal_solver_linear_direct.cpp", "solveTemperaturesLinearDirect", 42),
-    ("core/ventilation/passive_dead_end_reduction.h", "PassiveDeadEndReduction", 49),
     ("core/ventilation/pressure_mixed_passive_network.cpp", "tryNativeMixedPassive", 31),
     ("core/ventilation/pressure_native_constraints.h", "forEachGaugeAnchor", 40),
     ("core/ventilation/pressure_newton.cpp", "solve", 44),
