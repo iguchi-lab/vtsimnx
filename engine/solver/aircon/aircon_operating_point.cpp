@@ -26,7 +26,7 @@ double currentRatio(const VentilationNetwork& network, const VertexProperties& n
 } // namespace
 
 void AirconController::captureAirflowCandidate(ThermalNetwork& thermal,
-        VentilationNetwork& ventilation, const std::string& key, double ratio) const {
+        VentilationNetwork& ventilation, const std::string& key, double ratio) {
     airflowCandidateSnapshot_.emplace();
     auto& snap=*airflowCandidateSnapshot_;
     snap.key=key; snap.ratio=ratio;
@@ -35,7 +35,7 @@ void AirconController::captureAirflowCandidate(ThermalNetwork& thermal,
 }
 
 bool AirconController::rejectHumidityAirflowCandidate(ThermalNetwork& thermal,
-        VentilationNetwork& ventilation, std::ostream& logs, const std::string& detail) const {
+        VentilationNetwork& ventilation, std::ostream& logs, const std::string& detail) {
     if (!airflowCandidateSnapshot_) return false;
     for (auto v:thermal.getGraph().vertices())
         if (!std::isfinite(thermal.getGraph()[v].current_t)) return false;
@@ -115,7 +115,7 @@ std::string AirconController::invalidMixedSupplyOutlet(ThermalNetwork& thermal) 
 }
 
 bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
-        VentilationNetwork& ventilation, const FlowRateMap& flows, std::ostream& logs) const {
+        VentilationNetwork& ventilation, const FlowRateMap& flows, std::ostream& logs) {
     // Called only after the complete coupled candidate passed physical checks.
     // Coordinate one equipment search at a time; other units retain their
     // airflow while their temperature/humidity/capacity controls are re-solved.

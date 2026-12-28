@@ -123,35 +123,27 @@ bool wetReheatTrial(const Graph& graph, const HumidityNetworkTerms& terms,
 // Probe all controlled supply boundaries together. One factorization serves the
 // baseline and every response column; the small AC response system accounts for
 // cross-room interference before the outer physical constraint iteration.
-std::optional<Vertex> updateHumidistatRequests(
-                              NodeStateView nodes, const HumidityNetworkTerms& terms,
-                              double dt, double tolerance,
-                              const HumiditySolverContext& current,
-                              HumiditySolverContext& probe,
-                              simulation::TimestepSolveMetrics* metrics, bool moist) {
-    auto& graph = nodes.graph;
-    bool active = false;
-    for (Vertex v : terms.nodes)
-        active = active || (graph[v].type == "aircon" && aircon::humidity_control::enabled(graph[v]));
-    if (!active) return {};
-    std::size_t equipment = 0;
+struct HumidistatResponse {
+    Eigen::VectorXd base, baseSet, baseIn, target;
+    Eigen::MatrixXd gains, inletGains;
+};
+
+struct HumidistatSolution {
+    Eigen::VectorXd request, intake;
+    std::vector<bool> limited;
+};
+
+struct HumidistatUnits {
     std::vector<Vertex> units, rooms, inlets;
     std::vector<double> targets;
-    for (Vertex ac : terms.nodes) {
-        auto& node = graph[ac];
-        if (node.type != "aircon") continue;
-        ++equipment;
-        if (!aircon::humidity_control::enabled(node)) continue;
-        const auto room = vertexByKeyOrThrow(nodes, node.set_node);
-        const double targetX = aircon::humidity_control::targetHumidityRatio(node, graph[room].current_t);
-        node.aircon_step.humidity_demand = graph[room].current_x > targetX + 1e-8;
-        node.aircon_step.humidity_supply_request = targetX;
-        if (!(terms.outSum[ac] > 1e-9)) continue; // restart fan before probing
-        units.push_back(ac); rooms.push_back(room); inlets.push_back(vertexByKeyOrThrow(nodes, node.in_node));
-        targets.push_back(targetX);
-    }
-    const Eigen::Index n = static_cast<Eigen::Index>(units.size());
-    if (n == 0) return {};
+};
+
+HumidistatResponse probeHumidistats(
+    Graph& graph, const HumidistatUnits& group, const HumidityNetworkTerms& terms,
+    double dt, double tolerance, const HumiditySolverContext& current,
+    HumiditySolverContext& probe, simulation::TimestepSolveMetrics* metrics) {
+    const auto& [units, rooms, inlets, targets] = group;
+    const auto n = static_cast<Eigen::Index>(units.size());
     // 項は共有し、未知数の並びだけ空調ノードを除いたものを使う（#233）。
     std::vector<Vertex> vertices = terms.updateVertices;
     vertices.erase(std::remove_if(vertices.begin(), vertices.end(), [&](Vertex v) {
@@ -160,7 +152,9 @@ std::optional<Vertex> updateHumidistatRequests(
     probe.xN = current.xN;
     probe.xIterate = current.xIterate;
     probe.xSolved = current.xSolved;
-    Eigen::VectorXd base(n), baseSet(n), baseIn(n), target(n);
+    HumidistatResponse response;
+    auto& [base, baseSet, baseIn, target, gains, inletGains] = response;
+    base.resize(n); baseSet.resize(n); baseIn.resize(n); target.resize(n);
     for (Eigen::Index i = 0; i < n; ++i) {
         // A hypothetical zero boundary can violate prescribed moisture sinks.
         base[i] = std::max({0.0, graph[units[i]].current_x, graph[inlets[i]].current_x});
@@ -183,7 +177,7 @@ std::optional<Vertex> updateHumidistatRequests(
         baseSet[i] = probe.xSolved[rooms[i]]; baseIn[i] = probe.xSolved[inlets[i]];
     }
     constexpr double delta = 0.01;
-    Eigen::MatrixXd gains(n,n), inletGains(n,n);
+    gains.resize(n,n); inletGains.resize(n,n);
     for (Eigen::Index column = 0; column < n; ++column) {
         probe.xIterate[units[column]] = base[column] + delta;
         solveProbe();
@@ -193,6 +187,15 @@ std::optional<Vertex> updateHumidistatRequests(
         }
         probe.xIterate[units[column]] = base[column];
     }
+    return response;
+}
+
+HumidistatSolution constrainHumidistats(const Graph& graph, const HumidistatUnits& group,
+                                        const HumidistatResponse& response) {
+    const auto& [base, baseSet, baseIn, target, gains, inletGains] = response;
+    const auto& units = group.units;
+    const auto& inlets = group.inlets;
+    const auto n = base.size();
     Eigen::VectorXd adjustment = gains.completeOrthogonalDecomposition().solve(target-baseSet);
     Eigen::VectorXd request = base + adjustment;
     // A constrained unit cannot provide its hypothetical target boundary.
@@ -207,7 +210,7 @@ std::optional<Vertex> updateHumidistatRequests(
             const double inletX = graph[inlets[i]].current_x;
             const bool simultaneous = aircon::humidity_control::simultaneous(node);
             const bool temperatureHeld = simultaneous ||
-                node.current_pre_temp >= node.current_requested_pre_temp-1e-4;
+                node.current_pre_temp >= node.current_requested_pre_temp-aircon::tol::kTempBandK;
             const double upperX = std::min(inletX,
                 aircon::latent::saturationHumidityUpperBound(node.current_t));
             const double lowerX = std::min(inletX,
@@ -216,9 +219,9 @@ std::optional<Vertex> updateHumidistatRequests(
                 node.aircon_step.humidity_capacity_limited ||
                 (node.control_mode == AirconControlMode::HumidityPriority &&
                  node.aircon_step.humidity_overcool_hold &&
-                 node.current_pre_temp <= node.current_requested_pre_temp-node.max_overcooling+1e-4) ||
-                (node.on && temperatureHeld && request[i] > upperX+1e-8) ||
-                (node.on && simultaneous && request[i] < lowerX-1e-8);
+                 node.current_pre_temp <= node.current_requested_pre_temp-node.max_overcooling+aircon::tol::kTempBandK) ||
+                (node.on && temperatureHeld && request[i] > upperX+aircon::tol::kHumidistatX) ||
+                (node.on && simultaneous && request[i] < lowerX-aircon::tol::kHumidistatX);
             if (bound) { limited[i] = true; added = true; }
         }
         if (!added) break;
@@ -241,14 +244,48 @@ std::optional<Vertex> updateHumidistatRequests(
             request[freeUnits[i]] = base[freeUnits[i]]+freeAdjustment[i];
         }
     }
-    const Eigen::VectorXd intake = baseIn + inletGains * adjustment;
+    Eigen::VectorXd intake = baseIn + inletGains * adjustment;
     if (!request.allFinite() || !intake.allFinite()) throw simulation::Error(
         simulation::ErrorCode::HumidityNotConverged, "Nonfinite humidistat response solution");
+    return {std::move(request), std::move(intake), std::move(limited)};
+}
+
+std::optional<Vertex> updateHumidistatRequests(
+                              NodeStateView nodes, const HumidityNetworkTerms& terms,
+                              double dt, double tolerance,
+                              const HumiditySolverContext& current,
+                              HumiditySolverContext& probe,
+                              simulation::TimestepSolveMetrics* metrics, bool moist) {
+    auto& graph = nodes.graph;
+    bool active = false;
+    for (Vertex v : terms.nodes)
+        active = active || (graph[v].type == "aircon" && aircon::humidity_control::enabled(graph[v]));
+    if (!active) return {};
+    std::size_t equipment = 0;
+    HumidistatUnits group;
+    auto& [units, rooms, inlets, targets] = group;
+    for (Vertex ac : terms.nodes) {
+        auto& node = graph[ac];
+        if (node.type != "aircon") continue;
+        ++equipment;
+        if (!aircon::humidity_control::enabled(node)) continue;
+        const auto room = vertexByKeyOrThrow(nodes, node.set_node);
+        const double targetX = aircon::humidity_control::targetHumidityRatio(node, graph[room].current_t);
+        node.aircon_step.humidity_demand = graph[room].current_x > targetX + aircon::tol::kHumidistatX;
+        node.aircon_step.humidity_supply_request = targetX;
+        if (!(terms.outSum[ac] > 1e-9)) continue; // restart fan before probing
+        units.push_back(ac); rooms.push_back(room); inlets.push_back(vertexByKeyOrThrow(nodes, node.in_node));
+        targets.push_back(targetX);
+    }
+    const Eigen::Index n = static_cast<Eigen::Index>(units.size());
+    if (n == 0) return {};
+    const auto response = probeHumidistats(graph, group, terms, dt, tolerance, current, probe, metrics);
+    const auto [request, intake, limited] = constrainHumidistats(graph, group, response);
     for (Eigen::Index i = 0; i < n; ++i) {
-        if (gains.row(i).norm() <= 1e-10) continue; // disconnected target remains visibly unmet
+        if (response.gains.row(i).norm() <= 1e-10) continue; // disconnected target remains visibly unmet
         auto& node = graph[units[i]];
         node.aircon_step.humidity_supply_request = std::max(0.0, request[i]);
-        node.aircon_step.humidity_demand = request[i] < intake[i] - 1e-8;
+        node.aircon_step.humidity_demand = request[i] < intake[i] - aircon::tol::kHumidistatX;
         if (equipment == 1 && aircon::humidity_control::coupledEnabled() &&
             !limited[i] && wetReheatTrial(graph, terms, units[i], rooms[i], moist))
             return units[i];

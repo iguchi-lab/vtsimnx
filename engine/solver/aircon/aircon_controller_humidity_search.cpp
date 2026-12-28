@@ -111,7 +111,7 @@ bool AirconController::advanceHumidityOvercoolSearch(const std::string& airconKe
                                                      VertexProperties& nodeProps,
                                                      const RuntimeContext& context,
                                                      std::ostream& logs,
-                                                     std::vector<AirconStateProposal>* outProposals) const {
+                                                     std::vector<AirconStateProposal>* outProposals) {
     auto& step = nodeProps.aircon_step;
     auto& bracket = step.humidity_search;
     const double requested = nodeProps.current_requested_pre_temp;
@@ -173,7 +173,7 @@ bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwor
                                                    std::ostream& logs,
                                                    bool* supplyHumidityChanged,
                                                    std::vector<AirconStateProposal>* outProposals,
-                                                   bool ductCapacityLimited) const {
+                                                   bool ductCapacityLimited) {
     const double oldSupplyX = nodeProps.current_x;
     const double residual = loads.supplyX - oldSupplyX;
     const bool humidityPriority = aircon::humidity_control::enabled(nodeProps) &&

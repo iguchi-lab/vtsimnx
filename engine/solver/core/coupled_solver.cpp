@@ -1,3 +1,4 @@
+#include "core/coupled_equipment.h"
 #include "core/ventilation/air_density.h"
 #include "aircon/heating_constraint.h"
 #include "aircon/aircon_latent.h"
@@ -571,65 +572,6 @@ struct CoupledSystem {
         return true;
     }
 
-    // A massless direct-return coil owns no separate storage
-    // equation other than the common mixing row. Prove the actual topology
-    // rather than inferring it from the equipment name alone.
-    bool fixedDirectCirculation(Vertex coil) const {
-        const auto& ac = tg[coil];
-        double inlet = 0., supply = 0.;
-        unsigned inCount = 0, outCount = 0;
-        for (auto e : vg.edges()) {
-            const auto& a = vg[vg.source(e)].key;
-            const auto& b = vg[vg.target(e)].key;
-            if (a != ac.key && b != ac.key) continue;
-            const auto& branch = vg[e];
-            const double flow = branch.current_enabled ? branch.current_vol : 0.;
-            if (FlowCalculation::resolveFlowLaw(branch) != FlowCalculation::FlowLaw::FixedVolume ||
-                (branch.current_enabled && branch.current_humidity_generation != 0.) ||
-                !(flow >= 0.)) return false;
-            if (a == ac.in_node && b == ac.key) {
-                inlet += flow; ++inCount;
-            } else if (a == ac.key && b == ac.set_node) {
-                supply += flow; ++outCount;
-            } else return false;
-        }
-        return inCount == 1 && outCount == 1 && inlet == supply && (!ac.on || inlet > 0.);
-    }
-
-    bool sourceFreeCoil(Vertex coil, const std::vector<Edge>& incident) const {
-        if (tg[coil].heat_source!=0.) return false;
-        for (auto e : incident) {
-            if (tg[e].current_enabled && (tg[e].type != "advection" ||
-                                          tg[e].moisture_conductance != 0.)) return false;
-        }
-        return true;
-    }
-
-    bool fixedDuctSetting(Vertex coil) const {
-        const auto& ac=tg[coil];
-        int fans=0, outlets=0;
-        for (auto e : vg.edges()) {
-            const auto& a=vg[vg.source(e)].key;
-            const auto& b=vg[vg.target(e)].key;
-            if (a!=ac.key && b!=ac.key) continue;
-            const auto& branch=vg[e];
-            if (!branch.current_enabled || branch.current_humidity_generation!=0.) return false;
-            if (a==ac.in_node && b==ac.key && branch.type=="fan" && branch.subtype=="aircon" &&
-                branch.q_max>0. && branch.p_max>0.) ++fans;
-            else if (a==ac.key && b!=ac.in_node && branch.type!="fan") ++outlets;
-            else return false;
-        }
-        return fans==1 && outlets>0;
-    }
-
-    bool moistAirconTopology(Vertex coil, const std::vector<Edge>& incident) const {
-        if (!sourceFreeCoil(coil,incident)) return false;
-        // Inactive coils have only transport rows, no controlled outlet.
-        if (!tg[coil].on) return true;
-        return aircon::airflow::isDuctCentralModel(tg[coil])
-            ? fixedDuctSetting(coil) : fixedDirectCirculation(coil);
-    }
-
     int airconInlet(int i, int room) const {
         const auto& ac=tg[vertexAtRow[i]];
         if (!aircon::airflow::isDuctCentralModel(ac)) return room;
@@ -641,11 +583,12 @@ struct CoupledSystem {
     bool prepareEquipment(ThermalNetwork& net, bool coupled, std::vector<bool>& extra) {
         for (auto e : vg.edges())
             if (FlowCalculation::resolveFlowLaw(vg[e]) == FlowCalculation::FlowLaw::Unknown) return false;
+        const EquipmentTopology equipment{vg,tg};
         for (auto v : net.nodeGroups().air) {
             const auto& unit = tg[v];
             if (unit.type == "aircon" &&
                 (!unit.calc_t || !coupled || (water &&
-                    !moistAirconTopology(v,net.directTContext().topology.incidentEdges[v])))) return false;
+                    !equipment.moistAirconTopology(v,net.directTContext().topology.incidentEdges[v])))) return false;
             if (unit.type != "hrv") continue;
             if (!coupled || !bindRecovery(vg, tg, net, v, water != nullptr, extra, recovery)) return false;
         }

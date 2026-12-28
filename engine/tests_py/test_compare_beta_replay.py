@@ -44,7 +44,7 @@ echo "$VTSIMNX_BETA_COUPLING,$VTSIMNX_BETA_HVAC_CONSTRAINTS,$VTSIMNX_BETA_MOIST_
 
 
 def test_beta_allowlist_matches_solver_provenance():
-    header = Path(cmp.__file__).resolve().parents[1] / "solver/app/solver_provenance.h"
+    header = Path(cmp.__file__).resolve().parents[1] / "solver/core/coupling_options.h"
     names = re.findall(r'"VTSIMNX_BETA_([A-Z_]+)"', header.read_text(encoding="utf-8"))
     assert set(names) == set(cmp.BETA_KEYS)
 
@@ -63,3 +63,12 @@ def test_duct_modes_replay_from_archive():
     assert flags == {"DUCT_NEWTON": "both"}
     with pytest.raises(ValueError, match="DUCT_EARLY_STOP"):
         cmp.normalize_duct_flags({"DUCT_EARLY_STOP": "1"})
+
+
+@pytest.mark.parametrize("speed,expected", [(None, "moist_restart"), ("0", "0"), ("1", "restart")])
+def test_archived_restart(speed, expected):
+    flags = {"DUCT_HEATING_RESTART": "1"}
+    if speed is not None:
+        flags["DUCT_MIN_SPEED"] = speed
+    cmp.normalize_duct_flags(flags)
+    assert flags == {"DUCT_MIN_SPEED": expected}

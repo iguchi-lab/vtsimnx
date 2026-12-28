@@ -1,4 +1,5 @@
 #pragma once
+#include "core/coupling_options.h"
 
 #include <cstdlib>
 #include <utility>
@@ -21,17 +22,12 @@ namespace solver_provenance {
 inline nlohmann::json collect() {
     using Json = nlohmann::json;
     Json env = Json::object();
+    for (int i = 0; i < coupling_options::Count; ++i) {
+        auto value = coupling_options::RunSettings::get(static_cast<coupling_options::Key>(i));
+        env[coupling_options::names[i]] = value ? Json(value) : Json(nullptr);
+    }
     for (const char* key : {
-        "VTSIMNX_BETA_COUPLING",
-        "VTSIMNX_BETA_MOIST_PT",
-        "VTSIMNX_BETA_HVAC_CONSTRAINTS",
-        "VTSIMNX_BETA_DUCT_NEWTON",
-        "VTSIMNX_BETA_DUCT_MIN_SPEED",
-        "VTSIMNX_BETA_DUCT_HEATING_RESTART",
-        "VTSIMNX_BETA_DUCT_CYCLING",
         "VTSIMNX_DUCT_COOLING_EXTRAPOLATION_MAX_C",
-        "VTSIMNX_BETA_COIL_MOISTURE",
-        "VTSIMNX_BETA_ROOM_CONDENSATION",
         "VTSIMNX_CRIEPI_LIFT_GUARD",
         "VTSIMNX_AIRCON_PROFILE",
         "VTSIMNX_COUPLING_PROFILE",

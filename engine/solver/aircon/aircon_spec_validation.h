@@ -3,7 +3,7 @@
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cmath>
-#include <set>
+#include "aircon/aircon_rules.h"
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -17,10 +17,8 @@ inline void validateCoilSpec(const nlohmann::json& spec, AirconControlMode contr
     const bool idealRoomLoad = idealRoomLoadControlMode(control);
     const std::string method = toLowerCopy(spec.value("latent_method",
         humidityControl ? std::string("ideal_coil") : std::string("rh95")));
-    static const std::set<std::string> methods{"rh95", "rh100", "none", "bf", "coil_aoaf", "aoaf", "literature", "ideal_coil"};
-    if (!methods.count(method)) throw std::runtime_error("invalid ac_spec.latent_method: " + method);
-    if (control == AirconControlMode::TemperatureHumidity && method != "none" && method != "rh100" &&
-        method != "ideal_coil")
+    if (!rules::contains(rules::LATENT_METHODS, method)) throw std::runtime_error("invalid ac_spec.latent_method: " + method);
+    if (control == AirconControlMode::TemperatureHumidity && !rules::contains(rules::SIMULTANEOUS_METHODS, method))
         throw std::runtime_error("temperature_humidity latent_method requires ideal_coil (none/rh100 aliases)");
     // ideal_room_load ignores latent_method; do not require a coil humidity model.
     if (!humidityControl && !idealRoomLoad && method == "ideal_coil")
@@ -32,12 +30,12 @@ inline void validateCoilSpec(const nlohmann::json& spec, AirconControlMode contr
         if (it == spec.end()) return;
         if (it->is_number()) {
             const double v = it->get<double>();
-            if (bypass ? finiteNonnegative(v) && v <= 0.99 : finitePositive(v)) return;
+            if (bypass ? finiteNonnegative(v) && v <= rules::MAX_BYPASS : finitePositive(v)) return;
         }
         throw std::runtime_error(std::string("invalid ac_spec.") + key);
     };
-    for (const char* key : {"bf", "BF", "bypass_factor"}) check(key, true);
-    for (const char* key : {"bf_reference_flow_rate", "Af", "Ao", "coil_face_area", "coil_surface_area"})
+    for (const char* key : rules::BYPASS_KEYS) check(key, true);
+    for (const char* key : rules::POSITIVE_KEYS)
         check(key, false);
 }
 

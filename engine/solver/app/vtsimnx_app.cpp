@@ -550,6 +550,7 @@ static bool writeErrorOutput(const char* outputPath,
 } // namespace
 
 int runVtsimnxSolverApp(const char* inputPath, const char* outputPath) {
+    const coupling_options::RunSettings settings;
     simulation::data_profile::reset(std::getenv("VTSIMNX_DATA_PROFILE") != nullptr);
     const std::filesystem::path outputJsonPath = std::filesystem::path(outputPath);
     const std::filesystem::path outputParent = outputJsonPath.has_parent_path() ? outputJsonPath.parent_path()

@@ -14,7 +14,6 @@ void testCouplingDefaults() {
     using namespace coupling_options;
     constexpr const char* names[] = {
         "VTSIMNX_BETA_ROOM_CONDENSATION", "VTSIMNX_BETA_DUCT_MIN_SPEED",
-        "VTSIMNX_BETA_DUCT_EARLY_STOP", "VTSIMNX_BETA_DUCT_HEATING_RESTART",
         "VTSIMNX_BETA_DUCT_CYCLING", "VTSIMNX_BETA_COIL_MOISTURE"};
     std::vector<std::optional<std::string>> saved;
     for (auto name : names) {
@@ -33,10 +32,21 @@ void testCouplingDefaults() {
             expectTrue(condensation().enabled() == enabled(0) &&
                        condensation().enabled(true) == (name != names[0] || on) &&
                        minimumSpeed(false) == enabled(1) && minimumSpeed(true) == (name != names[1] || on) &&
-                       heatingRestart() == enabled(3) &&
-                       cycling() == enabled(4) && wetCoil() == (name != names[5] || on), "independent explicit settings");
+                       !heatingRestart() &&
+                       cycling() == enabled(2) && wetCoil() == (name != names[3] || on), "independent explicit settings");
         }
         unsetenv(name);
+    }
+    {
+        RunSettings run;
+        setenv(names[1], "moist_restart", 1);
+        expectTrue(!heatingRestart(), "run snapshot");
+        {
+            RunSettings nested;
+            expectTrue(heatingRestart() && minimumSpeed(true) && !minimumSpeed(false), "wet restart");
+        }
+        expectTrue(!heatingRestart(), "restore outer settings");
+        unsetenv(names[1]);
     }
     for (size_t i = 0; i < saved.size(); ++i)
         if (saved[i]) setenv(names[i], saved[i]->c_str(), 1);

@@ -18,7 +18,7 @@ struct DuctOptions {
     DuctOptions() {
         const char* raw = coupling_options::requestedMode();
         const auto constraints = coupling_options::constraints();
-        const char* value = std::getenv("VTSIMNX_BETA_DUCT_NEWTON");
+        const char* value = coupling_options::RunSettings::get(coupling_options::DUCT_NEWTON);
         if (!raw && !constraints.specified() && !value) return;
 
         const coupled_solver::TrialMode mode(raw);

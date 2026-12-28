@@ -55,11 +55,11 @@ GROUPS = (
 # Never record or restore arbitrary environment variables.
 BETA_KEYS = (
     "COUPLING", "MOIST_PT", "HVAC_CONSTRAINTS", "DUCT_NEWTON",
-    "DUCT_MIN_SPEED", "DUCT_HEATING_RESTART", "DUCT_CYCLING", "COIL_MOISTURE",
+    "DUCT_MIN_SPEED", "DUCT_CYCLING", "COIL_MOISTURE",
     "ROOM_CONDENSATION",
 )
-RETIRED_KEYS = ("DUCT_HEATING_LIMIT", "DUCT_COOLING_LIMIT", "DUCT_EARLY_STOP")
-MODES = ("0", "newton", "picard", "anderson", "newton_direct", "sequential_hvac",
+RETIRED_KEYS = ("DUCT_HEATING_RESTART", "DUCT_HEATING_LIMIT", "DUCT_COOLING_LIMIT", "DUCT_EARLY_STOP")
+MODES = ("0", "newton", "newton_direct", "sequential_hvac",
          "newton_hvac", "auto_hvac")
 
 
@@ -68,6 +68,8 @@ DUCT_LIMITS = ("heating", "cooling", "both")
 
 def normalize_duct_flags(flags: dict[str, str]) -> None:
     """Translate archived .mode files for solvers supporting compact duct modes."""
+    if flags.pop("DUCT_HEATING_RESTART", "0") == "1" and flags.get("DUCT_MIN_SPEED") != "0":
+        flags["DUCT_MIN_SPEED"] = "restart" if "DUCT_MIN_SPEED" in flags else "moist_restart"
     if flags.pop("DUCT_EARLY_STOP", "0") == "1":
         raise ValueError("DUCT_EARLY_STOP=1 requires the original experimental solver")
     heat = flags.pop("DUCT_HEATING_LIMIT", None)
@@ -85,6 +87,8 @@ def allowed_modes(key: str) -> tuple[str, ...]:
         return MODES
     if key == "DUCT_NEWTON":
         return ("0", "1", *DUCT_LIMITS)
+    if key == "DUCT_MIN_SPEED":
+        return ("0", "1", "restart", "moist_restart")
     if key == "MOIST_PT":
         return ("0", "newton_moist_coupled")
     return ("0", "1")

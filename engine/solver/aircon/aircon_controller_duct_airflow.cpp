@@ -23,7 +23,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
                                                         const FlowRateMap& flowRates,
                                                         std::ostream& logs,
                                                         std::vector<AirconStateProposal>* outProposals,
-                                                        aircon::airflow::HeatingFanSpeedSearch* search) const {
+                                                        aircon::airflow::HeatingFanSpeedSearch* search) {
     bool adjustmentMade = false;
 
     for (const auto& airconKey : getAirconKeys()) {

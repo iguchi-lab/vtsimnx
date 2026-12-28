@@ -66,8 +66,7 @@ private:
     std::unordered_map<std::string, std::unique_ptr<acmodel::AirconSpec>> airconModels;
     int logVerbosity_ = 1;
     // moist_enthalpy_enabled: 処理熱量を mDot*Δh で評価する
-    // checkAndAdjustCapacity 等の const API から同期するため mutable
-    mutable bool moistEnthalpyEnabled_ = false;
+    bool moistEnthalpyEnabled_ = false;
 
     struct RuntimeContext {
         AirconValidationData validData;
@@ -95,12 +94,12 @@ private:
     const VertexProperties& controlRoom(const ThermalNetwork& network, std::size_t index,
                                         const std::string& key) const;
 
-    mutable aircon::AirconTimestepSearches timestep_;
-    mutable aircon::AirconAttemptWarmState warm_;
+    aircon::AirconTimestepSearches timestep_;
+    aircon::AirconAttemptWarmState warm_;
     simulation::detail::CoupledNetworkRuntimeState attemptStateBuffer_;
-    mutable std::optional<aircon::HumidityCandidateSnapshot> airflowCandidateSnapshot_;
+    std::optional<aircon::HumidityCandidateSnapshot> airflowCandidateSnapshot_;
     void captureAirflowCandidate(ThermalNetwork& thermal, VentilationNetwork& ventilation,
-                                const std::string& key, double ratio) const;
+                                const std::string& key, double ratio);
 
     aircon::operating_point::CoolingRequest coolingRequest(
         ThermalNetwork& thermal, const VertexProperties& node, bool temperatureDemand,
@@ -139,7 +138,7 @@ private:
                                  double humidityAbsTol,
                                  bool& allControlled,
                                  bool* supplyHumidityChanged,
-                                 std::vector<AirconStateProposal>* outProposals) const;
+                                 std::vector<AirconStateProposal>* outProposals);
 
     // humidistat 有効時: 温度 ON/OFF 結果を冷却要求で上書きし、min_process フラグも更新する。
     void applyHumidistatOnOffOverride(ThermalNetwork& thermalNetwork,
@@ -150,7 +149,7 @@ private:
                                       double targetTemp,
                                       double configuredRestartFloorK,
                                       const FlowRateMap* flowRates,
-                                      bool& overcool, bool& minimum) const;
+                                      bool& overcool, bool& minimum);
 
     // 通常機種: min_process フラグ更新と（非 DUCT の）required_heat_w 上書き。
     void finalizeOrdinaryMinProcess(VertexProperties& nodeProps,
@@ -179,7 +178,7 @@ private:
                                      std::ostream& logs,
                                      bool* supplyHumidityChanged,
                                      std::vector<AirconStateProposal>* outProposals,
-                                     bool ductCapacityLimited) const;
+                                     bool ductCapacityLimited);
 
     // 物理的な機器上限とコイル下限から、判定幅を含めて収まる探索目標を求める。
     std::optional<double> capacitySearchTarget(
@@ -191,28 +190,32 @@ private:
                                        VertexProperties& nodeProps,
                                        const RuntimeContext& context,
                                        std::ostream& logs,
-                                       std::vector<AirconStateProposal>* outProposals) const;
+                                       std::vector<AirconStateProposal>* outProposals);
 
     enum class CapacityUnitOutcome { Unchanged, Adjusted, FlowBoosted };
     enum class HumidityRecoveryOutcome { Unchanged, SettledToHumidistat, BracketMoved };
 
-    // 1 台の能力上限探索。区間・合格条件・風量ブーストの条件は現状維持。
+    struct CapacityPass {
+        ThermalNetwork& thermalNetwork;
+        const SimulationConstants& constants;
+        VentilationNetwork& ventNetwork;
+        bool serialized;
+        std::size_t runningUnits;
+        std::string& activeKey;
+        std::ostream& logs;
+        std::vector<AirconStateProposal>* proposals;
+    };
+
     CapacityUnitOutcome advanceCapacityLimitSearch(
-        ThermalNetwork& thermalNetwork, const SimulationConstants& constants,
-        VentilationNetwork& ventNetwork,
-        const CapacityCandidate& candidate, VertexProperties& nodeProps,
-        bool serializeCapacitySearch, std::size_t runningUnits,
-        std::string& capacitySearchKey,
-        std::optional<double>& pendingRecovery,
-        std::ostream& logs,
-        std::vector<AirconStateProposal>* outProposals) const;
+        const CapacityPass& pass, const CapacityCandidate& candidate,
+        VertexProperties& nodeProps, std::optional<double>& pendingRecovery);
 
     // 湿度機の余裕能力回復。最初の 1 台だけ。合格条件は現状維持。
     HumidityRecoveryOutcome recoverHumiditySpareCapacity(
         const CapacityCandidate& candidate, VertexProperties& nodeProps,
         double maxHeatCapacity,
         std::ostream& logs,
-        std::vector<AirconStateProposal>* outProposals) const;
+        std::vector<AirconStateProposal>* outProposals);
 
 public:
     // === モデル管理 ===
@@ -296,8 +299,8 @@ public:
                            bool provisionalSwitch = false,
                            bool allowFanOnly = false) const;
 
-    void beginOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) const;
-    void endOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) const;
+    void beginOnOffDurationTimestep(const ThermalNetwork& thermalNetwork);
+    void endOnOffDurationTimestep(const ThermalNetwork& thermalNetwork);
 
     // 湿度ソルバ実行前に空調ノードの吹出湿度境界を整える（外側再計算は要求しない）。
     // calc_x=false の空調を current_x=0 のまま解くと還気循環が室内を乾燥させるため、
@@ -306,7 +309,7 @@ public:
     FlowRateMap collectProcessFlows(const ThermalNetwork& thermal,
                                     const VentilationNetwork& ventilation) const;
     void prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
-                                VentilationNetwork& ventNetwork) const;
+                                VentilationNetwork& ventNetwork);
 
     // Acceptance guard: never convert an unresolved capacity constraint into ok.
     bool checkAcceptedState(ThermalNetwork& thermalNetwork, const FlowRateMap& flowRates,
@@ -315,12 +318,12 @@ public:
     // Advance a finite airflow search only from a physically accepted state.
     // true requests a new complete coupled solve from the same timestep inventory.
     bool advanceHumidityAirflowSearch(ThermalNetwork& thermal, VentilationNetwork& ventilation,
-                                      const FlowRateMap& flows, std::ostream& logs) const;
+                                      const FlowRateMap& flows, std::ostream& logs);
     // Reject a domain-invalid or coupling-budget-exhausted speculative point.
     // Initial/final-point failures and individual solver errors remain errors;
     // a discarded trial is unavailable, not evidence of physical infeasibility.
     bool rejectHumidityAirflowCandidate(ThermalNetwork& thermal, VentilationNetwork& ventilation,
-                                        std::ostream& logs, const std::string& detail) const;
+                                        std::ostream& logs, const std::string& detail);
 
     // Mixing moist reverse flow into cold supply can require condensation in
     // a plenum. This model has no plenum condensate/latent-heat sink; reject
@@ -335,7 +338,7 @@ public:
                                 double humidityAbsTol = aircon::tol::kSupplyX,
                                 std::vector<AirconStateProposal>* outProposals = nullptr,
                                 bool ductCapacityLimited = false,
-                                aircon::airflow::DuctOperatingPoint* point = nullptr) const;
+                                aircon::airflow::DuctOperatingPoint* point = nullptr);
 
     // DUCT_CENTRAL 用: 処理熱量に応じて送風量を補正する。
     // - 基準熱量=0 -> vol_zero（既定 0）
@@ -353,7 +356,7 @@ public:
                                           const FlowRateMap& flowRates,
                                           std::ostream& logs,
                                           std::vector<AirconStateProposal>* outProposals = nullptr,
-                                          aircon::airflow::HeatingFanSpeedSearch* search = nullptr) const;
+                                          aircon::airflow::HeatingFanSpeedSearch* search = nullptr);
 
     // === データ収集・ログ ===
     const std::vector<std::string>& getAirconKeys() const;
@@ -411,10 +414,10 @@ public:
     // === 設定 ===
     /** predictStart: 個別空調のスケジュール起動で、前時刻の室温が設定を満たしていれば OFF から解き始める */
     void applyPreset(ThermalNetwork& thermalNetwork, std::ostream& logFile,
-                     bool predictStart = false, std::uint32_t minOffTimesteps = 0) const;
+                     bool predictStart = false, std::uint32_t minOffTimesteps = 0);
 
     /** 能力超過時の二分探索 bracket をクリア（タイムステップ先頭で呼ぶ） */
-    void resetTimestepControlSearches() const {
+    void resetTimestepControlSearches() {
         timestep_.clearTimestep();
         airflowCandidateSnapshot_.reset();
     }

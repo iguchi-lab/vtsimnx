@@ -168,7 +168,7 @@ def main():
     if args.min_speed:
         env["VTSIMNX_BETA_DUCT_MIN_SPEED"] = "1"
     if args.heating_restart:
-        env["VTSIMNX_BETA_DUCT_HEATING_RESTART"] = "1"
+        env["VTSIMNX_BETA_DUCT_MIN_SPEED"] = "restart" if args.min_speed else "moist_restart"
     if args.cycling:
         env["VTSIMNX_BETA_DUCT_CYCLING"] = "1"
     failed = []
