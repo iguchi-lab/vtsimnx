@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 950 435" role="img" aria-labelledby="title desc"><title id="title">水分を消去する前後のJacobian</title><desc id="desc">圧力、温度、湿度、制御の4群から湿度を消去し、残す3群に湿度の感度を反映する。</desc><rect width="950" height="435" fill="#f6f9fc"/><g font-family="Noto Sans CJK JP, sans-serif" text-anchor="middle" fill="#19344b">
+<text x="234" y="40" font-size="25">縮約前の概念図</text>
+<text x="741" y="40" font-size="25">水分の応答を反映した系</text>
+<text x="175" y="84" font-size="23">p</text>
+<text x="77" y="132" font-size="19">空気収支</text>
+<rect x="140" y="97" width="70" height="55" rx="5" fill="#d8e8f8"/>
+<text x="175" y="132" font-size="23">J<tspan dy="5" font-size="16">pp</tspan></text>
+<rect x="216" y="97" width="70" height="55" rx="5" fill="#d8e8f8"/>
+<text x="251" y="132" font-size="23">J<tspan dy="5" font-size="16">pT</tspan></text>
+<rect x="292" y="97" width="70" height="55" rx="5" fill="#ffebcc"/>
+<text x="327" y="132" font-size="23">J<tspan dy="5" font-size="16">pX</tspan></text>
+<rect x="368" y="97" width="70" height="55" rx="5" fill="#d8e8f8"/>
+<text x="403" y="132" font-size="23">J<tspan dy="5" font-size="16">pu</tspan></text>
+<text x="251" y="84" font-size="23">T</text>
+<text x="77" y="193" font-size="19">熱収支</text>
+<rect x="140" y="158" width="70" height="55" rx="5" fill="#d8e8f8"/>
+<text x="175" y="193" font-size="23">J<tspan dy="5" font-size="16">Tp</tspan></text>
+<rect x="216" y="158" width="70" height="55" rx="5" fill="#d8e8f8"/>
+<text x="251" y="193" font-size="23">J<tspan dy="5" font-size="16">TT</tspan></text>
+<rect x="292" y="158" width="70" height="55" rx="5" fill="#ffebcc"/>
+<text x="327" y="193" font-size="23">J<tspan dy="5" font-size="16">TX</tspan></text>
+<rect x="368" y="158" width="70" height="55" rx="5" fill="#d8e8f8"/>
+<text x="403" y="193" font-size="23">J<tspan dy="5" font-size="16">Tu</tspan></text>
+<text x="327" y="84" font-size="23">X</text>
+<text x="77" y="254" font-size="19">水分収支</text>
+<rect x="140" y="219" width="70" height="55" rx="5" fill="#ffebcc"/>
+<text x="175" y="254" font-size="23">J<tspan dy="5" font-size="16">Xp</tspan></text>
+<rect x="216" y="219" width="70" height="55" rx="5" fill="#ffebcc"/>
+<text x="251" y="254" font-size="23">J<tspan dy="5" font-size="16">XT</tspan></text>
+<rect x="292" y="219" width="70" height="55" rx="5" fill="#f9c973"/>
+<text x="327" y="254" font-size="23">J<tspan dy="5" font-size="16">XX</tspan></text>
+<rect x="368" y="219" width="70" height="55" rx="5" fill="#ffebcc"/>
+<text x="403" y="254" font-size="23">J<tspan dy="5" font-size="16">Xu</tspan></text>
+<text x="403" y="84" font-size="23">u</text>
+<text x="77" y="315" font-size="19">制御条件</text>
+<rect x="140" y="280" width="70" height="55" rx="5" fill="#d8e8f8"/>
+<text x="175" y="315" font-size="23">J<tspan dy="5" font-size="16">up</tspan></text>
+<rect x="216" y="280" width="70" height="55" rx="5" fill="#d8e8f8"/>
+<text x="251" y="315" font-size="23">J<tspan dy="5" font-size="16">uT</tspan></text>
+<rect x="292" y="280" width="70" height="55" rx="5" fill="#ffebcc"/>
+<text x="327" y="315" font-size="23">J<tspan dy="5" font-size="16">uX</tspan></text>
+<rect x="368" y="280" width="70" height="55" rx="5" fill="#d8e8f8"/>
+<text x="403" y="315" font-size="23">J<tspan dy="5" font-size="16">uu</tspan></text>
+<text x="665" y="84" font-size="23">p</text>
+<text x="567" y="132" font-size="19">空気収支</text>
+<rect x="630" y="97" width="70" height="55" rx="5" fill="#dbf2eb"/>
+<text x="665" y="132" font-size="23">S<tspan dy="5" font-size="16">pp</tspan></text>
+<rect x="706" y="97" width="70" height="55" rx="5" fill="#dbf2eb"/>
+<text x="741" y="132" font-size="23">S<tspan dy="5" font-size="16">pT</tspan></text>
+<rect x="782" y="97" width="70" height="55" rx="5" fill="#dbf2eb"/>
+<text x="817" y="132" font-size="23">S<tspan dy="5" font-size="16">pu</tspan></text>
+<text x="741" y="84" font-size="23">T</text>
+<text x="567" y="193" font-size="19">熱収支</text>
+<rect x="630" y="158" width="70" height="55" rx="5" fill="#dbf2eb"/>
+<text x="665" y="193" font-size="23">S<tspan dy="5" font-size="16">Tp</tspan></text>
+<rect x="706" y="158" width="70" height="55" rx="5" fill="#dbf2eb"/>
+<text x="741" y="193" font-size="23">S<tspan dy="5" font-size="16">TT</tspan></text>
+<rect x="782" y="158" width="70" height="55" rx="5" fill="#dbf2eb"/>
+<text x="817" y="193" font-size="23">S<tspan dy="5" font-size="16">Tu</tspan></text>
+<text x="817" y="84" font-size="23">u</text>
+<text x="567" y="254" font-size="19">制御条件</text>
+<rect x="630" y="219" width="70" height="55" rx="5" fill="#dbf2eb"/>
+<text x="665" y="254" font-size="23">S<tspan dy="5" font-size="16">up</tspan></text>
+<rect x="706" y="219" width="70" height="55" rx="5" fill="#dbf2eb"/>
+<text x="741" y="254" font-size="23">S<tspan dy="5" font-size="16">uT</tspan></text>
+<rect x="782" y="219" width="70" height="55" rx="5" fill="#dbf2eb"/>
+<text x="817" y="254" font-size="23">S<tspan dy="5" font-size="16">uu</tspan></text>
+<path d="M453 202h48v-10l19 16-19 16v-10h-48Z" fill="#1b7260"/>
+<text x="232" y="376" font-size="18">橙色の行と列を使って X を消去</text>
+<text x="740" y="319" font-size="22">y = (p, T, u)</text>
+<text x="740" y="376" font-size="22">S = Jyy − JyX JXX⁻¹ JXy</text>
+<text x="475" y="414" font-size="16">各マスは変数群のブロック。実際の大きさと非ゼロ位置は機器や求解経路によって変わる。</text>
+</g></svg>
