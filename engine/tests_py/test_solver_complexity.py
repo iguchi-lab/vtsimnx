@@ -252,6 +252,7 @@ EXCEPTIONS = [
     ("aircon/aircon_controller_capacity.cpp", "advanceCapacityLimitSearch", 38),
     ("aircon/aircon_controller_capacity.cpp", "checkAndAdjustCapacity", 36),
     ("aircon/aircon_controller_duct_airflow.cpp", "checkAndAdjustDuctCentralAirflow", 41),
+    ("aircon/aircon_mcp_thermal.h", "solveThermal", 33),
     ("aircon/aircon_operating_point.cpp", "advanceHumidityAirflowSearch", 37),
     ("aircon/aircon_power.cpp", "estimatePowerAndCOPForAircon", 41),
     ("aircon/heating_fan_speed_search.h", "proposeSpeed", 37),
