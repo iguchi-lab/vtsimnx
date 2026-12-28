@@ -1,0 +1,33 @@
+name: Publish v2.7.0
+on:
+  push:
+    branches: [publish/v2.7.0]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Publish verified main commit and verify release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: iguchi-lab/vtsimnx
+          TARGET: db5ef60ad4294a67c104f7c935c4d11b2b20a64e
+        run: |
+          set -eu
+          test "$(gh api repos/$GH_REPO/commits/main --jq .sha)" = "$TARGET"
+          cat > "$RUNNER_TEMP/notes.md" <<'EOF'
+          ## 主な変更
+
+          - 縮約PTXと空調MCPの求解処理を整理し、湿度優先冷房と0℃付近の結露計算を修正しました。
+          - 時刻単位による時間刻み・地盤温度の誤り、低代謝時のPMV、壁初期温度を修正しました。
+          - 内部発熱の放射分を面積比で全量配分し、標準住宅の等級4の窓係数を更新しました。
+          - 東京・断熱等級4〜7の自然室温と暖冷房負荷をSimHeatと比較し、日影の独立検証と室別の基準値を公開しました。
+
+          **更新時の注意**　標準住宅の計算結果が変わります。旧版との比較には、基準ケースも同じ版で入力を再生成して再計算してください。今回、新たに削除予定とした非推奨APIはありません。
+
+          [変更点と移行](https://github.com/iguchi-lab/vtsimnx/blob/v2.7.0/docs/releases/v2.7.0.md) · [年間ベンチマーク](https://github.com/iguchi-lab/vtsimnx/blob/v2.7.0/docs/records/simheat_951.md) · [ローカル実行](https://github.com/iguchi-lab/vtsimnx/blob/v2.7.0/docs/local_execution.md) · [CI](https://github.com/iguchi-lab/vtsimnx/actions/runs/52214246629)
+          EOF
+          gh release create v2.7.0 --target "$TARGET" --latest --title 'vtsimNX v2.7.0 — 連成求解の整理と標準住宅の年間ベンチマーク' --notes-file "$RUNNER_TEMP/notes.md"
+          test "$(gh api repos/$GH_REPO/commits/v2.7.0 --jq .sha)" = "$TARGET"
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = v2.7.0
