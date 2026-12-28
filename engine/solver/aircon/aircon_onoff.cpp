@@ -157,6 +157,13 @@ bool shouldUseRequiredHeat(bool currentlyOn,
            !trust.processFlowTooLow;
 }
 
+bool reverseSetpointDemand(AirconRequestedMode mode, bool on, double requiredHeatW,
+                           const RequiredHeatTrust& trust) {
+    return (mode == AirconRequestedMode::Heating || mode == AirconRequestedMode::Cooling) &&
+           shouldUseRequiredHeat(on, requiredHeatW, trust) &&
+           capacity::hasSensibleDemand(-directionalDemand(mode, requiredHeatW), kLoadDeadbandW);
+}
+
 bool inMinProcessHoldBand(const char* minModeKey,
                           double requiredHeatW,
                           double minProcessHeatW,

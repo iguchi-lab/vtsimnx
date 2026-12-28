@@ -6,6 +6,7 @@
 #include "aircon/aircon_airflow.h"
 #include "aircon/aircon_controller.h"
 #include "aircon/duct_operating_point.h"
+#include "aircon/aircon_network_utils.h"
 #include "aircon/aircon_humidity_control.h"
 #include "core/thermal/thermal_linear_utils.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
@@ -380,6 +381,28 @@ struct AutoBandControl {
     }
 };
 
+static void watchAutoDemand(simulation::Context& ctx, simulation::InnerCouplingContext& inner,
+                            const AutoBandControl& band) {
+    if (!simulation::detail::singleUntimedAuto(ctx.constants, band.choices.size(),
+                                               ctx.aircon.getAirconKeys().size())) return;
+    const auto& [key, mode] = band.choices.front();
+    const auto& ac = ctx.thermal.getNode(key);
+    if (ac.current_mode != mode || !eligibleForEarlyStop(ac, mode == AirconRequestedMode::Heating)) return;
+    inner.reverseLoad = [&ctx, &ac, selected = mode] {
+        if (ac.current_mode != selected || ctx.aircon.hasCapacityFlowBoost() ||
+            !aircon::airflow::solvedDuctSetpoint(ac)) return false;
+        const auto flows = ctx.aircon.collectProcessFlows(ctx.thermal, ctx.ventilation);
+        const double flow = aircon::network_utils::processFlow(ctx.thermal, ac.in_node, ac.key, &flows).volume;
+        if (!std::isfinite(flow)) return false;
+        const auto policy = aircon::onoff::OnOffPolicy::make(false,
+            effectiveAirconTemperatureToleranceK(ctx.constants), ctx.constants.airconRestartBandK);
+        const auto trust = aircon::onoff::buildRequiredHeatTrust(
+            aircon::network_utils::getControlledRoomTemperature(ctx.thermal, ac),
+            ac.current_pre_temp, ac.current_requested_pre_temp, policy.trustBandK, false, flow);
+        return aircon::onoff::reverseSetpointDemand(selected, ac.on, ac.required_heat_w, trust);
+    };
+}
+
 static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timestepResultOut,
                                std::optional<double> heatingRestartBandK, bool* earlyTrial,
                                bool dampDuctRetry, AutoBandControl& band) {
@@ -429,6 +452,7 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     }
 
     bool stoppedEarly = false;
+    watchAutoDemand(ctx, innerCtx, band);
     configureEarlyStop(ctx, innerCtx, step, stoppedEarly, earlyTrial, findSpeed, heatingRestartBandK, trace);
 
     const std::uint64_t airconSigBefore = airconStateSignature(ctx.thermal);
@@ -695,6 +719,8 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
         try {
             runTimestepAttempt(ctx, timestepResultOut, band, &earlyTrial, false, bandControl);
             return;
+        } catch (const simulation::ReverseLoadLimit&) {
+            throw;
         } catch (const RetryWithoutEarlyStop&) {
             // 仮停止を解除して再計算する。
         } catch (const simulation::Error& error) {
@@ -819,12 +845,27 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
     const auto selection = ctx.automatic;
     simulation::AutoBandProfile profile;
     profile.steps = 1;
+    std::optional<simulation::Error> failedOn;
     for (std::size_t pass = 0; pass < effectiveMaxAirconControlIterations(constants); ++pass) {
         band.changed = false;
         band.apply(ctx);
         thermalNetwork.notifyChanged(ThermalChange::AirconValues);
         const auto begin = std::chrono::steady_clock::now();
-        solveSelectedModes(ctx, timestepResultOut, start, band);
+        try {
+            solveSelectedModes(ctx, timestepResultOut, start, band);
+        } catch (const simulation::ReverseLoadLimit& limit) {
+            // Count the free response against the existing AUTO pass budget.
+            // The common restore below discards the entire failed ON state.
+            failedOn = limit;
+            band.choices.front().second = AirconRequestedMode::Off;
+            band.canSelectEarly = false;
+            band.changed = true;
+        } catch (const simulation::Error&) {
+            if (!failedOn) throw;
+            start.restore(ctx);
+            ctx.automatic = selection;
+            throw *failedOn;
+        }
         ++profile.attempts;
         if (!band.changed) {
             metrics->autoBand = profile;
@@ -834,9 +875,13 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
         profile.discardedPressureSolves += metrics->pressureSolveCalls;
         profile.discardedMs += std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - begin).count();
-        start.restore(ctx, ThermalChange::AirconValues);
+        start.restore(ctx, failedOn ? ThermalChange::Pattern : ThermalChange::AirconValues);
         ctx.automatic = selection;
+        // reconsider() runs before commit. A violated OFF bound would
+        // restart this unit, so return the original failure without cycling.
+        if (failedOn && band.choices.front().second != AirconRequestedMode::Off) throw *failedOn;
     }
+    if (failedOn) throw *failedOn;
     throw simulation::Error(simulation::ErrorCode::AirconMaxIterations,
                             "AUTO temperature band did not converge");
 }

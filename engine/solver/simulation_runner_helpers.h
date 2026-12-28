@@ -13,6 +13,12 @@ class VentilationNetwork;
 namespace simulation {
 namespace detail {
 
+// Only actual AUTO selections qualify, even when a fixed schedule has setpoints.
+inline bool singleUntimedAuto(const SimulationConstants& c, std::size_t choices, std::size_t units) {
+    return choices == 1 && units == 1 && !c.airconControlIntervalTimesteps &&
+           !c.airconMinOnTimesteps && !c.airconMinOffTimesteps;
+}
+
 void convertDoublesToF32(std::vector<float>& dst, const std::vector<double>& src);
 double calculatePressureChange(const VentilationNetwork& vent, const std::vector<double>& previous);
 
