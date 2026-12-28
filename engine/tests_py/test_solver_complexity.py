@@ -10,6 +10,7 @@ import re
 import pytest
 
 ENGINE = Path(__file__).resolve().parents[1]
+DIRECT = "core/thermal/thermal_solver_linear_direct.cpp"
 COUPLED = "core/coupled_solver.cpp"
 AC = "aircon/aircon_controller.cpp"
 ONOFF = "aircon/aircon_onoff.cpp"
@@ -95,7 +96,13 @@ LIMITS = [
     ("aircon/aircon_airflow.h", "inline bool eligibleDuctTrial", 8, 1),
     (COUPLED, "bool needsPressureSeed", 6, 1),
     (COUPLED, "void restoreInitialState", 2, 1),
-    ("core/thermal/thermal_solver_linear_direct.cpp", "bool solveTemperatureResponse", 18, 3),
+    (DIRECT, "bool solveHeatingConstraint", 27, 4),
+    (DIRECT, "bool solveCoolingConstraint", 28, 4),
+    (DIRECT, "std::optional<CoolingTrial> makeCoolingTrial", 13, 3),
+    (DIRECT, "std::optional<SetpointViolation> firstSetpointViolation", 5, 3),
+    (DIRECT, "bool limitRacOutlets", 27, 4),
+    (DIRECT, "bool applyEquipmentConstraints", 4, 1),
+    (DIRECT, "bool solveTemperatureResponse", 18, 3),
     ("core/humidity/room_condensation.h", "void solveDrainResponse", 18, 4),
     ("core/humidity/room_condensation.h", "bool applyDrainSteps", 7, 2),
     ("core/humidity/room_condensation.h", "void publishDrains", 4, 1),
@@ -205,9 +212,9 @@ LIMITS = [
     ("core/humidity/humidity_coupling.cpp", "bool applyHumiditySolution", 6, 3),
     ("core/humidity/humidity_coupling.cpp", "bool checkHumidityResidual", 4, 2),
     ("core/humidity/humidity_coupling.cpp", "bool sameStructure", 2, 2),
-    ("core/thermal/thermal_solver_linear_direct.cpp", "void prepareMoistStorage", 13, 3),
-    ("core/thermal/thermal_solver_linear_direct.cpp", "std::optional<double> fillUnconstrainedRows", 6, 2),
-    ("core/thermal/thermal_solver_linear_direct.cpp", "bool reusableFactorization", 7, 1),
+    (DIRECT, "void prepareMoistStorage", 13, 3),
+    (DIRECT, "std::optional<double> fillUnconstrainedRows", 6, 2),
+    (DIRECT, "bool reusableFactorization", 7, 1),
     (CAPACITY, "void startNeutralBracket", 10, 3),
     (SEARCH, "bool tryExpandCapacityBracket", 11, 2),
     (SEARCH, "double stepCapacityLimitBracket", 17, 2),
@@ -286,27 +293,10 @@ def production_scores():
             yield (rel.as_posix(), name), score
 
 
-# Each waiver covers one existing definition only, including overloads.
-EXCEPTIONS = [
-    ("core/thermal/thermal_solver_linear_direct.cpp", "solveHeatingConstraint", 32),
-    ("core/thermal/thermal_solver_linear_direct.cpp", "solveCoolingConstraint", 35),
-    ("core/thermal/thermal_solver_linear_direct.cpp", "solveTemperaturesLinearDirect", 42),
-]
-
-
 def test_all_solver_definitions():
-    remaining = list(EXCEPTIONS)
-    failures = []
-    for key, score in sorted(production_scores(), key=lambda item: -item[1]):
-        if score <= 30:
-            continue
-        candidates = [entry for entry in remaining if entry[:2] == key and score <= entry[2]]
-        if candidates:
-            remaining.remove(min(candidates))
-        else:
-            failures.append((*key, score))
-    assert not failures, failures
-    assert not remaining, f"Remove obsolete exceptions: {remaining}"
+    # すべての製品関数に同じ上限を適用する。個別の厳しい上限は LIMITS で併せて検査。
+    failures = [(*key, score) for key, score in production_scores() if score > 30]
+    assert not failures, sorted(failures, key=lambda row: -row[2])
 
 
 @pytest.mark.parametrize("path,signature,branches,nesting", LIMITS)
@@ -319,12 +309,12 @@ def test_solver_complexity(path, signature, branches, nesting):
 
 def test_direct_temperature_solver_complexity():
     # 同名の転送関数を除き、コンテキストを受け取る実装を監視する。
-    path = ENGINE / "solver/core/thermal/thermal_solver_linear_direct.cpp"
+    path = ENGINE / "solver" / DIRECT
     score, peak = cpp_metrics(
         path.read_text(encoding="utf-8"), "void solveTemperaturesLinearDirect",
         parameter_type="DirectTSolverContext",
     )
-    assert score <= 42
+    assert score <= 25
     assert peak <= 3
 
 
