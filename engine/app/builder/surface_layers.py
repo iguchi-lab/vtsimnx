@@ -41,13 +41,6 @@ def _scalar_initial_temperature(value):
         return None
 
 
-def _leading_node_key_from_layer_key(layer_key: str) -> str:
-    """
-    生成層ノードの key（例: 'A-B_wall_s'）から、先頭に現れるノード名（例: 'A'）を返す。
-    """
-    return str(layer_key).split("-", 1)[0]
-
-
 def _layer_flag(layer: dict, *names: str) -> bool:
     for n in names:
         v = layer.get(n)
@@ -78,7 +71,7 @@ def _build_layer_node_dict(
     key: str,
     subtype: str,
     thermal_mass: float,
-    initial_t_by_node_key: dict[str, float] | None,
+    initial_t: float | None,
 ) -> dict:
     """層ノード用の辞書を組み立てる（key, calc_t, type, subtype, thermal_mass, 必要なら t）。"""
     node_dict = {
@@ -88,10 +81,8 @@ def _build_layer_node_dict(
         "subtype": subtype,
         "thermal_mass": thermal_mass,
     }
-    if initial_t_by_node_key:
-        lead = _leading_node_key_from_layer_key(key)
-        if lead in initial_t_by_node_key:
-            node_dict["t"] = initial_t_by_node_key[lead]
+    if initial_t is not None:
+        node_dict["t"] = initial_t
     return node_dict
 
 
@@ -362,7 +353,10 @@ def process_surface(
             if verbose:
                 logger.info(f"　ノード【{node}】 を追加します。{_node_log_detail(thermal_mass, subtype)}")
             nodes.append(
-                _build_layer_node_dict(node, subtype, thermal_mass, initial_t_by_node_key)
+                _build_layer_node_dict(
+                    node, subtype, thermal_mass,
+                    (initial_t_by_node_key or {}).get(end_node if node == node_names[-1] else start_node),
+                )
             )
 
         for branch in thermal_branches:
@@ -406,7 +400,10 @@ def _process_surface_u_value(
         if verbose:
             logger.info(f"　ノード【{node}】 を追加します。{_node_log_detail(thermal_mass[i], node_types[i])}")
         nodes.append(
-            _build_layer_node_dict(node, node_types[i], thermal_mass[i], initial_t_by_node_key)
+            _build_layer_node_dict(
+                node, node_types[i], thermal_mass[i],
+                (initial_t_by_node_key or {}).get((start_node, end_node)[i]),
+            )
         )
 
     thermal_branches: list = []

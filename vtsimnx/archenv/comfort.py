@@ -105,7 +105,7 @@ def calc_PMV(
     h_c = max(2.38 * math.pow(abs(t_cl - t_a), 0.25), 12.1 * math.sqrt(v_a))
     e = float(vapor_pressure_from_rh_pa(t_a, h_a))
     E_d = 3.05e-3 * (5733 - 6.99 * (M - W) - e)
-    E_s = 0.42 * ((M - W) - 58.15)
+    E_s = 0.42 * max(0.0, M - W - 58.15)
     E_re = 1.7e-5 * M * (5867 - e)
     C_re = 0.0014 * M * (34 - t_a)
     L = (M - W) - E_d - E_s - E_re - C_re - _calc_RC(f_cl, h_c, t_cl, t_a, t_r)

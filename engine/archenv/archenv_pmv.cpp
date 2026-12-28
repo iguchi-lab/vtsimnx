@@ -81,7 +81,7 @@ double calc_PMV(double met, double w, double clo, double t_a, double h_a, double
 
     // 各種熱損失計算
     double E_d = 3.05e-3 * (5733 - 6.99 * (M - w) - e);           // 拡散による潜熱損失
-    double E_s = 0.42 * ((M - w) - 58.15);                        // 発汗による潜熱損失
+    double E_s = 0.42 * std::max(0.0, M - w - 58.15);                        // 発汗による潜熱損失
     double E_re = 1.7e-5 * M * (5867 - e);                        // 呼吸による潜熱損失
     double C_re = 0.0014 * M * (34 - t_a);                        // 呼吸による顕熱損失
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -92,11 +92,18 @@ def validate_sim_config(sim_config: dict[str, Any]) -> tuple[SimConfigType, Vali
         if name in normalized:
             sim_config[name] = normalized[name]
 
+    index = normalized["index"]
     try:
-        datetime.fromisoformat(str(sim_config["index"]["start"]).replace("Z", "+00:00"))
-        datetime.fromisoformat(str(sim_config["index"]["end"]).replace("Z", "+00:00"))
-    except (ValueError, AttributeError):
+        start = datetime.fromisoformat(index["start"].replace("Z", "+00:00"))
+        end = datetime.fromisoformat(index["end"].replace("Z", "+00:00"))
+        expected = start + timedelta(seconds=index["timestep"] * (index["length"] - 1))
+    except (ValueError, AttributeError, OverflowError):
         return _as_sim(), ValidationResult(False, ["startまたはendの日時形式が不正です"], [])
+    if expected != end:
+        warnings.append(
+            f"simulation.index.end={end} は start + (length - 1) × timestep = {expected} と一致しません。"
+            "計算には timestep と length を使用します。"
+        )
 
     result = validate_required_fields(
         sim_config["tolerance"], ["ventilation", "thermal", "convergence"], "toleranceセクション"

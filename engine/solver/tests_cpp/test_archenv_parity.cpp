@@ -54,6 +54,8 @@ int main() {
     }
 
     // PMV/PPD は反復のため 1e-3 以内・小数第2位一致
+    expectNear(archenv::calc_PMV(0.7, 0., 0.5, 22., 60., 22., 0.1), -4.028678, 1e-4, "PMV below 1 met");
+    expectNear(archenv::calc_PMV(1.2, 20., 0.5, 22., 60., 22., 0.1), -1.733733, 1e-4, "PMV net work below threshold");
     const double pmv = archenv::calc_PMV(1.2, 0.0, 0.5, 22.0, 60.0, 22.0, 0.1);
     const double ppd = archenv::calc_PPD(1.2, 0.0, 0.5, 22.0, 60.0, 22.0, 0.1);
     expectNear(pmv, -0.7502349703665195, 2e-3, "PMV vs Python");
