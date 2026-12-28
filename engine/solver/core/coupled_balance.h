@@ -96,6 +96,26 @@ struct ReducedHumidity {
     }
 };
 
+using MassTerms = std::vector<std::pair<std::size_t,double>>;
+MassTerms massTerms(const Graph& vg, const std::string& from, const std::string& to) {
+    MassTerms terms;
+    std::size_t k = 0;
+    for (auto e : vg.edges()) {
+        const auto& a = vg[vg.source(e)].key;
+        const auto& b = vg[vg.target(e)].key;
+        if (a == from && b == to) terms.emplace_back(k,1.);
+        else if (a == to && b == from) terms.emplace_back(k,-1.);
+        ++k;
+    }
+    return terms;
+}
+
+static double mass(const MassTerms& terms, const Evaluation& ev) {
+    double m = 0.;
+    for (const auto& [k,sign] : terms) m += sign * ev.flows[k].mass;
+    return m;
+}
+
 // Non-owning view of one candidate. Only the optional fan column
 // depends on equipment. Pressure initialization uses the same rows as PTX.
 struct PressureRows {
@@ -103,6 +123,38 @@ struct PressureRows {
     const Assembly& plan;
     int np, nt;
     const Edge* fan;
+    const ReducedHumidity* water;
+    int unknownCount() const { return np+nt+(fan ? 2 : 0); }
+
+    void addFlowColumns(Mat& jac, int row, std::size_t k, double factor,
+                        const Evaluation& ev, const Mat* sensitivity=nullptr) const {
+        const auto [a,b] = plan.ventilationLinks[k];
+        const auto& f = ev.flows[k];
+        addPressureColumns(jac,row,k,factor,ev);
+        if (plan.ti[a] >= 0) jac(row,np+plan.ti[a]) += factor*f.ts;
+        if (plan.ti[b] >= 0) jac(row,np+plan.ti[b]) += factor*f.tt;
+        if (fan && f.speed!=0.) jac(row,np+nt+1) += factor*f.speed;
+        if (!water || !water->densityDependent) return;
+        // Water rows carry independent X columns until elimination. Heat
+        // rows use the resulting total derivative dX/d(P,T).
+        const auto& ctx=water->network.humiditySolverContext();
+        auto addX=[&](Vertex v,double derivative) {
+            if (derivative==0.) return;
+            const int r=ctx.rowIndex(plan.thermalIndex[v]);
+            if (r<0) return;
+            const double d=factor*derivative;
+            if (sensitivity) jac.row(row)+=d*sensitivity->row(r);
+            else jac(row,unknownCount()+r)+=d;
+        };
+        addX(a,f.xs);
+        addX(b,f.xt);
+    }
+
+    void addMassColumns(Mat& jac, int row, const MassTerms& terms,
+                        double factor, const Evaluation& ev, const Mat* sensitivity=nullptr) const {
+        if (factor==0.) return;
+        for (const auto& [k,sign] : terms) addFlowColumns(jac,row,k,factor*sign,ev,sensitivity);
+    }
 
     void addPressureColumns(Mat& jac, int row, std::size_t k, double factor, const Evaluation& ev) const {
         const auto [a,b] = plan.ventilationLinks[k];

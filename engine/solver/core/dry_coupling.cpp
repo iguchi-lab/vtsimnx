@@ -10,7 +10,7 @@
 #include "core/humidity/material_phase.h"
 #include "core/humidity/reduced_coil_water.h"
 #include "aircon/aircon_saturation.h"
-#include "hrv/hrv_controller.h"
+#include "core/coupled_recovery.h"
 #include "core/newton_rac_trial.h"
 #include "core/ventilation/flow_jacobian.h"
 #include "core/ventilation/mass_flow.h"
@@ -139,73 +139,6 @@ struct NewtonProfile {
 
 // Linear moisture elimination is an optional block of this same Newton
 // model, not an independently assembled heat or pressure solver.
-struct Recovery {
-    Vertex target, inlet, other, reverseInlet;
-    double eta, etaX;
-    Vertex supply;
-    bool exhaust;
-    using Terms = std::vector<std::pair<std::size_t,double>>;
-    Terms own, opposite;
-};
-Recovery::Terms recoveryTerms(const Graph& vg, const std::string& from, const std::string& to) {
-    Recovery::Terms terms;
-    std::size_t k = 0;
-    for (auto e : vg.edges()) {
-        const auto& a = vg[vg.source(e)].key;
-        const auto& b = vg[vg.target(e)].key;
-        if (a == from && b == to) terms.emplace_back(k,1.);
-        else if (a == to && b == from) terms.emplace_back(k,-1.);
-        ++k;
-    }
-    return terms;
-}
-
-static double mass(const Recovery::Terms& terms, const Evaluation& ev) {
-    double m = 0.;
-    for (const auto& [k,sign] : terms) m += sign * ev.flows[k].mass;
-    return m;
-}
-
-bool bindRecovery(const Graph& vg, const Graph& tg, const ThermalNetwork& net,
-                  Vertex v, bool withWater, std::vector<bool>& extra, std::vector<Recovery>& recovery) {
-    const auto& keys = net.getKeyToVertex();
-    const auto& unit = tg[v];
-    if (unit.calc_t || extra[v]) return false;
-    auto oa = keys.find(unit.outside_node), ra = keys.find(unit.in_node);
-    if (oa == keys.end() || ra == keys.end()) return false;
-    const auto params = hrv::readParams(unit);
-    extra[v] = true;
-    auto sa = keys.find(unit.set_node);
-    auto exhaustOut = keys.find(params.exhaust_out);
-    if (sa == keys.end()) sa = ra;
-    if (exhaustOut == keys.end()) exhaustOut = oa;
-    auto supplyTerms = recoveryTerms(vg, unit.outside_node,unit.key);
-    auto exhaustTerms = recoveryTerms(vg, unit.in_node,params.exhaust_node);
-    if (withWater && params.exhaust_node.empty()) return false;
-    recovery.push_back({v,oa->second,ra->second,sa->second,params.eta_t,params.eta_x,v,false,supplyTerms,exhaustTerms});
-    if (!params.exhaust_node.empty()) {
-        auto ea = keys.find(params.exhaust_node);
-        if (ea == keys.end() || extra[ea->second] || tg[ea->second].calc_t) return false;
-        extra[ea->second] = true;
-        recovery.push_back({ea->second,ra->second,oa->second,exhaustOut->second,
-                            params.eta_t,params.eta_x,v,true,exhaustTerms,supplyTerms});
-    }
-    return true;
-}
-
-struct RecoveryEquation {
-    double residual;
-    hrv::AirState dDry, dOutlet;
-};
-static RecoveryEquation wetEquation(hrv::AirState dry, hrv::AirState outlet, bool wet) {
-    if (!wet) return {outlet.t-dry.t,{-1.,0.},{1.,0.}};
-    const auto e=hrv::liquidEnergyRow(dry,outlet);
-    // Fixed temperature boundary rows have units K. Use the existing
-    // reference heat capacity to express the new energy row in K too.
-    constexpr double cp=archenv::SPECIFIC_HEAT_AIR;
-    return {e.residual/cp,{e.dDry.t/cp,e.dDry.x/cp},{e.dOutlet.t/cp,e.dOutlet.x/cp}};
-}
-
 // Shared pressure/thermal Newton system. The humidity block is optional
 // for sensible heat and moist enthalpy uses the same assembly.
 struct CoupledSystem {
@@ -224,37 +157,9 @@ struct CoupledSystem {
     std::vector<int>& pi;
     std::vector<int>& ti;  // ventilation vertex -> independent pressure and temperature slots
     std::vector<Vertex>& vertexAtRow;
-    void addFlowColumns(Mat& jac, int row, std::size_t k, double factor,
-                        const Evaluation& ev, const Mat* sensitivity=nullptr) const {
-        const auto [a,b] = plan.ventilationLinks[k];
-        const auto& f = ev.flows[k];
-        pressureRows().addPressureColumns(jac,row,k,factor,ev);
-        if (ti[a] >= 0) jac(row,np+ti[a]) += factor*f.ts;
-        if (ti[b] >= 0) jac(row,np+ti[b]) += factor*f.tt;
-        if (duct && f.speed!=0.) jac(row,np+nt+1) += factor*f.speed;
-        if (!water || !water->densityDependent) return;
-        // Water rows carry independent X columns until elimination. Heat
-        // rows use the resulting total derivative dX/d(P,T).
-        const auto& ctx=water->network.humiditySolverContext();
-        auto addX=[&](Vertex v,double derivative) {
-            if (derivative==0.) return;
-            const int r=ctx.rowIndex(plan.thermalIndex[v]);
-            if (r<0) return;
-            const double d=factor*derivative;
-            if (sensitivity) jac.row(row)+=d*sensitivity->row(r);
-            else jac(row,unknownCount()+r)+=d;
-        };
-        addX(a,f.xs);
-        addX(b,f.xt);
-    }
-
-    void addMassColumns(Mat& jac, int row, const Recovery::Terms& terms,
-                        double factor, const Evaluation& ev, const Mat* sensitivity=nullptr) const {
-        if (factor==0.) return;
-        for (const auto& [k,sign] : terms) addFlowColumns(jac,row,k,factor*sign,ev,sensitivity);
-    }
-
     std::vector<Recovery> recovery;
+    RecoveryRows recoveryRows() const { return {recovery,pressureRows(),moistHeat(),moist.enabled}; }
+
     std::vector<HeatRow> heatRows;
     std::vector<int> outlets;
     struct CoolingRow { int outlet, inlet; };
@@ -264,9 +169,9 @@ struct CoupledSystem {
     int np = 0, nt = 0;
     std::optional<Duct> duct;
 
-    PressureRows pressureRows() const { return {vg,plan,np,nt,duct ? &duct->fan : nullptr}; }
+    PressureRows pressureRows() const { return {vg,plan,np,nt,duct ? &duct->fan : nullptr,water.get()}; }
 
-    int unknownCount() const { return np+nt+(duct ? 2 : 0); }
+    int unknownCount() const { return pressureRows().unknownCount(); }
 
     void restoreNetwork(Vec& y) const {
         for (auto v : vg.vertices())
@@ -346,95 +251,6 @@ struct CoupledSystem {
         return true;
     }
 
-    bool addRecoveryHumidityRows(const Evaluation& ev) const {
-        auto& terms = water->terms;
-        for (const auto& r : recovery) {
-            const double own = mass(r.own,ev), other = mass(r.opposite,ev);
-            const auto fraction = hrv::recoveryFraction(own,other,r.etaX);
-            const Vertex inlet = own < 0. ? r.reverseInlet : r.inlet;
-            if (!terms.addRecoveryRow(tg,r.target,inlet,r.other,fraction.value)) return false;
-        }
-        return true;
-    }
-
-    double recoveryTemperatureAt(const Vec& y, Vertex v) const {
-        const int t=plan.row[v];
-        return t>=0 ? y[np+t] : tg[v].current_t;
-    }
-
-    template<class Temperature>
-    hrv::DryOutletRow forwardDryRow(const Recovery& r, const Evaluation& ev,
-                                    Temperature temperature) const {
-        const auto oa=r.exhaust ? r.other : r.inlet;
-        const auto ra=r.exhaust ? r.inlet : r.other;
-        const double own=mass(r.own,ev), other=mass(r.opposite,ev);
-        const auto rows=hrv::dryRecoveryRows({temperature(oa),ev.humidity[oa]},
-            {temperature(ra),ev.humidity[ra]},r.exhaust ? other : own,
-            r.exhaust ? own : other,r.eta,r.etaX);
-        return r.exhaust ? rows.exhaust : rows.supply;
-    }
-
-    bool recoveryPhaseSet(const Vec& y, const Evaluation& ev, std::vector<bool>& wet) const {
-        wet.assign(recovery.size(),false);
-        if (!moist.enabled) return true;
-        const auto temperature=[&](Vertex v){return recoveryTemperatureAt(y,v);};
-        for (std::size_t k=0;k<recovery.size();++k) {
-            const auto& r=recovery[k];
-            if (!(mass(r.own,ev)>0. && mass(r.opposite,ev)>0.)) continue;
-            const auto dry=forwardDryRow(r,ev,temperature).state;
-            if (!std::isfinite(dry.t) || !std::isfinite(dry.x) || dry.x<0.) return false;
-            if (aircon::latent::unsaturatedBeforeAndAfterSerialization(dry.t,dry.x)) continue;
-            // Only liquid water above freezing. A phase trial may not
-            // introduce a new frost model or accept an invalid boundary.
-            if (dry.t<=0.) {
-                const auto eq=hrv::equilibrateLiquid(dry);
-                if (eq.unsupportedFrozen || !(eq.liquid>0.) || !(eq.air.t>0.)) return false;
-            }
-            wet[k]=true;
-        }
-        return true;
-    }
-
-    bool recoveryFixedHumidity(const Vec& y, const Evaluation& ev,
-                               std::unordered_map<Vertex,double>& fixed) const {
-        fixed.clear();
-        for (std::size_t k=0;k<recovery.size();++k) {
-            if (!ev.wetRecovery[k]) continue;
-            const auto v=recovery[k].target;
-            const double t=recoveryTemperatureAt(y,v);
-            if (!(t>0.)) return false;
-            const double bound=aircon::latent::saturationHumidityUpperBound(t);
-            if (!std::isfinite(bound) || bound<0.) return false;
-            fixed.emplace(v,bound);
-        }
-        return true;
-    }
-
-    bool addRecoveryHumiditySensitivity(const Vec& y, const Evaluation& ev, Mat& rhs) const {
-        const auto& ctx = water->network.humiditySolverContext();
-        for (std::size_t k=0;k<recovery.size();++k) {
-            const auto& r=recovery[k];
-            if (ev.wetRecovery[k]) {
-                const int i=ctx.rowAt(r.target);
-                const int t=plan.row[r.target];
-                const double temp=y[np+t];
-                if (!(temp>0.)) return false;
-                const double d=aircon::latent::saturationHumidityUpperBoundSlope(temp);
-                if (!std::isfinite(d)) return false;
-                rhs(i,np+t)=d;
-                continue;
-            }
-            const double own = mass(r.own,ev), other = mass(r.opposite,ev);
-            const auto fraction = hrv::recoveryFraction(own,other,r.etaX);
-            const Vertex inlet = own < 0. ? r.reverseInlet : r.inlet;
-            const auto blend = hrv::recoveryBlend(ev.humidity[inlet],ev.humidity[r.other],fraction);
-            const int i = ctx.rowAt(r.target);
-            addMassColumns(rhs,i,r.own,blend.dOwnMass,ev);
-            addMassColumns(rhs,i,r.opposite,blend.dOtherMass,ev);
-        }
-        return true;
-    }
-
     // A_X X=b_X with P,T held at this candidate. The SparseLU factors from
     // that solve are also used for the response to every P/T column.
     bool prepareCoolingWaterRow(const CoolingRow& row) const {
@@ -470,7 +286,7 @@ struct CoupledSystem {
         water->network.buildTerms(water->view,vent,water->terms,&flow);
         // The common water matrix also handles stagnant rows (X = X_n)
         // and massless nodes connected by moisture conductance.
-        if (!addRecoveryHumidityRows(out)) return false;
+        if (!recoveryRows().addRecoveryHumidityRows(out)) return false;
         water->prepareMixingRows(vg,tg,plan);
         for (const auto& row : reducedCooling)
             if (!prepareCoolingWaterRow(row)) return false;
@@ -539,14 +355,15 @@ struct CoupledSystem {
         out.humidity=water->base;
         Vec sampled;
         CoolingResponse cooling;
+        const auto exchanger = recoveryRows();
         out.wetRecovery.assign(recovery.size(),false);
         std::unordered_map<Vertex,double> fixed;
         // At fixed P/T solve the same water and condensate equations for
         // each density iterate. Never commit a lagged flow or phase.
         for (int iter=0;iter<(density ? 32 : 8);++iter) {
             if ((density || iter==0) && !prepareWaterRows(y,out,maxNorm)) return false;
-            if (density && !recoveryPhaseSet(y,out,out.wetRecovery)) return false;
-            if (!recoveryFixedHumidity(y,out,fixed)) return false;
+            if (density && !exchanger.recoveryPhaseSet(y,out,out.wetRecovery)) return false;
+            if (!exchanger.recoveryFixedHumidity(y,out,fixed)) return false;
             const auto stats=core::humidity::solveHumidityImplicitStep(
                 tg,water->terms,water->dt,water->tolerance,ctx,fixed.empty() ? nullptr : &fixed);
             if (!stats.converged || !ctx.solver) {
@@ -563,7 +380,7 @@ struct CoupledSystem {
             }
             if (!solveCoolingRows(y,out,cooling)) return false;
             std::vector<bool> desired;
-            if (!recoveryPhaseSet(y,out,desired)) return false;
+            if (!exchanger.recoveryPhaseSet(y,out,desired)) return false;
             if (desired!=out.wetRecovery) {
                 out.wetRecovery=std::move(desired);
                 continue;
@@ -582,13 +399,14 @@ struct CoupledSystem {
         const int n=static_cast<int>(ctx.updateVertices.size());
         const int cols=static_cast<int>(y.size())+(water->densityDependent ? n : 0);
         Mat rhs=Mat::Zero(n,cols);
+        const auto rows = pressureRows();
         Mat massDerivative=Mat::Zero(cooling ? cooling->units.size() : 0,cols);
         if (cooling) for (std::size_t k=0;k<cooling->units.size();++k) {
             const auto& unit=cooling->units[k];
             if (!unit.variableMass) continue;
-            const auto terms=recoveryTerms(vg, tg[unit.inlet].key,tg[unit.unit].key);
+            const auto terms=massTerms(vg, tg[unit.inlet].key,tg[unit.unit].key);
             if (std::abs(mass(terms,out)-unit.mass)>massTol) return false;
-            addMassColumns(massDerivative,static_cast<int>(k),terms,1.,out);
+            rows.addMassColumns(massDerivative,static_cast<int>(k),terms,1.,out);
         }
         for (std::size_t branch=0;branch<out.flows.size();++branch) {
             const auto& f=out.flows[branch];
@@ -605,12 +423,12 @@ struct CoupledSystem {
                 // For a mixer the outgoing column cancels identically.
                 const double transported=water->mixing[v] ? up-out.humidity[v] : up;
                 const double factor=-sign*core::humidity::waterRowScale(tg[v].effectiveMoistureCapacity(),water->dt)*transported;
-                addFlowColumns(rhs,r,branch,factor,out);
+                rows.addFlowColumns(rhs,r,branch,factor,out);
             };
             add(av,1.);
             add(bv,-1.);
         }
-        if (!addRecoveryHumiditySensitivity(y,out,rhs)) return false;
+        if (!recoveryRows().addRecoveryHumiditySensitivity(y,out,rhs)) return false;
         const double tol=core::humidity::linearTolerance(water->tolerance);
         // P and T are held fixed during the density iteration. Only F_X
         // contributes to the correction. The final solve checks all columns.
@@ -995,7 +813,7 @@ struct CoupledSystem {
         const auto heat=duct->limited ? total : thermal_moist_air::linearizeSensible(
             ta,out.humidityAt(tg,plan.thermalIndex[a]),tb,out.humidityAt(tg,plan.thermalIndex[b]),f.mass);
         out.residual[q]=y[q]+factor*heat.residualW;
-        addFlowColumns(out.jac,q,duct->branch,factor*heat.dMass,out,dx);
+        pressureRows().addFlowColumns(out.jac,q,duct->branch,factor*heat.dMass,out,dx);
         out.jac(q,np+ti[a])+=factor*heat.dSourceT;
         out.jac(q,np+ti[b])+=factor*heat.dTargetT;
         addTransportHumidity(out,q,duct->branch,heat,factor,dx);
@@ -1009,113 +827,22 @@ struct CoupledSystem {
         return thermal_moist_air::linearizeTransport(ta,xa,tb,xb,mass,moist.enabled);
     }
 
-    void addTransport(std::size_t k, double ta, double tb, Evaluation& out,
+    void addTransport(const PressureRows& rows, std::size_t k, const Vec& y, Evaluation& out,
                       const Mat* sensitivity=nullptr) const {
         const auto [a,b]=plan.ventilationLinks[k];
         const auto& f=out.flows[k];
-        pressureRows().airBalanceRows(a,b,[&](int row,double sign) { addFlowColumns(out.jac,row,k,sign,out,sensitivity); });
+        rows.airBalanceRows(a,b,[&](int row,double sign) { rows.addFlowColumns(out.jac,row,k,sign,out,sensitivity); });
 
         const int to=heatReceiver(a,b,f,ti,heatRows);
         if (to<0) return;
-        const auto heat=branchHeat(out,a,b,ta,tb,f.mass);
+        const auto heat=branchHeat(out,a,b,rows.ventilationTemperature(y,a),
+                                   rows.ventilationTemperature(y,b),f.mass);
         const int row=np+to;
         out.residual[row]+=heat.residualW;
         addTransportHumidity(out,row,k,heat,1.,sensitivity);
-        addFlowColumns(out.jac,row,k,heat.dMass,out,sensitivity);
+        rows.addFlowColumns(out.jac,row,k,heat.dMass,out,sensitivity);
         if (ti[a]>=0) out.frozen(to,ti[a])+=heat.dSourceT;
         if (ti[b]>=0) out.frozen(to,ti[b])+=heat.dTargetT;
-    }
-
-    struct RecoveryTemperature {
-        double value=0., dOwn=0., dOther=0.;
-        std::array<std::pair<Vertex,double>,3> t{}, x{};
-    };
-
-    // One boundary law for the Newton residual, analytic Jacobian, and
-    // reconstructed full-network residual. Exhaust energy depends on
-    // both outlet states when moist enthalpy is enabled.
-    template<class Temperature>
-    RecoveryTemperature recoveryTemperature(const Recovery& r, const Evaluation& ev,
-                                             Temperature temperature) const {
-        const double own = mass(r.own,ev), other = mass(r.opposite,ev);
-        const auto fraction = hrv::recoveryFraction(own,other,r.eta);
-        RecoveryTemperature result;
-        if (moist.enabled && r.exhaust && own > 0. && other > 0.) {
-            const auto xe = hrv::recoveryFraction(own,other,r.etaX);
-            const hrv::AirState oa{temperature(r.other),ev.humidity[r.other]};
-            const hrv::AirState ra{temperature(r.inlet),ev.humidity[r.inlet]};
-            const auto e = hrv::moistExhaustTemperature(oa,ra,temperature(r.supply),
-                                                       ev.humidity[r.target],fraction,xe);
-            result.value=e.temperature;
-            result.dOwn=e.dOwnMass;
-            result.dOther=e.dOtherMass;
-            result.t={{{r.other,e.dOutdoor.t},{r.inlet,e.dReturn.t},{r.supply,e.dSupplyT}}};
-            result.x={{{r.other,e.dOutdoor.x},{r.inlet,e.dReturn.x},{r.target,e.dExhaustX}}};
-        } else {
-            const Vertex inlet = own < 0. ? r.reverseInlet : r.inlet;
-            const auto blend = hrv::recoveryBlend(temperature(inlet),temperature(r.other),fraction);
-            result.value=blend.value;
-            result.dOwn=blend.dOwnMass;
-            result.dOther=blend.dOtherMass;
-            result.t={{{inlet,blend.dInlet},{r.other,blend.dOther},{inlet,0.}}};
-        }
-        return result;
-    }
-
-    bool wetPair(const Evaluation& ev, std::size_t k) const {
-        return !ev.wetRecovery.empty() &&
-               (ev.wetRecovery[k] || ev.wetRecovery[k^1u]);
-    }
-
-    void addWetRecoveryRow(const Vec& y, Evaluation& out, const Mat* sensitivity,
-                           std::size_t k) const {
-        const auto& r=recovery[k];
-        const auto oa=r.exhaust ? r.other : r.inlet;
-        const auto ra=r.exhaust ? r.inlet : r.other;
-        const auto i=plan.row[r.target];
-        const auto temperature=[&](Vertex v){return recoveryTemperatureAt(y,v);};
-        const auto dry=forwardDryRow(r,out,temperature);
-        const auto equation=wetEquation(dry.state,{y[np+i],out.humidity[r.target]},out.wetRecovery[k]);
-        auto chain=[&](hrv::AirState d){return equation.dDry.t*d.t+equation.dDry.x*d.x;};
-        // Replace the identity outlet-temperature row, not any room balance.
-        out.residual[np+i]+=equation.residual-y[np+i];
-        out.frozen(i,i)+=equation.dOutlet.t-1.;
-        auto addT=[&](Vertex v,hrv::AirState d) {
-            const int t=plan.row[v];
-            if (t>=0) out.frozen(i,t)+=chain(d);
-        };
-        addT(oa,dry.dOutdoorT);
-        addT(ra,dry.dReturnT);
-        moistHeat().addReducedHumidityColumn(out,sensitivity,np+i,oa,chain(dry.dOutdoorX));
-        moistHeat().addReducedHumidityColumn(out,sensitivity,np+i,ra,chain(dry.dReturnX));
-        moistHeat().addReducedHumidityColumn(out,sensitivity,np+i,r.target,equation.dOutlet.x);
-        addMassColumns(out.jac,np+i,r.own,chain(r.exhaust ? dry.dExhaustMass : dry.dSupplyMass),out,sensitivity);
-        addMassColumns(out.jac,np+i,r.opposite,chain(r.exhaust ? dry.dSupplyMass : dry.dExhaustMass),out,sensitivity);
-    }
-
-    void addRecoveryRows(const Vec& y, Evaluation& out, const Mat* sensitivity=nullptr) const {
-        for (std::size_t k=0;k<recovery.size();++k) {
-            if (wetPair(out,k)) {
-                addWetRecoveryRow(y,out,sensitivity,k);
-                continue;
-            }
-            const auto& r=recovery[k];
-            const int i = plan.row[r.target];
-            auto temperature = [&](Vertex v) {
-                const int t = plan.row[v];
-                return t >= 0 ? y[np+t] : tg[v].current_t;
-            };
-            const auto boundaryState = recoveryTemperature(r,out,temperature);
-            out.residual[np+i] -= boundaryState.value;
-            for (const auto& [v,coeff] : boundaryState.t) {
-                const int t = plan.row[v];
-                if (t >= 0) out.frozen(i,t) -= coeff;
-            }
-            for (const auto& [v,coeff] : boundaryState.x)
-                moistHeat().addReducedHumidityColumn(out,sensitivity,np+i,v,-coeff);
-            addMassColumns(out.jac,np+i,r.own,-boundaryState.dOwn,out,sensitivity);
-            addMassColumns(out.jac,np+i,r.opposite,-boundaryState.dOther,out,sensitivity);
-        }
     }
 
     void applyEquipmentRows(const Vec& y, Evaluation& out) const {
@@ -1169,10 +896,9 @@ struct CoupledSystem {
         } else if (!pressureRows().evaluateFlows(y,out,nullptr)) return false;
         const Mat* dx=water ? &sensitivity : nullptr;
         const auto rows = pressureRows();
-        size_t k=0;
-        for (const auto& [a,b] : plan.ventilationLinks)
-            addTransport(k++,rows.ventilationTemperature(y,a),rows.ventilationTemperature(y,b),out,dx);
-        addRecoveryRows(y,out,dx);
+        for (std::size_t k=0;k<plan.ventilationLinks.size();++k)
+            addTransport(rows,k,y,out,dx);
+        recoveryRows().addRecoveryRows(y,out,dx);
         return evaluateDuctFan(y,out,dx);
     }
 
@@ -1241,31 +967,7 @@ struct CoupledSystem {
             const int to=heatReceiver(a,b,f,ti,heatRows);
             if (to>=0) residual[to] += branchHeat(ev,a,b,ta,tb,f.mass).residualW;
         }
-        result.wetRecoveryRows=0;
-        for (std::size_t k=0;k<recovery.size();++k) {
-            const auto& r=recovery[k];
-            auto temperature = [&](Vertex v) {
-                const int t = plan.row[v];
-                return t >= 0 ? x[t] : tg[v].current_t;
-            };
-            const int i=plan.row[r.target];
-            if (wetPair(ev,k)) {
-                const auto dry=forwardDryRow(r,ev,temperature);
-                const hrv::AirState outlet{temperature(r.target),ev.humidity[r.target]};
-                const bool wet=ev.wetRecovery[k];
-                const auto eq=hrv::equilibrateLiquid(dry.state);
-                // Independent forward phase reconstruction, no commit on
-                // phase mismatch, negative drain or unsupported frost.
-                if (eq.unsupportedFrozen || (eq.liquid>0.)!=wet ||
-                    (wet && (!(outlet.t>0.) || dry.state.x<outlet.x)) ||
-                    std::abs(outlet.t-eq.air.t)>heatTol ||
-                    std::abs(outlet.x-eq.air.x)>water->tolerance) return false;
-                residual[i]+=wetEquation(dry.state,outlet,wet).residual-outlet.t;
-                result.wetRecoveryRows+=static_cast<int>(wet);
-            } else residual[i]-=recoveryTemperature(r,ev,temperature).value;
-            if (water && !aircon::latent::unsaturatedBeforeAndAfterSerialization(
-                    temperature(r.target),ev.humidity[r.target])) return false;
-        }
+        if (!recoveryRows().checkOutlets(x,ev,residual,result)) return false;
         for (double r : residual) {
             if (!std::isfinite(r)) return false;
             result.fullHeatResidual = std::max(result.fullHeatResidual,std::abs(r));
