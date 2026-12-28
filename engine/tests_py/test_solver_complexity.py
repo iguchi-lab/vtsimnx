@@ -24,6 +24,9 @@ SEARCH = "aircon/aircon_capacity.cpp"
 LATENT = "aircon/aircon_latent.cpp"
 # ファイル、定義の先頭、分岐数+1、関数本体を含む最大深さ
 LIMITS = [
+    ("transport/concentration_solver.cpp", "updateConcentrationIfEnabled", 18, 4),
+    ("transport/concentration_solver.cpp", "bool eliminate", 14, 3),
+    ("transport/concentration_solver.cpp", "bool advance", 14, 3),
     ("core/ventilation/pressure_newton.cpp", "PressureNewtonCache::solve", 44, 6),
     ("core/ventilation/pressure_newton.cpp", "const char* dampedDirection", 8, 3),
     ("core/ventilation/pressure_newton.cpp", "const char* armijoStep", 10, 2),
