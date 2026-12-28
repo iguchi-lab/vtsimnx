@@ -50,8 +50,8 @@ python docs/specification/examples/verify_examples.py
 | 仕様 ID | 確認条件 | 方法 |
 |---|---|---|
 | SPEC-02-001 | Series・DataFrame を JSON 互換にし、配列内の非有限値は null、単独の非有限値は拒否する | to_jsonable を呼出す |
-| SPEC-02-002 | JST付きindexがUTC相当のnaive時刻へ変わる、不等間隔を拒否 | 正規化関数を呼出す |
-| SPEC-02-PRECISION | ns精度は3600秒、us精度は4秒になる実装上の制約 | 正規化関数を呼出す |
+| SPEC-02-002 | JST付きindexの現地時刻を保持する、不等間隔・UTCオフセット変化を拒否 | 正規化関数を呼出す |
+| SPEC-02-PRECISION | s、ms、us、nsのいずれも3600秒 | 正規化関数を呼出す |
 | SPEC-03-001 | 枝配列省略を空配列として処理 | build_config を呼出す |
 | SPEC-03-002 | raw coupling・iterationは生成JSONに残る | build_config を呼出す |
 | SPEC-03-003 | 長さ1の展開と不一致の拒否 | 実装ユーティリティを呼出す |

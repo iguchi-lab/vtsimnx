@@ -120,19 +120,22 @@ def main():
 
         cfg = {"simulation": {"index": pd.date_range("2026-01-01", periods=2, freq="h", tz="Asia/Tokyo").as_unit("ns")}}
         _normalize_simulation_index_inplace(cfg)
-        assert cfg["simulation"]["index"]["start"] == "2025-12-31 15:00:00"
+        assert cfg["simulation"]["index"]["start"] == "2026-01-01 00:00:00"
         assert cfg["simulation"]["index"]["timestep"] == 3600
         irregular = {"simulation": {"index": pd.to_datetime(["2026-01-01 00:00", "2026-01-01 01:00", "2026-01-01 03:00"])}}
         rejects(lambda: _normalize_simulation_index_inplace(irregular), ValueError)
-        passed("SPEC-02-002", "actual_helper", "timezone conversion and irregular spacing rejection")
+        changing_offset = {"simulation": {"index": pd.date_range(
+            "2026-03-08", periods=5, freq="h", tz="America/New_York")}}
+        rejects(lambda: _normalize_simulation_index_inplace(changing_offset), ValueError)
+        passed("SPEC-02-002", "actual_helper", "local time preservation; irregular spacing and offset change rejection")
 
         precision_observations = {}
-        for unit in ["ns", "us"]:
+        for unit in ["s", "ms", "us", "ns"]:
             idx = pd.date_range("2026-01-01", periods=2, freq="h").as_unit(unit)
             sample = {"simulation": {"index": idx}}
             _normalize_simulation_index_inplace(sample)
             actual = sample["simulation"]["index"]["timestep"]
-            assert actual == {"ns": 3600, "us": 4}[unit]
+            assert actual == 3600
             precision_observations[unit] = actual
         passed("SPEC-02-PRECISION", "actual_helper", precision_observations)
 

@@ -320,3 +320,48 @@ def test_response_wall_rejected_even_when_stripping_unknown_keys(option):
     raw = {**MIN_CFG, "surfaces": [{"key": "A->B", "area": 2, "part": "wall", **option}]}
     with pytest.raises(ValueError, match="rc"):
         prepare_raw_config(raw, unknown_keys="strip")
+
+
+@pytest.mark.parametrize("section, field, value", [
+    ("index", "timestep", -60), ("index", "timestep", 0),
+    ("index", "timestep", 0.5), ("index", "timestep", 4294967297),
+    ("index", "length", 0), ("index", "length", 4294967297),
+    ("node", "v", -1), ("branch", "conductance", -1),
+    ("control", "min_on_timesteps", 4294967297),
+    ("control", "min_off_seconds", 1e20),
+    ("node", "min_on_timesteps", 4294967297),
+    ("aircon", "min_off_timesteps", 4294967297),
+    ("aircon", "min_on_seconds", 1e20),
+])
+def test_nonphysical_or_unrepresentable_input_returns_422(section, field, value):
+    from copy import deepcopy
+
+    cfg = deepcopy(MIN_CFG)
+    if section == "index":
+        cfg["simulation"]["index"][field] = value
+    elif section == "control":
+        cfg["simulation"]["control"] = {field: value}
+    elif section == "node":
+        cfg["nodes"][0][field] = value
+    elif section == "aircon":
+        cfg["aircon"] = [{"key": "AC", field: value}]
+    else:
+        cfg["thermal_branches"] = [{"key": "N1->void", field: value}]
+
+    with TestClient(app) as client:
+        response = client.post("/run", json={"config": cfg})
+    assert response.status_code == 422, response.text
+    assert field in response.text
+
+
+def test_zero_volume_and_conductance_and_integral_seconds_allowed():
+    from copy import deepcopy
+
+    cfg = deepcopy(MIN_CFG)
+    cfg["simulation"]["index"]["timestep"] = 60.0
+    cfg["nodes"][0]["v"] = 0
+    cfg["thermal_branches"] = [{"key": "N1->void", "conductance": 0}]
+    model = RawSimConfig.model_validate(cfg)
+    assert model.simulation.index.timestep == 60
+    assert model.nodes[0].v == 0
+    assert model.thermal_branches[0].conductance == 0

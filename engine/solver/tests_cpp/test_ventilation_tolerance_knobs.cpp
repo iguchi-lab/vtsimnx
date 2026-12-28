@@ -139,6 +139,43 @@ void testParserOptionalToleranceKeys() {
     expectNear(constants.fanCurveSmoothingWidthPa, 0.25, 0.0, "parse fan_smoothing_width");
 }
 
+void testTimeInputRange() {
+    using json = nlohmann::json;
+    json config = {{"simulation", {
+        {"index", {{"start", "2020-01-01 00:00:00"}, {"end", "2020-01-01 00:00:00"},
+                   {"timestep", 3600}, {"length", 1}}},
+        {"tolerance", {{"ventilation", 1e-6}, {"thermal", 1e-6}, {"convergence", 1e-6}}},
+        {"calc_flag", {{"p", false}, {"t", true}, {"x", false}, {"c", false}}}
+    }}};
+    auto rejects = [&](const json& invalid, const std::string& key) {
+        std::ostringstream logs;
+        try {
+            (void)parseSimulationConstants(invalid, logs);
+            fail("accepted invalid " + key);
+        } catch (const std::exception& e) {
+            expectTrue(std::string(e.what()).find(key) != std::string::npos, "diagnostic for " + key);
+        }
+    };
+    for (const char* key : {"timestep", "length"}) {
+        for (const json& n : {json(-1), json(0), json(1.5), json(4294967297ULL)}) {
+            auto invalid = config;
+            invalid["simulation"]["index"][key] = n;
+            rejects(invalid, key);
+        }
+    }
+    for (const char* key : {"min_on_timesteps", "min_off_timesteps", "control_interval_timesteps"}) {
+        auto invalid = config;
+        invalid["simulation"]["control"][key] = 4294967297ULL;
+        rejects(invalid, key);
+    }
+    auto invalid = config;
+    invalid["simulation"]["control"]["min_on_seconds"] = 1e20;
+    rejects(invalid, "duration");
+    config["simulation"]["control"]["min_on_seconds"] = 3601.;
+    std::ostringstream logs;
+    expectTrue(parseSimulationConstants(config, logs).airconMinOnTimesteps == 2U, "duration rounds up");
+}
+
 } // namespace
 
 int main() {
@@ -146,6 +183,7 @@ int main() {
     testFanSmoothingWidthKnob();
     testVentilationRelativeAcceptance();
     testParserOptionalToleranceKeys();
+    testTimeInputRange();
     if (g_failures != 0) {
         std::cerr << g_failures << " test(s) failed.\n";
         return 1;

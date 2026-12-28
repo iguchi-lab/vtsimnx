@@ -34,3 +34,22 @@ def test_hourly_step_and_ground_temperature(unit):
 def test_invalid_step_is_not_rounded(freq):
     with pytest.raises(ValueError):
         normalized(pd.date_range("2025", periods=3, freq=freq))
+
+
+@pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
+def test_timezone_preserves_local_clock(unit):
+    index = pd.date_range("2026-01-01", periods=24, freq="h", tz="Asia/Tokyo").as_unit(unit)
+    assert normalized(index) == normalized(index.tz_localize(None))
+    assert normalized(index)["start"] == "2026-01-01 00:00:00"
+    assert normalized(index)["end"] == "2026-01-01 23:00:00"
+
+
+@pytest.mark.parametrize("start", ["2026-03-08", "2026-11-01"])
+def test_clock_change_is_rejected(start):
+    with pytest.raises(ValueError):
+        normalized(pd.date_range(start, periods=6, freq="h", tz="America/New_York"))
+
+
+def test_single_timestamp_requires_explicit_step():
+    with pytest.raises(ValueError, match="positive timestep"):
+        normalized(pd.date_range("2026-01-01", periods=1, freq="h"))

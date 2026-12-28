@@ -183,20 +183,22 @@ def _normalize_simulation_index_inplace(cfg: dict[str, Any]) -> None:
     if len(dt_index) == 0:
         return
 
-    # timestep 推定（一定間隔前提）。1点しかないなら 0 とする
-    if len(dt_index) >= 2:
-        timestep, remainder = divmod(uniform_interval(dt_index), pd.Timedelta(seconds=1))
-        if remainder or dt_index[0].microsecond or dt_index[0].nanosecond:
-            raise ValueError("simulation.index requires whole seconds.")
-        timestep = int(timestep)
-    else:
-        timestep = 0
+    # The engine uses local wall-clock time, not UTC or variable-length DST days.
+    if dt_index.tz is not None:
+        local_index = dt_index.tz_localize(None)
+        if len(dt_index) >= 2 and uniform_interval(local_index) != uniform_interval(dt_index):
+            raise ValueError("simulation.index must not cross a UTC offset change.")
+        dt_index = local_index
+
+    # A single timestamp cannot specify the simulation step independently.
+    if len(dt_index) == 1:
+        raise ValueError("simulation.index with one timestamp requires an explicit positive timestep in a dict.")
+    timestep, remainder = divmod(uniform_interval(dt_index), pd.Timedelta(seconds=1))
+    if remainder or dt_index[0].microsecond or dt_index[0].nanosecond:
+        raise ValueError("simulation.index requires whole seconds.")
+    timestep = int(timestep)
 
     def _fmt(ts: pd.Timestamp) -> str:
-        # API側の既存例に合わせて "YYYY-MM-DD HH:MM:SS" 形式にする
-        ts = pd.Timestamp(ts)
-        if ts.tzinfo is not None:
-            ts = ts.tz_convert(None)
         return ts.strftime("%Y-%m-%d %H:%M:%S")
 
     sim["index"] = {

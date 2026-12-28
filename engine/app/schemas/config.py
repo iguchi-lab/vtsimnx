@@ -33,6 +33,9 @@ from app.schemas.units import (
 
 UnknownKeysMode = Literal["strip", "error"]
 
+# Engine time indices and existing duration input range use signed 32-bit integers.
+MAX_TIMESTEPS = 2**31 - 1
+
 # JSON 経由の時系列（スカラー or 配列）
 ScalarOrSeries = Union[float, int, bool, list[float], list[int], list[bool], str, list[str]]
 
@@ -46,11 +49,12 @@ class _StrictExtraBase(BaseModel):
 class SimulationIndex(_StrictExtraBase):
     start: str = Field(description="シミュレーション開始時刻（ISO8601 等）")
     end: str = Field(description="シミュレーション終了時刻")
-    timestep: Union[int, float] = Field(
-        description="時間刻み",
+    timestep: int = Field(
+        gt=0, le=MAX_TIMESTEPS,
+        description="正の整数秒の時間刻み",
         json_schema_extra=field_extra(TIME_S),
     )
-    length: int = Field(description="ステップ数")
+    length: int = Field(gt=0, le=MAX_TIMESTEPS, description="ステップ数")
 
 
 class SimulationTolerance(_StrictExtraBase):
@@ -138,16 +142,25 @@ class SimulationCoupling(_StrictExtraBase):
         return value
 
 
+def validate_duration_seconds(fields: BaseModel, timestep: int) -> None:
+    for name in ("min_on_seconds", "min_off_seconds", "control_interval_seconds"):
+        seconds = getattr(fields, name, None)
+        if seconds is not None and seconds / timestep > MAX_TIMESTEPS:
+            raise ValueError(f"{name}: duration exceeds {MAX_TIMESTEPS} timesteps")
+
+
 class SimulationControl(_StrictExtraBase):
     min_on_timesteps: int | None = Field(
         default=None,
         ge=0,
+        le=MAX_TIMESTEPS,
         strict=True,
         description="空調の最小 ON 継続 [timesteps]。0 または未指定で無効",
     )
     min_off_timesteps: int | None = Field(
         default=None,
         ge=0,
+        le=MAX_TIMESTEPS,
         strict=True,
         description="空調の最小 OFF 継続 [timesteps]。0 または未指定で無効",
     )
@@ -168,6 +181,7 @@ class SimulationControl(_StrictExtraBase):
     control_interval_timesteps: int | None = Field(
         default=None,
         ge=0,
+        le=MAX_TIMESTEPS,
         strict=True,
         description="ON/OFF 制御の間引き [timesteps]。2 以上で index%%interval==0 のステップのみ再評価",
     )
@@ -239,6 +253,12 @@ class SimulationSection(_StrictExtraBase):
         return value
 
     @model_validator(mode="after")
+    def _control_duration_range(self) -> "SimulationSection":
+        if self.control is not None:
+            validate_duration_seconds(self.control, self.index.timestep)
+        return self
+
+    @model_validator(mode="after")
     def _opening_density_requires_mass(self) -> "SimulationSection":
         if self.ventilation_opening_density is not None and self.ventilation_balance == "volume":
             raise ValueError(
@@ -253,12 +273,14 @@ class _UnitTiming(_StrictExtraBase):
     min_on_timesteps: int | None = Field(
         default=None,
         ge=0,
+        le=MAX_TIMESTEPS,
         strict=True,
         description="この機器の最小 ON 継続 [timesteps]。未指定なら simulation.control を継承",
     )
     min_off_timesteps: int | None = Field(
         default=None,
         ge=0,
+        le=MAX_TIMESTEPS,
         strict=True,
         description="この機器の最小 OFF 継続 [timesteps]",
     )
@@ -302,7 +324,7 @@ class NodeModel(_UnitTiming):
     calc_x: bool | None = Field(default=None, description="絶対湿度を未知数として解く。空調ノードは false（吹出湿度の境界）")
     calc_c: bool | None = Field(default=None, description="濃度を未知数として解く。true のノードだけが concentration_c の出力対象")
     v: float | None = Field(
-        default=None, description="気積。湿気・濃度有効時に未指定なら0。v だけでは熱容量枝は生成されない", json_schema_extra=field_extra(VOLUME_M3)
+        default=None, ge=0, allow_inf_nan=False, description="気積。湿気・濃度有効時に未指定なら0。v だけでは熱容量枝は生成されない", json_schema_extra=field_extra(VOLUME_M3)
     )
     beta: ScalarOrSeries | None = Field(
         default=None, description="沈着・一次減衰率。calc_flag.c=true かつ calc_c=true のノードで使用", json_schema_extra=field_extra("1/s")
@@ -427,6 +449,7 @@ class ThermalBranchModel(_WallInput):
     enable: Union[bool, list[bool]] | None = Field(default=None, description="有効フラグ（定数または時系列）")
     conductance: float | None = Field(
         default=None,
+        ge=0, allow_inf_nan=False,
         description="熱コンダクタンス",
         json_schema_extra=field_extra(CONDUCTANCE_W_K),
     )
@@ -777,8 +800,10 @@ class RawSimConfig(_WallInput):
         from app.aircon_validation import validate_aircon_spec
         for node in self.nodes:
             if node.type == "aircon":
+                validate_duration_seconds(node, self.simulation.index.timestep)
                 validate_aircon_spec(node.model_dump(exclude_none=True))
         for ac in self.aircon or []:
+            validate_duration_seconds(ac, self.simulation.index.timestep)
             validate_aircon_spec(ac.model_dump(exclude_none=True))
         return self
     ventilation_branches: list[VentilationBranchModel] = Field(description="換気ブランチ定義（空可）", default_factory=list)

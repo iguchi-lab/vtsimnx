@@ -203,7 +203,7 @@ void readNodeEquipment(const json& nodeJson,
                        const json& config) {
     // 容積
     if (nodeJson.contains("v")) {
-        node.v = parser_utils::getNumberIfPresent(nodeJson, "v", nodePrefix, 0.0);
+        node.v = parser_utils::getNonnegativeNumberIfPresent(nodeJson, "v", nodePrefix);
     }
 
     // エアコン仕様原本
@@ -238,11 +238,11 @@ void readNodeEquipment(const json& nodeJson,
             }
             if (nodeJson.contains(stepsKey)) {
                 const auto& value = nodeJson[stepsKey];
-                if (!value.is_number_integer() || value.get<int>() < 0) {
+                if (!value.is_number_integer()) {
                     throw std::runtime_error(nodePrefix + "." + stepsKey +
                                              " must be a non-negative integer");
                 }
-                out = static_cast<std::uint32_t>(value.get<int>());
+                out = static_cast<std::uint32_t>(parser_utils::boundedStepCount(value, 0, nodePrefix + "." + stepsKey));
                 return;
             }
             if (nodeJson.contains(secondsKey)) {
