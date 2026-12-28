@@ -4,7 +4,7 @@
 
 | ファイル | 内容 |
 |---|---|
-| [`refactoring_backlog.md`](refactoring_backlog.md) | リファクタ台帳（完了/未着手混在） |
+| [`refactoring_backlog.md`](refactoring_backlog.md) | 現行の保守方針・残課題（完了分は履歴へ） |
 | [`check_outer_surface_colder_than_air.md`](check_outer_surface_colder_than_air.md) | 外皮温度デバッグ手順 |
 
 コード隣接の実装メモ（索引対象外）:

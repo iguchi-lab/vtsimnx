@@ -81,7 +81,6 @@ def test_reduced_ptx_one_pass_after_startup(solver_workdir, monkeypatch, balance
     raw["ventilation_branches"][0].update(
         humidity_generation=[1e-5,2e-6,1e-5,2e-6,1e-5,2e-6], humidity_source_type="vapor_injection")
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_coupled")
     out, art = run_from_raw(raw_config=raw, run_id=f"one_pass_{balance}",
                             tmp_base_dir=solver_workdir, add_surface=False,
                             add_moisture_capacity=True)
@@ -134,9 +133,9 @@ def test_reduced_ptx_keeps_surface_drain(solver_workdir, monkeypatch, dt, balanc
 
     def solve(mode):
         if mode is None:
-            monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
+            monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
         else:
-            monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", mode)
+            monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
         out, art = run_from_raw(raw_config=deepcopy(raw), run_id=f"moist_wall_{mode}",
                                 tmp_base_dir=solver_workdir, add_surface=False,
                                 add_moisture_capacity=False)
@@ -276,14 +275,10 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
         raw["nodes"][2].update(moisture_capacity=buffer_capacity, moisture_capacity_unit="kg/(kg/kg)")
 
     def solve(mode):
-        monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
         if mode == "newton_moist_coupled":
             monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
-            monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", mode)
-        elif mode is None:
-            monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
         else:
-            monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
+            monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode or "moist_sequential")
         if buffer_initial is None:
             out, art = run_from_raw(raw_config=deepcopy(raw), run_id=f"non_hvac_{humidity}_{mode}",
                                     tmp_base_dir=solver_workdir, add_surface=False,
@@ -539,12 +534,11 @@ def test_moist_newton_direct_return_fallback(solver_workdir, monkeypatch, dt):
     idle.update(key="AC2",set="room_b",mode=["OFF"]*6,control_mode="humidity_priority",pre_rh=60.)
     raw["aircon"].append(idle)
 
-    def run(mode, independent=False):
-        monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+    def run(mode):
         monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
         if mode is not None:
-            monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT" if independent else "VTSIMNX_BETA_COUPLING", mode)
-        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"rac_{mode}_{independent}",
+            monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
+        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"rac_{mode}",
                                  tmp_base_dir=solver_workdir, add_aircon=True,
                                  add_surface=False, add_moisture_capacity=False)
         assert_artifact_no_nan_inf(path, out)
@@ -557,8 +551,8 @@ def test_moist_newton_direct_return_fallback(solver_workdir, monkeypatch, dt):
         return data, read_solver_log(path, out)
 
     ref, _ = run("0")
-    for mode, independent in [(None, False), ("newton_moist_coupled", False), ("newton_moist_coupled", True)]:
-        trial, log = run(mode, independent)
+    for mode in (None, "newton_moist_coupled"):
+        trial, log = run(mode)
         assert "[beta-coupling] newton_moist_coupled accepted=0" in log
         assert "rejection=moist_ineligible" in log
         assert "[beta-coupling] newton_moist_coupled accepted=1" not in log
@@ -598,10 +592,9 @@ def test_reduced_ptx_direct_heating(solver_workdir, monkeypatch, dt, balance, mo
         assert_artifact_no_nan_inf(art,out)
         return lambda field,key: read_series(art,out,field,key), read_solver_log(art,out)
 
-    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
     ref, _ = run("direct_heat_reference")
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_coupled")
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     s, log = run("direct_heat_reduced_ptx")
     accepted = [line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
     assert any("setpoints=1 " in line and "xEliminated=3 " in line for line in accepted), log[-12000:]
@@ -676,10 +669,9 @@ def test_reduced_ptx_direct_heating_capacity_transition(solver_workdir, monkeypa
         assert_artifact_no_nan_inf(art,out)
         return lambda field,key: read_series(art,out,field,key),read_solver_log(art,out)
 
-    monkeypatch.delenv("VTSIMNX_BETA_COUPLING",raising=False)
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
     ref,_=run("heating_limit_reference")
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled")
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     s,log=run("heating_limit_reduced")
     q=s("aircon_sensible_heat","AC1")
     t=s("thermal_temperature","room_a")
@@ -730,10 +722,9 @@ def test_reduced_ptx_direct_heating_fleet(solver_workdir, monkeypatch, dt, balan
         assert_artifact_no_nan_inf(art,out)
         return lambda field,key: read_series(art,out,field,key),read_solver_log(art,out)
 
-    monkeypatch.delenv("VTSIMNX_BETA_COUPLING",raising=False)
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
     ref,_=run("fleet_ref")
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled")
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     s,log=run("fleet_ptx")
     accepted=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
     assert any(f"setpoints={units} " in line and f"xEliminated={2*units} " in line for line in accepted), log[-12000:]
@@ -826,10 +817,9 @@ def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balan
         assert_artifact_no_nan_inf(art,out)
         return lambda field,key: read_series(art,out,field,key),read_solver_log(art,out)
 
-    monkeypatch.delenv("VTSIMNX_BETA_COUPLING",raising=False)
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
     ref,_=run("cool_fleet_ref")
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled")
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     s,log=run("cool_fleet_ptx")
     accepted=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
     expected_x=(4 if with_hrv else 2)*units
@@ -939,10 +929,9 @@ def test_reduced_ptx_direct_cooling(solver_workdir, monkeypatch, dt, balance, me
         assert_artifact_no_nan_inf(art,out)
         return lambda field,key: read_series(art,out,field,key),read_solver_log(art,out)
 
-    monkeypatch.delenv("VTSIMNX_BETA_COUPLING",raising=False)
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
     ref,_=run("direct_cooling_reference")
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled")
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     s,log=run("direct_cooling_ptx")
     accepted=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
     assert any("setpoints=1 " in line and "xEliminated=3 " in line for line in accepted), log[-12000:]
@@ -1008,8 +997,7 @@ def test_passive_moist_pt_duct_hrv_policy(solver_workdir, monkeypatch, operation
     raw["aircon"][0]["mode"] = [operation]*9 + ["OFF"]
     raw["heat_recovery_vent"] = [{"key":"HRV","outdoor":"outside","room":"room","vol":.015,
                                   "recovery":"total","eta_t":.8,"eta_x":.6}]
-    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
 
     def run(label):
         out, path = run_from_raw(raw_config=deepcopy(raw), run_id=label, tmp_base_dir=solver_workdir,
@@ -1019,7 +1007,7 @@ def test_passive_moist_pt_duct_hrv_policy(solver_workdir, monkeypatch, operation
         return files, read_solver_log(path, out), lambda field,key:read_series(path,out,field,key)
 
     base, _, ref = run("base_duct_hrv")
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "newton_moist_coupled")
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     head, log, series = run("passive_pt_duct_hrv")
     # Heating and cooling share the noncondensing recovery rows.
     # Require an accepted trial and stable start/stop behavior; the detailed
@@ -1054,7 +1042,6 @@ def test_ptx_bulk_condensation(solver_workdir, monkeypatch, density):
         branch["area"] *= .001
     raw["thermal_branches"].append(dict(key="room_a->out_h", type="conductance", conductance=1000.))
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
-    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
     monkeypatch.setenv("VTSIMNX_BETA_ROOM_CONDENSATION", "1")
     out, art = run_from_raw(raw_config=raw, run_id=f"bulk_{density}", tmp_base_dir=solver_workdir,
                             add_surface=False, add_moisture_capacity=False)

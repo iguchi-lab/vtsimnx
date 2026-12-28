@@ -1,3 +1,4 @@
+#include "core/coupling_options.h"
 #include "core/coupled_solver.h"
 #include "core/coupled_newton.h"
 #include "reduced_jacobian_check.h"
@@ -1044,23 +1045,22 @@ void moistDirect(SimulationConstants c) {
     thermal.buildFromData(nodes,{},links,c,logs);
     const auto& room = thermal.getNode("A");
     const auto& a = vent.getNode("A");
-    unsetenv("VTSIMNX_BETA_MOIST_PT");
+    unsetenv("VTSIMNX_BETA_COUPLING");
     const char* automatic = selectedMode(vent,thermal,c);
     check(automatic && std::string(automatic) == "newton_moist_coupled", "default moist PTX");
-    setenv("VTSIMNX_BETA_MOIST_PT","0",1);
+    setenv("VTSIMNX_BETA_COUPLING","moist_sequential",1);
     check(!selectedMode(vent,thermal,c), "sequential comparison");
-    setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_repeat",1);
-    const char* moistMode = selectedMode(vent,thermal,c);
-    check(!moistMode, "unsupported mode must not enable PTX");
-    setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled",1);
-    setenv("VTSIMNX_BETA_COUPLING","0",1);
-    check(std::string(selectedMode(vent,thermal,c)) == "0", "legacy sequential override");
-    unsetenv("VTSIMNX_BETA_COUPLING");
     auto sensible = c;
     sensible.moistEnthalpyEnabled = false;
     const char* ordinaryMode = selectedMode(vent,thermal,sensible);
     check(!ordinaryMode || std::string(ordinaryMode) != "newton_moist_coupled", "no enthalpy activation");
-    unsetenv("VTSIMNX_BETA_MOIST_PT");
+    check(coupling_options::requestedMode() == nullptr, "moist reference preserves equipment policy");
+    unsetenv("VTSIMNX_BETA_COUPLING");
+    const char* sensibleDefault = selectedMode(vent,thermal,sensible);
+    check(ordinaryMode == sensibleDefault, "moist reference preserves sensible selection");
+    setenv("VTSIMNX_BETA_COUPLING","0",1);
+    check(std::string(selectedMode(vent,thermal,c)) == "0", "legacy sequential override");
+    unsetenv("VTSIMNX_BETA_COUPLING");
 
     auto unsupported = c;
     unsupported.ventilationMoistDensity = true;
@@ -1082,10 +1082,8 @@ void moistDirect(SimulationConstants c) {
     // trial acceptance; a rejected Newton step cannot write it.
     check(room.current_x==.008 && a.current_x==.008,"candidate humidity is not committed");
     HumidityNetwork humidity;
-    setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled",1);
     check(tryPrediction(vent,thermal,c,logs,TrialMode(selectedMode(vent,thermal,c)),nullptr,false,nullptr,&humidity),
           "coupled trial using the ordinary humidity workspace");
-    unsetenv("VTSIMNX_BETA_MOIST_PT");
     auto& workspace=humidity.humiditySolverContext();
     auto& terms=humidity.termsBuffer();
     humidity.buildTerms(static_cast<const ThermalNetwork&>(thermal).nodeStateView(),vent,terms);
@@ -1110,10 +1108,8 @@ void moistDirect(SimulationConstants c) {
     workspace.roomCondensation[v]=drain;
     const double source=-4212.8*room.current_t*drain;
     thermal.getNode("A").heat_source=source;
-    setenv("VTSIMNX_BETA_MOIST_PT","newton_moist_coupled",1);
     check(tryPrediction(vent,thermal,c,logs,TrialMode(selectedMode(vent,thermal,c)),nullptr,false,nullptr,&humidity),
           "fixed condensation RHS can use reduced PTX");
-    unsetenv("VTSIMNX_BETA_MOIST_PT");
     check(workspace.roomCondensation.at(v)==drain,"Newton must not change drain rate");
     humidity.buildTerms(static_cast<const ThermalNetwork&>(thermal).nodeStateView(),vent,terms);
     const auto drained=core::humidity::solveHumidityImplicitStep(

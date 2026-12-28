@@ -42,9 +42,7 @@ def _validate_duct_mode(spec: dict[str, Any], mode: str, *, fan_only: bool = Fal
             raise ValueError(f"ac_spec.P.{mode}.rtd must exceed P_fan.{mode}.rtd")
 
 
-def validate_aircon_spec(node: dict[str, Any]) -> None:
-    spec = node.get("ac_spec") or {}
-    control = node.get("control_mode", "temperature_priority")
+def _validate_coil_spec(spec: dict[str, Any], control: str) -> None:
     humidity_control = control in {"humidity_priority", "temperature_humidity"}
     ideal_room_load = control == "ideal_room_load"
     default = "ideal_coil" if humidity_control else "rh95"
@@ -67,8 +65,9 @@ def validate_aircon_spec(node: dict[str, Any]) -> None:
         valid = finite and (0 <= value <= MAX_BYPASS if key in BYPASS_KEYS else value > 0)
         if not valid:
             raise ValueError(f"ac_spec.{key} is outside its physical range")
-    if str(node.get("model", "")).upper() != "DUCT_CENTRAL":
-        return
+
+
+def _validate_duct_spec(node: dict[str, Any], spec: dict[str, Any]) -> None:
     modes = node.get("mode", "AUTO")
     if not isinstance(modes, list):
         modes = [modes]
@@ -83,3 +82,10 @@ def validate_aircon_spec(node: dict[str, Any]) -> None:
     if names & {"OFF", "0"} and node.get("vol_zero", 0) > 0:
         mode = "cooling" if "cooling" in spec.get("V_inner", {}) else "heating"
         _validate_duct_mode(spec, mode, fan_only=True)
+
+
+def validate_aircon_spec(node: dict[str, Any]) -> None:
+    spec = node.get("ac_spec") or {}
+    _validate_coil_spec(spec, node.get("control_mode", "temperature_priority"))
+    if str(node.get("model", "")).upper() == "DUCT_CENTRAL":
+        _validate_duct_spec(node, spec)

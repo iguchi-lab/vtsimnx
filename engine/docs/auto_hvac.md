@@ -74,21 +74,22 @@
 
 ## 7. 環境変数と比較
 
-`VTSIMNX_BETA_COUPLING` を明示した場合は、その設定を優先します。一覧は[ソルバの環境変数](solver_env_vars.md)です。
+`VTSIMNX_BETA_COUPLING` を明示した場合は、その設定を優先します（moist_sequential は湿り空気の選択だけを変更します）。一覧は[ソルバの環境変数](solver_env_vars.md)です。
 
 | 値 | 解法 |
 |---|---|
 | 未指定 | §1 の選択 |
-| `0` | 逐次法 |
+| `0` | 逐次法（従来の機器比較設定） |
+| `moist_sequential` | 湿り空気方式・湿度依存密度の縮約PTXだけを逐次法へ変更。機器制御は標準のまま |
 | `sequential_hvac` | 逐次法に固定。機器の処理熱量の算定は下の 2 つと同じ |
 | `newton_hvac` | 毎時刻の最初の外側反復で Newton 法を試す |
 | `auto_hvac` | 時刻ごとに選択（§3） |
 | `newton_direct` | P・T を直接解く。空調・熱交換換気のない回路 |
 | `newton` | Newton 法の結果を逐次法の圧力の初期値にだけ使う |
 
-湿り空気方式の縮約 PTX だけを外すときは `VTSIMNX_BETA_MOIST_PT=0` を指定します。旧設定の `newton_moist_repeat` は `newton_moist_coupled`、`picard` と `anderson` は `newton` に変更してください。
+旧 `VTSIMNX_BETA_MOIST_PT=0` は `VTSIMNX_BETA_COUPLING=moist_sequential` に移行してください。旧 MOIST_PT の明示有効化は不要です。Picard と Anderson は現在選択できません。
 
-**比べるときの注意**　ダクト式では、解法の指定によって機器制御も切り替わります。解法だけの違いを見るなら、両方で `VTSIMNX_BETA_DUCT_NEWTON=0` を指定します。直接還気では、機器設定を同じにして未指定と `0` を比べます。
+**比べるときの注意**　ダクト式では、解法の指定によって機器制御も切り替わります（moist_sequential を除く）。解法だけの違いを見るなら、両方で `VTSIMNX_BETA_DUCT_NEWTON=0` を指定します。直接還気では、機器設定を同じにして未指定と `0` を比べます。
 
 ```sh
 VTSIMNX_BETA_COUPLING=auto_hvac ./vtsimnx_solver input.json output.json

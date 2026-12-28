@@ -17,7 +17,6 @@ def test_rac_capacity_recheck(solver_workdir, monkeypatch, conductance, feasible
     # X. The smaller heat load can meet the setpoint with the actual X;
     # the larger heat load must still use the normal capacity controller.
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
-    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
     raw = _raw_two_room_opening_case()
     raw["simulation"]["calc_flag"]["x"] = True
     raw["simulation"]["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": False}

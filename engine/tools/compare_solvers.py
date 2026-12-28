@@ -54,13 +54,13 @@ GROUPS = (
 
 # Never record or restore arbitrary environment variables.
 BETA_KEYS = (
-    "COUPLING", "MOIST_PT", "HVAC_CONSTRAINTS", "DUCT_NEWTON",
+    "COUPLING", "HVAC_CONSTRAINTS", "DUCT_NEWTON",
     "DUCT_MIN_SPEED", "DUCT_CYCLING", "COIL_MOISTURE",
     "ROOM_CONDENSATION",
 )
-RETIRED_KEYS = ("DUCT_HEATING_RESTART", "DUCT_HEATING_LIMIT", "DUCT_COOLING_LIMIT", "DUCT_EARLY_STOP")
+RETIRED_KEYS = ("MOIST_PT", "DUCT_HEATING_RESTART", "DUCT_HEATING_LIMIT", "DUCT_COOLING_LIMIT", "DUCT_EARLY_STOP")
 MODES = ("0", "newton", "newton_direct", "sequential_hvac",
-         "newton_hvac", "auto_hvac")
+         "newton_hvac", "auto_hvac", "newton_moist_coupled", "moist_sequential")
 
 
 DUCT_LIMITS = ("heating", "cooling", "both")
@@ -80,6 +80,13 @@ def normalize_duct_flags(flags: dict[str, str]) -> None:
     if flags.setdefault("DUCT_NEWTON", "0") == "1":
         flags["DUCT_NEWTON"] = {("1", "1"): "both", ("1", "0"): "heating",
                                 ("0", "1"): "cooling"}.get((heat or "0", cool or "0"), "1")
+
+
+def normalize_moist_flag(flags: dict[str, str]) -> None:
+    # The former independent flag only applied when COUPLING was absent.
+    moist = flags.pop("MOIST_PT", None)
+    if moist == "0":
+        flags.setdefault("COUPLING", "moist_sequential")
 
 
 def allowed_modes(key: str) -> tuple[str, ...]:
@@ -378,7 +385,11 @@ def largest_difference(a: np.ndarray | None, b: np.ndarray | None) -> float:
 
 
 def replay_environment(solver: Path, env: dict[str, str]) -> dict[str, str]:
-    """Translate only restart trials for binaries with the old provenance key."""
+    """Translate compact modes for binaries with the old provenance keys."""
+    coupling, moist = "VTSIMNX_BETA_COUPLING", "VTSIMNX_BETA_MOIST_PT"
+    if env.get(coupling) == "moist_sequential" and moist.encode() in solver.read_bytes():
+        env = {**env, moist: "0"}
+        env.pop(coupling)
     speed = "VTSIMNX_BETA_DUCT_MIN_SPEED"
     restart = "VTSIMNX_BETA_DUCT_HEATING_RESTART"
     mode = env.get(speed)
@@ -409,6 +420,7 @@ def compare_case(case: Path, base: Path, head: Path) -> Result:
             if key not in BETA_KEYS + RETIRED_KEYS or value not in allowed_modes(key):
                 raise ValueError(f"Invalid beta option in {case.name}")
             settings[key] = value
+        normalize_moist_flag(settings)
         normalize_duct_flags(settings)
         env.update({"VTSIMNX_BETA_" + k: v for k, v in settings.items()})
         case = case.with_name(case_id + ".json")

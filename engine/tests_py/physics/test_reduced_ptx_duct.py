@@ -38,10 +38,9 @@ def duct_pair(raw, material, monkeypatch, initial_pressures=None):
         assert_artifact_no_nan_inf(art,out)
         return lambda field,key:np.asarray(read_series(art,out,field,key),dtype=float),read_solver_log(art,out)
 
-    monkeypatch.delenv("VTSIMNX_BETA_COUPLING",raising=False)
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT","0")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
     ref,_=run("duct_reference")
-    monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT")
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING")
     s,log=run("duct_reduced")
     return ref,s,log
 
@@ -232,10 +231,9 @@ def test_two_room_duct_seasonal_stop_keeps_water_balance(balance,newton,solver_w
     raw["thermal_branches"].append(dict(key="outside->R2",conductance=80.))
     raw["ventilation_branches"].extend([dict(key="supply->R2",alpha=.65,area=.05),
                                          dict(key="R2->return",alpha=.65,area=.05)])
-    monkeypatch.delenv("VTSIMNX_BETA_COUPLING",raising=False)
-    monkeypatch.setenv("VTSIMNX_BETA_MOIST_PT", "0")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
     if newton:
-        monkeypatch.delenv("VTSIMNX_BETA_MOIST_PT", raising=False)
+        monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     out,art=run_from_raw(raw_config=raw,run_id=f"seasonal-stop-{balance}-{newton}",tmp_base_dir=solver_workdir,
                          add_aircon=True,add_surface=False,add_capacity=True,add_moisture_capacity=False)
     assert_artifact_no_nan_inf(art,out)
