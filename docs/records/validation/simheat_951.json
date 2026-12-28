@@ -1,0 +1,45 @@
+{
+  "commit": "70e47a14b0700cffe4ca0cdbde24d4e93b0ee870",
+  "weather": "3631120.has",
+  "weather_sha256": "82d86d06f1fde9c24bda65d5c92e01dc20e19d911d3e927639a1aed5b6469a36",
+  "solver_sha256": "94ee7a076beacfa821d01c8662fa3cb8d4727f231594df4367b9ff6691f5579d",
+  "reference_sha256": {
+    "4": {
+      "InputFace": "989e051d09c54b855d902649fe59398129c460f7762c892ad460ca3460bf5e81",
+      "InputPart": "9c1240f54fec30f542b6b080f7db4b3a56da2d88410b61099bf6043dc84d0bbc",
+      "free_temperature": "45ded498c98435aa51fef4d382ade7b090944c6843419c7c4a264ed28a2126f9",
+      "solar": "83156c3acc791eb9ef2373d50e96047a7c0104baf90e290b575c3d054e6c18be",
+      "ac_temperature": "25419484e4c2a3f21fab7e141fe1f8bf5e9353975cf674f0604be5777f943cba",
+      "hourly_load": "ebc97cdd833c9a50628c36ad78d01e7b8a94814d479862c27882f0f6be645e77",
+      "monthly_load": "d55ed3ec536e1b704873a0ccc53d7072aef137ea6f724e70bae490679c27a219"
+    },
+    "5": {
+      "InputFace": "989e051d09c54b855d902649fe59398129c460f7762c892ad460ca3460bf5e81",
+      "InputPart": "9a49d5d822cedbc99e2c5cd6b9d35711b20a981b515ce0171cea02bc0d1cba99",
+      "free_temperature": "8f4380e6a9c032ab0ef8601bd2a8216f9f27d4d66e1fd107d08c23d88a35063d",
+      "solar": "8d4c6843e2d5fc0a3628715bad6efeb782180de2c159dffe1b5baad1950fcdf3",
+      "ac_temperature": "7dbaae2e16b8530aa66fd717ec9f9752e5a9e0f0a306ecc239e6916034cfaabb",
+      "hourly_load": "d6d85d265b60bcf6c4272d225521b94b7d77add9db7e47ca38e1e5fdc794a2b2",
+      "monthly_load": "23160abb3e1642f98bf9d9416e860f888111e8e1248643b4170de10019dcc754"
+    },
+    "6": {
+      "InputFace": "989e051d09c54b855d902649fe59398129c460f7762c892ad460ca3460bf5e81",
+      "InputPart": "efc70c1b04140f184741ebb6ed529071f314e11918c9dc812a18fbdaa81b220b",
+      "free_temperature": "272e156997bb7884056068dbd637ff778728a0da714887f00378b32f86d3ff82",
+      "solar": "1a198b273496364dccd19e360f2cd3032c505d597be1069c6d949d8610f2c293",
+      "ac_temperature": "456761048ea184dbcdaf80dd89db556e219cc4a0c0045ce1ccc1d9695b9a314b",
+      "hourly_load": "9f7f566074ee2e61a0a131cf7450838ab6071f61a62369267f1966e7de7ed0bf",
+      "monthly_load": "a97b8684b508afa7dd2103de493243cd67cd654e5ed57a5e66aa26b5940d3768"
+    },
+    "7": {
+      "InputFace": "989e051d09c54b855d902649fe59398129c460f7762c892ad460ca3460bf5e81",
+      "InputPart": "85ffb9f1f2511d32d73b379f592ffe75be311dcf8a8cf7899212fdb424e41daf",
+      "free_temperature": "588435f13f33229bb3132a02c6936203faff0c5820eb1d2d1b08af90bdba2397",
+      "solar": "8325c8479117b67556d892cf74efd194f4bcb1c9ac24eabd5e81e125dc510dea",
+      "ac_temperature": "968a6c017aed3ee7470db62352596ebe95586c15ec13a9b6ae9859adfb444d1b",
+      "hourly_load": "953499e274f9bedded19767b4b045807103ff394dc50a064be8fdb98051a6f26",
+      "monthly_load": "19c9d9a8fe6de8dbe769733fc40561ea34971fdd40b9cca4b09cefa1c539bb3b"
+    }
+  },
+  "results_sha256": "bdb9c06e9f317e70ed262db7f96ff51098581ae677712d93b2b6a970fcbff7b3"
+}
