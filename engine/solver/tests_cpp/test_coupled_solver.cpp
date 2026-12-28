@@ -1,4 +1,5 @@
 #include "core/coupled_solver.h"
+#include "core/coupled_newton.h"
 #include "reduced_jacobian_check.h"
 #include "aircon/aircon_airflow.h"
 #include "core/coupled_assembly.h"
@@ -20,6 +21,33 @@ namespace {
 using namespace coupled_solver;
 void check(bool ok, const std::string& what) {
     if (!ok) throw std::runtime_error(what);
+}
+
+void testReducedNewton() {
+    Eigen::MatrixXd jac(2,2);
+    Eigen::VectorXd r(2);
+    jac << 0., 2., 1., 3.;
+    r << -4., -7.;
+    const auto d = newton::direction(jac,r);
+    check(d.size()==2 && (jac*d+r).norm()<1e-14, "pivoted Newton direction");
+    jac << 1., 0., 0., 1e-14;
+    r << -1., -2e-14;
+    check(newton::direction(jac,r).isApprox(d), "small pivot with full rank");
+    jac << 1., 2., 2., 4.;
+    check(newton::direction(jac,r).size()==0, "singular Jacobian");
+
+    Eigen::VectorXd y(3);
+    y << 0., 0., 23.;
+    check(newton::backtrack(y,d,[](const auto& z) { return z[0] <= .5; }) &&
+          y[0]==.5 && y[1]==1. && y[2]==23., "pressure step keeps temperature fixed");
+    const auto before = y;
+    int probes = 0;
+    check(!newton::backtrack(y,d,[&](auto& z) {
+        ++probes;
+        check(z[2]==23., "reset fixed variables before every projection");
+        z[2] = -100.;
+        return false;
+    }) && probes==17 && y==before, "rejected projections leave state unchanged");
 }
 
 EdgeProperties edge(std::string kind, std::string from, std::string to, double height) {
@@ -1109,6 +1137,7 @@ void moistDirect(SimulationConstants c) {
 } // namespace
 
 int main() {
+    testReducedNewton();
     humidityDensityDerivatives(SimulationConstants{});
     coupledMoistDensityAnalyticJacobian();
     for (int mode : {0,1,2}) {

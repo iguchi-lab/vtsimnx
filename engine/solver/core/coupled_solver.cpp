@@ -5,6 +5,7 @@
 #include "core/coupled_duct.h"
 #include "aircon/aircon_network_utils.h"
 #include "core/coupled_solver.h"
+#include "core/coupled_newton.h"
 #include "core/coupled_balance.h"
 #include "core/humidity/humidity_coupling.h"
 #include "core/humidity/material_phase.h"
@@ -982,41 +983,20 @@ bool valid(const Vec& y, int nt, bool duct = false) {
     return y.allFinite() && t.minCoeff() > -80 && t.maxCoeff() < 120;
 }
 
-// Newton step. An empty vector means a singular Jacobian. Partial pivoting
-// serves the regular case. It does not reveal rank, so a small pivot or a
-// non-finite step is decided by the full-pivoting factorization as before.
-Vec newtonStep(const Evaluation& ev, int size) {
-    const Eigen::PartialPivLU<Mat> partial(ev.jac.topLeftCorner(size,size));
-    const auto pivots = partial.matrixLU().diagonal().cwiseAbs();
-    const double largest = pivots.maxCoeff();
-    if (std::isfinite(largest) && pivots.minCoeff() > 1e-13 * largest) {
-        Vec step = partial.solve(-ev.residual.head(size));
-        if (step.allFinite()) return step;
-    }
-    const Eigen::FullPivLU<Mat> full(ev.jac.topLeftCorner(size,size));
-    if (!full.isInvertible()) return {};
-    return full.solve(-ev.residual.head(size));
-}
-
+// The pressure block and full system share trial bounds and projection.
+// The residual used to accept a step depends on which system was assembled.
 template<class Evaluate, class Accept>
-bool backtrack(const CoupledSystem& model, Vec& y, Evaluation& ev, const Vec& d, int size,
-               Evaluate evaluate, Accept accept) {
-    for (double scale = 1.; scale >= 1./65536; scale *= 0.5) {
-        Vec candidate = y;
-        candidate.head(size) += scale*d;
-        // The unconstrained setpoint trial can request more than rated
-        // airflow. Stay on the fan curve while evaluating the required load.
+bool tryDirection(const CoupledSystem& model, Vec& y, Evaluation& ev, const Vec& d,
+                  Evaluate evaluate, Accept accept) {
+    return newton::backtrack(y,d,[&](Vec& candidate) {
         if (model.duct && model.duct->useLimitStartup())
             candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
-        if (!valid(candidate, model.nt, model.duct.has_value())) continue;
+        if (!valid(candidate, model.nt, model.duct.has_value())) return false;
         auto trial = evaluate(candidate);
-        if (accept(trial)) {
-            y.swap(candidate);
-            ev = std::move(trial);
-            return true;
-        }
-    }
-    return false;
+        if (!accept(trial)) return false;
+        ev = std::move(trial);
+        return true;
+    });
 }
 
 // Restore pressure at fixed T,X before retrying the same coupled system.
@@ -1027,8 +1007,8 @@ bool seedPressure(const CoupledSystem& model, Vec& y, const std::vector<double>&
     Vec trial=y;
     auto p=model.pressureRows().pressureSeed(trial,humidity,result);
     while (std::isfinite(p.mass) && p.mass>massTol && iterations<limit) {
-        const Vec d=newtonStep(p,model.np);
-        if (!d.size() || !backtrack(model,trial,p,d,model.np,
+        const Vec d=newton::direction(p.jac,p.residual);
+        if (!d.size() || !tryDirection(model,trial,p,d,
                 [&](const Vec& z) { return model.pressureRows().pressureSeed(z,humidity,result); },
                 [&](const Evaluation& e) { return e.mass<p.mass; })) return false;
         ++iterations;
@@ -1039,9 +1019,8 @@ bool seedPressure(const CoupledSystem& model, Vec& y, const std::vector<double>&
 }
 
 bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result, int& iteration, int budget) {
-    const int size=static_cast<int>(y.size());
-    const Vec d=newtonStep(ev,size);
-    if (d.size() && backtrack(model,y,ev,d,size,
+    const Vec d=newton::direction(ev.jac,ev.residual);
+    if (d.size() && tryDirection(model,y,ev,d,
         [&](const Vec& trial) { return model.evaluate(trial,result,ev.norm()); },
         [&](const Evaluation& trial) { return trial.norm() < ev.norm(); })) return true;
 
