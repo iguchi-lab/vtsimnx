@@ -222,6 +222,7 @@ with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)
     rows={}
     order=["base","head"] if ((grade==4)==(system=="05p"))==(operation=="auto") else ["head","base"]
+    order.reverse()
     for key in order:
         rows[key],_=run(model,data,binaries[key],root/key)
     # Alternate order on exactly the same input bytes and retain all times.

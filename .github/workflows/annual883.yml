@@ -1,7 +1,7 @@
-name: Tokyo 32 paired - solver cleanup 981
+name: Tokyo duct 8 reverse paired - solver cleanup 981
 on:
   push:
-    branches: ["validation/981-tokyo32"]
+    branches: ["validation/981-duct8-reverse"]
 permissions:
   contents: read
   actions: read
@@ -32,22 +32,10 @@ jobs:
       max-parallel: 16
       matrix:
         include:
-          - {suite: standard, grade: 4, system: ac4, method: sensible, transport: sensible, operation: fixed}
           - {suite: standard, grade: 4, system: 05p, method: sensible, transport: sensible, operation: fixed}
-          - {suite: physical, grade: 4, system: ac4, method: bf, transport: sensible, operation: fixed}
-          - {suite: physical, grade: 4, system: ac4, method: coil_aoaf, transport: sensible, operation: fixed}
-          - {suite: standard, grade: 4, system: ac4, method: enthalpy, transport: enthalpy, operation: fixed}
           - {suite: standard, grade: 4, system: 05p, method: enthalpy, transport: enthalpy, operation: fixed}
-          - {suite: physical, grade: 4, system: ac4, method: bf, transport: enthalpy, operation: fixed}
-          - {suite: physical, grade: 4, system: ac4, method: coil_aoaf, transport: enthalpy, operation: fixed}
-          - {suite: standard, grade: 6, system: ac4, method: sensible, transport: sensible, operation: fixed}
           - {suite: standard, grade: 6, system: 05p, method: sensible, transport: sensible, operation: fixed}
-          - {suite: physical, grade: 6, system: ac4, method: bf, transport: sensible, operation: fixed}
-          - {suite: physical, grade: 6, system: ac4, method: coil_aoaf, transport: sensible, operation: fixed}
-          - {suite: standard, grade: 6, system: ac4, method: enthalpy, transport: enthalpy, operation: fixed}
           - {suite: standard, grade: 6, system: 05p, method: enthalpy, transport: enthalpy, operation: fixed}
-          - {suite: physical, grade: 6, system: ac4, method: bf, transport: enthalpy, operation: fixed}
-          - {suite: physical, grade: 6, system: ac4, method: coil_aoaf, transport: enthalpy, operation: fixed}
     env:
       PYTHONPATH: .:engine
       PYTHONHASHSEED: 0
@@ -111,10 +99,13 @@ jobs:
           python - <<'PY'
           import json, pathlib, statistics
           rows=[json.loads(p.read_text())["results"] for p in pathlib.Path("reports").glob("*/results-*.json")]
-          assert len(rows)==32
+          assert len(rows)==8
+          for p in sorted(pathlib.Path("reports").glob("*/results-*.json")):
+              item=json.loads(p.read_text())
+              print("DUCT pair",item["grade"],item["method"],item["operation"],item["order"],item["input_sha256"],[round(t[0],5) for k in ("base","head") for t in item["results"][k]["paired_times"]])
           for group in ("sensible","enthalpy"):
               items=[json.loads(p.read_text())["results"] for p in pathlib.Path("reports").glob("*/results-*.json") if p.parent.name.endswith(group)]
-              assert len(items)==16
+              assert len(items)==4
               for item in items:
                   assert item["base"]["hvac_final"]==item["head"]["hvac_final"]
               print("DUCT routes",group,[sum(item["base"]["hvac_final"][k] for item in items) for k in ("steps","final_coupled","final_sequential")])
