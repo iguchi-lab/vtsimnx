@@ -1,5 +1,7 @@
 # ドキュメント案内
 
+[**vtsimNX計算原理・全体解説**](principles/README.md)　全体図から物理モデル、連成求解、受理検査、年間検証へ順番に進めます。
+
 [ローカル実行と結果の読み出し](local_execution.md) ・ [AIへの依頼](ai_authoring.md) ・ [HTTPクライアント](builder_input_quickstart.md) ・ [物理モデルと数値解法の読み方](calculation_guide.md)
 
 **安定版 v2.7.0／開発版 main**　旧版から移る場合は[変更点と移行](releases/v2.7.0.md)を、main を使う場合は[次回リリースの変更点](releases/unreleased.md)も読んでください。技術解説書 v3.5 は改訂時点の資料です。空調制御と凝縮の現行条件は[規範仕様](specification/README.md)で確認してください。
