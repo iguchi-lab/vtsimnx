@@ -1,7 +1,7 @@
 #include <string_view>
 #include "core/coupling_options.h"
 #include "simulation_error.h"
-#include "core/auto_hvac.h"
+#include "core/trial_mode.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "network/humidity_network.h"
 #include "aircon/aircon_controller.h"
@@ -165,9 +165,9 @@ bool finishDuctCapacityTrial(const std::string& key, const VertexProperties& uni
 }
 
 bool usesRoomEnthalpy(const VertexProperties& nodeProps, bool standardLoads,
-                      const char* beta, bool checkEnthalpy, double flow) {
+                      bool compareLoads, bool checkEnthalpy, double flow) {
     // Explicit HVAC comparisons retain the legacy RAC enthalpy basis.
-    const bool comparison = nodeProps.model == "RAC" && beta && beta_coupling::usesHvacLoads(beta);
+    const bool comparison = nodeProps.model == "RAC" && compareLoads;
     return checkEnthalpy && (standardLoads || comparison) && directCoolingOrTemperature(nodeProps) &&
         flow > aircon::tol::kHasFlowM3s;
 }
@@ -275,7 +275,7 @@ struct AirconController::CapacityCandidate {
 std::vector<AirconController::CapacityCandidate> AirconController::collectCapacityCandidates(
     ThermalNetwork& thermalNetwork, const SimulationConstants& constants,
     const FlowRateMap& flowRates, std::size_t& runningUnits) const {
-    const char* beta = coupling_options::requestedMode();
+    const bool compareLoads = beta_coupling::TrialMode(coupling_options::requestedMode()).usesHvacLoads();
     // The equipment's enthalpy rise/drop is independent of how the air
     // flow is found. Fixed-volume circuits also provide a dry-air mass flow
     // through prepareRuntimeContext; pressure solving is not a prerequisite.
@@ -296,7 +296,7 @@ std::vector<AirconController::CapacityCandidate> AirconController::collectCapaci
         // after an ordinary fallback or a fan correction. The existing bracket
         // re-solves the network at a relaxed setpoint instead of clipping T.
         nodeProps.aircon_step.rac_enthalpy_load =
-            usesRoomEnthalpy(nodeProps, standardLoads, beta, checkEnthalpy, context.airFlowRate) ||
+            usesRoomEnthalpy(nodeProps, standardLoads, compareLoads, checkEnthalpy, context.airFlowRate) ||
             (constants.humidityCalc && (aircon::capacity::heatingConstraintEnabled(nodeProps) ||
                                         usesDuctEnthalpy(nodeProps))) ||
             ThermalSolverLinearDirect::usesCoolingConstraint(thermalNetwork, airconKey, constants);

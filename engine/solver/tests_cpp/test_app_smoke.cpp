@@ -9,6 +9,7 @@
 
 #include "app/vtsimnx_app.h"
 #include "core/auto_hvac.h"
+#include "core/trial_mode.h"
 
 namespace {
 
@@ -322,10 +323,25 @@ int main() {
         selector.observe(State::Single, true, true);
         selector.observe(State::Single, true, false);
         expectTrue(selector.choose(State::Single), "success clears failure history");
-        expectTrue(beta_coupling::usesHvacLoads("auto_hvac") &&
-                   beta_coupling::usesHvacLoads("sequential_hvac") &&
-                   beta_coupling::usesHvacLoads("newton_hvac") &&
-                   !beta_coupling::usesHvacLoads(""), "consistent load basis for solver comparison");
+    }
+
+    {
+        using beta_coupling::Method;
+        using beta_coupling::TrialMode;
+        for (auto name : {"auto_hvac", "newton_hvac"}) {
+            const TrialMode mode(name);
+            expectTrue(mode.usesHvacLoads() && mode.coupledHvac() && mode.method() == Method::CoupledNewton,
+                       "HVAC comparison uses equipment loads and coupled Newton");
+        }
+        const TrialMode sequential("sequential_hvac"), moist("newton_moist_coupled");
+        expectTrue(sequential.usesHvacLoads() && !sequential.coupledHvac() && !sequential.method(),
+                   "sequential comparison retains only equipment loads");
+        expectTrue(!moist.usesHvacLoads() && !moist.coupledHvac() && moist.method() == Method::CoupledNewton,
+                   "moist PTX does not request the HVAC comparison controls");
+        expectTrue(TrialMode("newton").method() == Method::Newton &&
+                   TrialMode("newton_direct").method() == Method::DirectNewton, "PT methods");
+        for (auto name : {"", "0", "unknown"})
+            expectTrue(!TrialMode(name).usesHvacLoads() && !TrialMode(name).method(), "no Newton trial");
     }
 
     // Exercise the real zero-based outer loop; a direct call to predict() cannot

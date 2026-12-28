@@ -2096,13 +2096,6 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
     return solveWithHumidityPolicy({vent, thermal, constants, method, nullptr});
 }
 
-std::optional<Method> TrialMode::method() const {
-    if (coupled()) return Method::CoupledNewton;
-    if (name == "newton_direct") return Method::DirectNewton;
-    if (name == "newton") return Method::Newton;
-    return std::nullopt;
-}
-
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs, TrialMode mode,
                    const char** rejection, bool solveDuct, bool* refreshLimit, HumidityNetwork* humidity,

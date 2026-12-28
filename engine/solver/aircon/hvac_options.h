@@ -1,8 +1,7 @@
 #pragma once
 
 #include "core/coupling_options.h"
-#include "core/auto_hvac.h"
-#include <string_view>
+#include "core/trial_mode.h"
 
 namespace aircon {
 
@@ -18,7 +17,7 @@ struct DuctOptions {
                     !heating.specified() && !cooling.specified();
 
     bool refine() const {
-        return standard || (mode && beta_coupling::usesHvacLoads(mode));
+        return standard || beta_coupling::TrialMode(mode).usesHvacLoads();
     }
 
     bool coupled() const {
@@ -31,9 +30,7 @@ struct DuctOptions {
 
     bool limit(coupling_options::Switch flag) const {
         if (standard) return true;
-        return flag.enabled() && mode &&
-            (std::string_view(mode) == "auto_hvac" || std::string_view(mode) == "newton_hvac") &&
-            useNewton();
+        return flag.enabled() && beta_coupling::TrialMode(mode).coupledHvac() && useNewton();
     }
 };
 

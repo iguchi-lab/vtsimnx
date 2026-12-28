@@ -26,8 +26,8 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
         if (vg[v].calc_p && temperatures + ++pressures > kReducedUnknownLimit) return nullptr;
     }
     if (!pressures) return nullptr;
-    if (!moist) return "newton_direct";
-    return hasHumidity ? "newton_hvac" : nullptr;
+    if (!moist) return TrialMode::directName;
+    return hasHumidity ? TrialMode::hvacName : nullptr;
 }
 
 // CoupledSystem checks circulation, independent setpoint rows and physical heat limits.
@@ -58,8 +58,8 @@ const char* moistPtMode(const SimulationConstants& c) {
     // The energy equation is selected by input. Only the numerical method
     // defaults to PTX. An explicit 0 retains a sequential reference.
     const char* mode = std::getenv("VTSIMNX_BETA_MOIST_PT");
-    if (mode && std::string_view(mode) != "newton_moist_coupled") return nullptr;
-    return supportsWaterElimination(c) ? "newton_moist_coupled" : nullptr;
+    if (mode && !TrialMode(mode).moist()) return nullptr;
+    return supportsWaterElimination(c) ? TrialMode::moistName : nullptr;
 }
 
 } // namespace
@@ -110,7 +110,7 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
         if (constants.timestep < 60 || constants.timestep > 3600 ||
             (!moist && coupling_options::condensation().enabled()))
             return nullptr;
-        return "auto_hvac";
+        return TrialMode::automaticName;
     }
 
     return passiveMode(vent, thermal, moist);

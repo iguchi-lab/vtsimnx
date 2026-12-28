@@ -3,13 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <string_view>
 
 namespace beta_coupling {
-
-inline bool usesHvacLoads(std::string_view mode) {
-    return mode == "newton_hvac" || mode == "auto_hvac" || mode == "sequential_hvac";
-}
 
 // Base decisions on the simulated state, never elapsed wall time. Active ducts
 // need ordinary airflow trials unless the joint fan solve is enabled.
