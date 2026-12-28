@@ -281,7 +281,6 @@ struct AirconPassRecorder {
 struct AutoBandControl {
     using Mode = AirconRequestedMode;
     std::vector<std::pair<std::string, Mode>> choices;
-    bool changed = false;
     bool restart = false;
     bool canSelectEarly = false;
 
@@ -358,7 +357,7 @@ struct AutoBandControl {
     }
 
     bool reconsider(const simulation::Context& ctx) {
-        changed = false;
+        bool changed = false;
         // A free response must not include a different active boundary.
         restart = choices.size() == ctx.aircon.getAirconKeys().size() &&
             std::all_of(choices.begin(),choices.end(),[](const auto& u){ return u.second == Mode::Off; });
@@ -403,7 +402,9 @@ static void watchAutoDemand(simulation::Context& ctx, simulation::InnerCouplingC
     };
 }
 
-static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timestepResultOut,
+enum class AttemptResult { Committed, Reselect };
+
+static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult& timestepResultOut,
                                std::optional<double> heatingRestartBandK, bool* earlyTrial,
                                bool dampDuctRetry, AutoBandControl& band) {
     auto* metrics = ctx.metrics;
@@ -606,13 +607,14 @@ static void runTimestepAttempt(simulation::Context& ctx, TimestepResult& timeste
     ensureOuterAirconLoopConverged(outerLoopConverged);
     // A different active temperature boundary must be solved before any
     // timestep history, concentration, condensation events or output commits.
-    if (band.reconsider(ctx)) return;
+    if (band.reconsider(ctx)) return AttemptResult::Reselect;
 
     commitAttemptResult(ctx, step, heatSources, timestepResultOut);
 
     if (condensation) condensation->finish(ctx.thermal.getGraph(), metrics);
     logTimestepFinished(ctx.logs, logEnabled, totalIterations);
     metrics->finalizeTimestepOuterStats();
+    return AttemptResult::Committed;
 }
 
 void runSimulation(VentilationNetwork& ventNetwork,
@@ -678,41 +680,39 @@ struct OutletOffTrial {
     ~OutletOffTrial() { unit.current_mode = scheduled; }
 };
 
-static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timestepResultOut,
+static AttemptResult solveSelectedModes(simulation::Context& ctx, TimestepResult& timestepResultOut,
                                TimestepAttemptStart& start, AutoBandControl& bandControl) {
     const auto& constants = ctx.constants;
     auto& thermalNetwork = ctx.thermal;
-    auto& airconController = ctx.aircon;
     auto& logs = ctx.logs;
     auto* metrics = ctx.metrics;
-    const auto restoreSelected = [&] {
-        start.restore(ctx);
-        bandControl.apply(ctx);
+    const auto run = [&](std::optional<double> band, bool* early = nullptr, bool damped = false) {
+        return runTimestepAttempt(ctx, timestepResultOut, band, early, damped, bandControl);
     };
+    if (!constants.temperatureCalc) return run(std::nullopt);
+
+    const auto& keys = ctx.aircon.getAirconKeys();
     const auto hasOrdinaryHeating = [&] {
-        const auto& keys = airconController.getAirconKeys();
         return std::any_of(keys.begin(), keys.end(), [&](const auto& key) {
             const auto& unit = thermalNetwork.getNode(key);
             return aircon::onoff::usesOrdinaryHeatingRestartBand(unit.current_mode, unit.control_mode);
         });
     };
-    const bool ordinaryHeating = !constants.airconRestartBandExplicit && constants.temperatureCalc &&
+    const bool ordinaryHeating = !constants.airconRestartBandExplicit &&
         (bandControl.canSelectEarly || hasOrdinaryHeating());
-    bool canRetryOppositeOutlet = false;
-    if (constants.temperatureCalc) {
-        for (const auto& key : airconController.getAirconKeys()) {
-            const auto& node = thermalNetwork.getNode(key);
-            canRetryOppositeOutlet |= node.control_mode == AirconControlMode::TemperaturePriority &&
-                (bandControl.canSelectEarly || node.current_mode == AirconRequestedMode::Heating ||
-                 node.current_mode == AirconRequestedMode::Cooling) &&
-                aircon::airflow::isDuctCentralModel(node);
-        }
-    }
-    if (!ordinaryHeating && !canRetryOppositeOutlet) {
-        runTimestepAttempt(ctx, timestepResultOut, std::nullopt, nullptr, false, bandControl);
-        return;
-    }
+    const bool canRetryOppositeOutlet = std::any_of(keys.begin(), keys.end(), [&](const auto& key) {
+        const auto& node = thermalNetwork.getNode(key);
+        return node.control_mode == AirconControlMode::TemperaturePriority &&
+            (bandControl.canSelectEarly || node.current_mode == AirconRequestedMode::Heating ||
+             node.current_mode == AirconRequestedMode::Cooling) &&
+            aircon::airflow::isDuctCentralModel(node);
+    });
+    if (!ordinaryHeating && !canRetryOppositeOutlet) return run(std::nullopt);
 
+    const auto restoreSelected = [&] {
+        start.restore(ctx);
+        bandControl.apply(ctx);
+    };
     if (bandControl.choices.empty()) start.capture(ctx);
     const auto& bands = aircon::onoff::kHeatingRestartBandsK;
     const auto bandCount = ordinaryHeating ? bands.size() : 1;
@@ -729,15 +729,13 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
         bool earlyTrial = false;
         bool damped = false;
         try {
-            runTimestepAttempt(ctx, timestepResultOut, band, &earlyTrial, false, bandControl);
-            return;
+            return run(band, &earlyTrial);
         } catch (const simulation::ReverseLoadLimit&) {
             throw;
         } catch (const RetryWithoutEarlyStop&) {
             // 仮停止を解除して再計算する。
         } catch (const simulation::Error& error) {
             if (!earlyTrial) {
-                const auto& keys = ctx.aircon.getAirconKeys();
                 if (!constants.moistEnthalpyEnabled || keys.size() != 1 ||
                     error.code() != simulation::ErrorCode::CouplingMaxIterations ||
                     !aircon::airflow::DuctOperatingPoint::enabled(true) ||
@@ -757,13 +755,13 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
         restoreSelected();
         ctx.automatic = selection;
         attempt.restart();
-        runTimestepAttempt(ctx, timestepResultOut, band, nullptr, damped, bandControl);
+        return run(band, nullptr, damped);
     };
 
     bool outletRetried = false;
     const auto runWithOutletRetry = [&](std::optional<double> band) {
         try {
-            runDuctAttempt(band);
+            return runDuctAttempt(band);
         } catch (const simulation::OppositeModeOutletTemperatureError& error) {
             if (!canRetryOppositeOutlet || outletRetried) throw;
             outletRetried = true;
@@ -780,8 +778,9 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
             event["aircon"] = unit.key;
             event["previous_error"] = error.what();
             attempt.restart();
+            AttemptResult result;
             try {
-                runTimestepAttempt(ctx, timestepResultOut, band, nullptr, false, bandControl);
+                result = run(band);
             } catch (...) {
                 event["accepted"] = false;
                 ++metrics->offOutletRetryRejected;
@@ -794,43 +793,39 @@ static void solveSelectedModes(simulation::Context& ctx, TimestepResult& timeste
                 ? " 予定は暖房だが、逆モード吹出のためこの時刻はOFFで確定"
                 : " 予定は冷房だが、逆モード吹出のためこの時刻はOFFで確定"));
             retries.record(std::move(event));
+            return result;
         }
     };
     nlohmann::json previousAttempt;
-    for (std::size_t i = 0; i < bandCount; ++i) {
-        const auto retryEvent = [&] {
-            previousAttempt["previous_band_k"] = bands[i - 1];
-            previousAttempt["retry_band_k"] = bands[i];
-            return std::move(previousAttempt);
+    // Only a failed heating trial with a remaining band advances the index.
+    for (std::size_t i = 0; ; ++i) {
+        const auto recordBand = [&](const simulation::Error* error) {
+            if (!i) return;
+            previousAttempt["accepted"] = !error;
+            if (error) {
+                previousAttempt["retry_error_code"] = simulation::toErrorCodeString(error->code());
+                previousAttempt["retry_error"] = error->what();
+            }
+            retries.record(std::move(previousAttempt));
         };
         try {
-            runWithOutletRetry(ordinaryHeating ? std::optional<double>{bands[i]} : std::nullopt);
+            const auto result = runWithOutletRetry(ordinaryHeating ? std::optional<double>{bands[i]} : std::nullopt);
+            recordBand(nullptr);
+            metrics->timestepRetryDiagnostics = std::move(retries);
+            return result;
         } catch (const simulation::Error& error) {
-            if (i != 0) {
-                auto event = retryEvent();
-                event["accepted"] = false;
-                event["retry_error_code"] = simulation::toErrorCodeString(error.code());
-                event["retry_error"] = error.what();
-                retries.record(std::move(event));
-            }
-            if (error.code() != simulation::ErrorCode::AirconMaxIterations || outletRetried || i + 1 == bandCount || !hasOrdinaryHeating()) {
+            recordBand(&error);
+            if (error.code() != simulation::ErrorCode::AirconMaxIterations || outletRetried ||
+                i + 1 >= bandCount || !hasOrdinaryHeating()) {
                 metrics->timestepRetryDiagnostics = std::move(retries);
                 throw;
             }
-            previousAttempt = {{"previous_error", error.what()}};
+            previousAttempt = {{"previous_error", error.what()}, {"previous_band_k", bands[i]},
+                               {"retry_band_k", bands[i + 1]}};
             attempt.stampDiscarded(previousAttempt);
-            // These failures precede the commit of conduction history and carried latent heat.
             restoreSelected();
             attempt.restart();
-            continue;
         }
-        if (i != 0) {
-            auto event = retryEvent();
-            event["accepted"] = true;
-            retries.record(std::move(event));
-        }
-        metrics->timestepRetryDiagnostics = std::move(retries);
-        return;
     }
 }
 
@@ -862,28 +857,26 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
     profile.steps = 1;
     std::optional<simulation::Error> failedOn;
     for (std::size_t pass = 0; pass < effectiveMaxAirconControlIterations(constants); ++pass) {
-        band.changed = false;
         band.apply(ctx);
         thermalNetwork.notifyChanged(ThermalChange::AirconValues);
         const auto begin = std::chrono::steady_clock::now();
+        ++profile.attempts;
         try {
-            solveSelectedModes(ctx, timestepResultOut, start, band);
+            const auto result = solveSelectedModes(ctx, timestepResultOut, start, band);
+            if (result == AttemptResult::Committed) {
+                metrics->autoBand = profile;
+                return;
+            }
         } catch (const simulation::ReverseLoadLimit& limit) {
             // Count the free response against the existing AUTO pass budget.
             // The common restore below discards the entire failed ON state.
             failedOn = limit;
             band.choices.front().second = AirconRequestedMode::Off;
             band.canSelectEarly = false;
-            band.changed = true;
         } catch (const simulation::Error&) {
             if (!failedOn) throw;
             restoreAuto(ThermalChange::Pattern);
             throw *failedOn;
-        }
-        ++profile.attempts;
-        if (!band.changed) {
-            metrics->autoBand = profile;
-            return;
         }
         profile.discardedIterations += metrics->coupledIterations;
         profile.discardedPressureSolves += metrics->pressureSolveCalls;
