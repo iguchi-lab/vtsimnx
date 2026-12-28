@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import Any
 
 from .logger import get_logger
-from .surface_constants import DEFAULT_ETA_LW
 from .surface_radiation import collect_room_side_surfaces
 from .utils import normalize_number_or_series, series_summary_for_log
 from .validate import ConfigFileError
@@ -89,11 +88,12 @@ def _append_radiation_branches(
     *,
     room: str,
     q_rad: Any,
-    surfaces: list[tuple[str, float, float]],
+    surfaces: list[dict[str, Any]],
     key: Any,
 ) -> None:
     """放射分を対象室の表面へ面積按分する。surfaces が無ければ室へ入れる。"""
-    if not surfaces:
+    receivers = collect_room_side_surfaces(room, surfaces)
+    if not receivers:
         _append_heat_branch(
             branches,
             target=room,
@@ -105,36 +105,22 @@ def _append_radiation_branches(
         )
         return
 
-    sum_area = sum(area for _node, area, _eta in surfaces)
-    for surf_node, area, eta_lw in surfaces:
+    sum_area = sum(area for _, _, _, area in receivers)
+    for _, surf_node, _, area in receivers:
         frac = area / sum_area
-        q_abs = _scale_series(q_rad, frac * eta_lw)
+        q_surface = _scale_series(q_rad, frac)
         _append_heat_branch(
             branches,
             target=surf_node,
-            generation=q_abs,
+            generation=q_surface,
             subtype="internal_radiation",
-            comment=f"{key} (area_fraction={frac:.6g}, eta={eta_lw:.6g})",
+            comment=f"{key} (area_fraction={frac:.6g})",
             log_message=(
                 "　発熱(放射)熱ブランチ【%s】を追加します: src=void tgt=%s room=%s key=%s "
-                "rate=%s area=%.6g/%.6g frac=%.6g eta=%.6g"
+                "rate=%s area=%.6g/%.6g frac=%.6g"
             ),
-            log_args=(surf_node, room, key, series_summary_for_log(q_abs), area, sum_area, frac, eta_lw),
+            log_args=(surf_node, room, key, series_summary_for_log(q_surface), area, sum_area, frac),
         )
-
-
-def _room_surfaces(surface_config: list[dict[str, Any]], room: str) -> list[tuple[str, float, float]]:
-    """
-    対象 room の「室内側表面ノード」一覧を返す。
-    戻り値: [(surface_node_key, area, eta_lw), ...]
-    """
-    out: list[tuple[str, float, float]] = []
-    for s, room_node_key, _part, a in collect_room_side_surfaces(room, surface_config):
-        # 長波放射の吸収率は epsilon を優先（互換で eta も許容）
-        eta_lw = _as_float(s.get("epsilon", s.get("eta")), field="epsilon", default=DEFAULT_ETA_LW)
-        assert eta_lw is not None
-        out.append((room_node_key, a, float(eta_lw)))
-    return out
 
 
 def build_heat_generation_branches(
@@ -183,13 +169,8 @@ def build_heat_generation_branches(
                 log_args=(room, key, series_summary_for_log(q_conv)),
             )
 
-        surfaces = _room_surfaces(surface_config, room)
-        if surfaces:
-            sum_area = sum(a for _k, a, _eta in surfaces)
-            if sum_area <= 0.0:
-                surfaces = []
         if _series_is_nonzero(q_rad):
-            _append_radiation_branches(branches, room=room, q_rad=q_rad, surfaces=surfaces, key=key)
+            _append_radiation_branches(branches, room=room, q_rad=q_rad, surfaces=surface_config, key=key)
 
         logger.info("発熱を追加しました: key=%s room=%s (conv=%.3f, rad=%.3f)", key, room, conv_frac, rad_frac)
 
