@@ -24,6 +24,9 @@ SEARCH = "aircon/aircon_capacity.cpp"
 LATENT = "aircon/aircon_latent.cpp"
 # ファイル、定義の先頭、分岐数+1、関数本体を含む最大深さ
 LIMITS = [
+    ("core/ventilation/pressure_newton.cpp", "PressureNewtonCache::solve", 44, 6),
+    ("core/ventilation/pressure_newton.cpp", "const char* dampedDirection", 8, 3),
+    ("core/ventilation/pressure_newton.cpp", "const char* armijoStep", 10, 2),
     ("app/vtsimnx_app.cpp", "int runVtsimnxSolverApp", 25, 4),
     ("aircon/aircon_power.cpp", "AirconController::estimatePowerAndCOPForAircon", 55, 3),
     (COUPLED, "bool prepareEquipment", 16, 2),

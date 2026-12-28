@@ -33,6 +33,13 @@ struct Layout {
     int numResiduals = 0;
     bool usable = true;
     const char* reason = "";
+
+    void save(std::vector<double>& values) const {
+        for (size_t j = 0; j < unknowns.size(); ++j) values[j] = *unknowns[j];
+    }
+    void restore(const std::vector<double>& values) const {
+        for (size_t j = 0; j < unknowns.size(); ++j) *unknowns[j] = values[j];
+    }
 };
 
 Layout buildLayout(const PressureNewtonProblem& problem) {
@@ -185,6 +192,69 @@ struct PressureNewtonCache::Impl {
                std::equal(outer.begin(), outer.end(), j.outerIndexPtr()) &&
                std::equal(inner.begin(), inner.end(), j.innerIndexPtr());
     }
+
+    // Equilibrate columns and solve the augmented system directly to avoid
+    // squaring the condition number. Zero columns retain a scale floor.
+    const char* dampedDirection(const Eigen::VectorXd& r, double damping,
+                                Eigen::VectorXd& step, PressureNewtonResult& result) const {
+        const auto& J = matrix;
+        const int m = layout.numResiduals, n = static_cast<int>(J.cols());
+        Entries augmented;
+        Eigen::VectorXd scales(n);
+        for (int j = 0; j < n; ++j) {
+            scales[j] = std::max(1e-14, J.col(j).norm());
+            for (Matrix::InnerIterator entry(J, j); entry; ++entry) {
+                augmented.emplace_back(entry.row(), j, entry.value() / scales[j]);
+            }
+            if (damping > 0.0) augmented.emplace_back(m+j, j, std::sqrt(damping));
+        }
+        Matrix A(m+n, n);
+        A.setFromTriplets(augmented.begin(), augmented.end());
+        Eigen::VectorXd rhs = Eigen::VectorXd::Zero(m+n);
+        rhs.head(m) = -r;
+        Eigen::SparseQR<Matrix, Eigen::COLAMDOrdering<int>> damped;
+        damped.compute(A);
+        ++result.factorizations;
+        if (damped.info() != Eigen::Success || damped.rank() < n) return "LM factorization failed";
+        const Eigen::VectorXd delta = damped.solve(rhs);
+        step = delta.cwiseQuotient(scales);
+        if (damped.info() != Eigen::Success || !step.allFinite()) return "LM step failed";
+        return nullptr;
+    }
+
+    const char* armijoStep(const PressureNewtonOptions& options, const Eigen::VectorXd& r,
+                           Eigen::VectorXd& trial, Entries& triplets, std::vector<double>& xBase,
+                           PressureNewtonResult& result) {
+        const auto& J = matrix;
+        const int n = static_cast<int>(J.cols());
+        if (!matches(J)) {
+            qr.analyzePattern(J);
+            outer.assign(J.outerIndexPtr(), J.outerIndexPtr() + J.outerSize() + 1);
+            inner.assign(J.innerIndexPtr(), J.innerIndexPtr() + J.nonZeros());
+            ++result.patternAnalyses;
+        }
+        qr.factorize(J);
+        ++result.factorizations;
+        if (qr.info() != Eigen::Success || qr.rank() < n) {
+            outer.clear(); // Reanalyse after a failed or rank-deficient factorization.
+            return "singular jacobian";
+        }
+        const Eigen::VectorXd dx = qr.solve(-r);
+        if (qr.info() != Eigen::Success || !dx.allFinite()) {
+            return "linear solve failed";
+        }
+        layout.save(xBase);
+        // Gauss–Newton direction with Armijo backtracking.
+        const double slope = -(J * dx).squaredNorm();
+        double alpha = 1.0;
+        for (int k = 0; k < options.maxBacktracks; ++k, alpha *= 0.5) {
+            for (int j = 0; j < n; ++j) *layout.unknowns[j] = xBase[j] + alpha * dx[j];
+            if (evaluate(layout, trial, Pass::Trial, triplets) &&
+                0.5 * trial.squaredNorm() <= result.finalCost + 1e-4 * alpha * slope) return nullptr;
+        }
+        layout.restore(xBase);
+        return "line search failed";
+    }
 };
 
 PressureNewtonCache::PressureNewtonCache(const PressureNewtonProblem& problem)
@@ -207,22 +277,19 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
     result.usable = true;
     const int n = static_cast<int>(layout.unknowns.size());
     std::vector<double> x0(static_cast<size_t>(n));
-    for (int j = 0; j < n; ++j) x0[static_cast<size_t>(j)] = *layout.unknowns[static_cast<size_t>(j)];
-    auto restore = [&]() {
-        for (int j = 0; j < n; ++j) *layout.unknowns[static_cast<size_t>(j)] = x0[static_cast<size_t>(j)];
-    };
-
+    layout.save(x0);
     Eigen::VectorXd r;
-    std::vector<Eigen::Triplet<double>> triplets;
+    Entries triplets;
     if (!evaluate(layout, r, Pass::Initial, triplets)) {
         result.reason = "evaluation failed";
-        restore();
+        layout.restore(x0);
         return result;
     }
-    double cost = 0.5 * r.squaredNorm();
-    result.initialCost = result.finalCost = cost;
+    result.initialCost = result.finalCost = 0.5 * r.squaredNorm();
+    const auto converged = [&](const Eigen::VectorXd& residual) {
+        return residual.cwiseAbs().maxCoeff() <= options.residualTol;
+    };
     auto& J = impl_->matrix;
-    auto& qr = impl_->qr;
     Eigen::VectorXd trial;
     std::vector<double> xBase(static_cast<size_t>(n));
 
@@ -233,7 +300,7 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
     bool earlyPolishAccepted = false;
     int stagnant = 0;
     for (int it = 0; it < options.maxIterations; ++it) {
-        if (r.cwiseAbs().maxCoeff() <= options.residualTol) {
+        if (converged(r)) {
             result.finished = true;
             break;
         }
@@ -243,50 +310,18 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
             break;
         }
         if (options.damped) {
-            // Equilibrate columns and solve the augmented least-squares system,
-            // avoiding condition-number squaring of J^T J. Zero columns receive
-            // a scale floor, but a stationary nonzero residual remains a failure.
-            const int m = layout.numResiduals;
-            // Keep the strict target and the iteration budget. For ordinary
-            // solves, allow a few of the already-permitted late iterations
-            // to polish without regularization. A rejected early polish
-            // leaves p and lambda unchanged and returns to damping; do not
-            // repeatedly try it at the same point. Do not displace a
-            // well-progressing weakly damped trajectory: enter early polish
-            // only when the equilibrated damping has not fallen below its
-            // original level. If a polish is accepted, allow its continuation
-            // within the original iteration budget. The final polish is unchanged.
+            // A rejected early polish consumes one iteration, without changing
+            // pressure or damping. Retry only after an accepted step. The last
+            // iteration always uses the unregularized direction.
             const bool last = it + 1 == options.maxIterations;
             const bool earlyPolish = !last && !earlyPolishRejected &&
                 (earlyPolishAccepted || lambda >= initialDamping) &&
                 options.maxIterations - it <= options.polishIterations;
             const double damping = (last || earlyPolish) ? 0.0 : lambda;
-            Entries augmented;
-            Eigen::VectorXd scales(n);
-            for (int j = 0; j < n; ++j) {
-                scales[j] = std::max(1e-14, J.col(j).norm());
-                for (Impl::Matrix::InnerIterator entry(J, j); entry; ++entry) {
-                    augmented.emplace_back(entry.row(), j, entry.value() / scales[j]);
-                }
-                if (damping > 0.0) augmented.emplace_back(m+j, j, std::sqrt(damping));
-            }
-            Impl::Matrix A(m+n, n);
-            A.setFromTriplets(augmented.begin(), augmented.end());
-            Eigen::VectorXd rhs = Eigen::VectorXd::Zero(m+n);
-            rhs.head(m) = -r;
-            Eigen::SparseQR<Impl::Matrix, Eigen::COLAMDOrdering<int>> damped;
-            damped.compute(A);
-            ++result.factorizations;
-            if (damped.info() != Eigen::Success || damped.rank() < n) {
+            Eigen::VectorXd step;
+            if (const char* error = impl_->dampedDirection(r, damping, step, result)) {
                 if (earlyPolish) { earlyPolishRejected = true; continue; }
-                result.reason = "LM factorization failed";
-                break;
-            }
-            const Eigen::VectorXd delta = damped.solve(rhs);
-            Eigen::VectorXd step = delta.cwiseQuotient(scales);
-            if (damped.info() != Eigen::Success || !step.allFinite()) {
-                if (earlyPolish) { earlyPolishRejected = true; continue; }
-                result.reason = "LM step failed";
+                result.reason = error;
                 break;
             }
             bool moved = false;
@@ -317,20 +352,20 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
             const double predicted = -r.dot(js) - 0.5 * js.squaredNorm();
             if (evaluate(layout, trial, Pass::Trial, triplets)) {
                 const double next = 0.5 * trial.squaredNorm();
-                if (trial.cwiseAbs().maxCoeff() <= options.residualTol) {
+                if (converged(trial)) {
                     result.finalCost = next;
                     result.finished = true;
                     break;
                 }
-                const double gain = predicted > 0 ? (cost-next)/predicted : 0.0;
-                if (gain > 1e-4 && next < cost) {
+                const double gain = predicted > 0 ? (result.finalCost-next)/predicted : 0.0;
+                if (gain > 1e-4 && next < result.finalCost) {
                     earlyPolishRejected = false;
                     earlyPolishAccepted |= earlyPolish;
                     if (gain > .75) lambda = std::max(1e-16, lambda * .25);
                     else if (gain < .25) lambda *= 2.;
-                    stagnant = cost-next <= cost*1e-12 ? stagnant+1 : 0;
+                    stagnant = result.finalCost-next <= result.finalCost*1e-12 ? stagnant+1 : 0;
                     r.swap(trial);
-                    result.finalCost = cost = next;
+                    result.finalCost = next;
                     if (stagnant >= 3) {
                         result.reason = "LM stagnation";
                         break;
@@ -338,13 +373,13 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
                     triplets.clear();
                     if (!evaluate(layout, r, Pass::Accepted, triplets)) {
                         result.reason = "LM derivative failed";
-                        restore();
+                        layout.restore(x0);
                         return result;
                     }
                     continue;
                 }
             }
-            for (int j = 0; j < n; ++j) *layout.unknowns[j] = xBase[j];
+            layout.restore(xBase);
             if (earlyPolish) { earlyPolishRejected = true; continue; }
             lambda *= 10.;
             if (lambda > 1e12) {
@@ -353,52 +388,14 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
             }
             continue;
         }
-        if (!impl_->matches(J)) {
-            qr.analyzePattern(J);
-            impl_->outer.assign(J.outerIndexPtr(), J.outerIndexPtr() + J.outerSize() + 1);
-            impl_->inner.assign(J.innerIndexPtr(), J.innerIndexPtr() + J.nonZeros());
-            ++result.patternAnalyses;
-        }
-        qr.factorize(J);
-        ++result.factorizations;
-        if (qr.info() != Eigen::Success || qr.rank() < n) {
-            impl_->outer.clear(); // Reanalyse after a failed or rank-deficient factorization.
-            result.reason = "singular jacobian";
-            break;
-        }
-        const Eigen::VectorXd dx = qr.solve(-r);
-        if (qr.info() != Eigen::Success || !dx.allFinite()) {
-            result.reason = "linear solve failed";
-            break;
-        }
-        for (int j = 0; j < n; ++j) xBase[static_cast<size_t>(j)] = *layout.unknowns[static_cast<size_t>(j)];
-        // Gauss–Newton 方向は ½‖r‖² の降下方向。Armijo 条件で歩幅を選ぶ。
-        const double slope = - (J * dx).squaredNorm(); // Least-squares directional derivative
-        double alpha = 1.0;
-        bool accepted = false;
-        for (int k = 0; k < options.maxBacktracks; ++k) {
-            for (int j = 0; j < n; ++j) {
-                *layout.unknowns[static_cast<size_t>(j)] = xBase[static_cast<size_t>(j)] + alpha * dx[j];
-            }
-            if (evaluate(layout, trial, Pass::Trial, triplets)) {
-                const double trialCost = 0.5 * trial.squaredNorm();
-                if (trialCost <= cost + 1e-4 * alpha * slope) {
-                    accepted = true;
-                    break;
-                }
-            }
-            alpha *= 0.5;
-        }
-        if (!accepted) {
-            for (int j = 0; j < n; ++j) *layout.unknowns[static_cast<size_t>(j)] = xBase[static_cast<size_t>(j)];
-            result.reason = "line search failed";
+        if (const char* error = impl_->armijoStep(options, r, trial, triplets, xBase, result)) {
+            result.reason = error;
             break;
         }
         ++result.iterations;
-        if (trial.cwiseAbs().maxCoeff() <= options.residualTol) {
+        if (converged(trial)) {
             // 収束した点ではヤコビアンを使わない。残差は歩幅の判定で求めた値と同じ。
-            r = trial;
-            result.finalCost = 0.5 * r.squaredNorm();
+            result.finalCost = 0.5 * trial.squaredNorm();
             result.finished = true;
             break;
         }
@@ -409,10 +406,9 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
             result.reason = "evaluation failed";
             break;
         }
-        cost = 0.5 * r.squaredNorm();
-        result.finalCost = cost;
+        result.finalCost = 0.5 * r.squaredNorm();
     }
-    if (!result.finished && r.size() > 0 && r.cwiseAbs().maxCoeff() <= options.residualTol) {
+    if (!result.finished && r.size() > 0 && converged(r)) {
         result.finished = true;
     }
     if (!result.finished) {
@@ -421,7 +417,7 @@ PressureNewtonResult PressureNewtonCache::solve(const PressureNewtonOptions& opt
             result.finalCost < result.initialCost) {
             result.candidateRetained = true;
         } else {
-            restore();
+            layout.restore(x0);
         }
     }
     return result;
