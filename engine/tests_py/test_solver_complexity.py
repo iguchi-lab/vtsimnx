@@ -55,7 +55,8 @@ LIMITS = [
     ("simulation_timestep_state.cpp", "void finish", 4, 1),
     (COUPLED, "bool solveCoolingRows", 4, 2),
     (COUPLED, "DensityStep resolveDensity", 17, 2),
-    (COUPLED, "bool restoreReducedHumidity", 21, 3),
+    (COUPLED, "bool restoreReducedHumidity", 3, 1),
+    (COUPLED, "bool solveWaterBalance", 21, 3),
     ("core/coupled_water_response.h", "bool waterResponse", 19, 3),
     # Assembly and postprocessing phases: keep responsibility boundaries small.
     ("core/coupled_solver.cpp", "bool rebuild", 8, 3),
