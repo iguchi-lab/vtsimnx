@@ -14,7 +14,9 @@ public:
     TimeSeries(std::vector<double> values) {
         if (!values.empty()) values_ = std::make_shared<const std::vector<double>>(std::move(values));
     }
-    TimeSeries(std::initializer_list<double> values) : TimeSeries(std::vector<double>(values)) {}
+    TimeSeries(std::initializer_list<double> values) {
+        if (values.size()) values_ = std::make_shared<const std::vector<double>>(values);
+    }
 
     bool empty() const { return !values_; }
     std::size_t size() const { return values_ ? values_->size() : 0; }

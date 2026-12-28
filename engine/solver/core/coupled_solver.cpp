@@ -12,7 +12,7 @@
 #include "core/humidity/material_phase.h"
 #include "core/humidity/reduced_coil_water.h"
 #include "aircon/aircon_saturation.h"
-#include "core/coupled_recovery.h"
+#include "core/coupled_water_response.h"
 #include "core/newton_rac_trial.h"
 #include "core/ventilation/flow_jacobian.h"
 #include "core/ventilation/mass_flow.h"
@@ -28,20 +28,10 @@
 #include <string_view>
 
 #include "core/thermal/thermal_direct_internal.h"
-#include "core/thermal/thermal_schur.h"
+#include "core/coupled_walls.h"
 #include "core/thermal/thermal_moist_air.h"
 #include "core/thermal/thermal_edge_physics.h"
 #include "core/thermal/moist_transport_jacobian.h"
-
-namespace ThermalSolverLinearDirect::detail {
-struct CoupledWallCache {
-    ThermalSchur schur;
-    int rooms = 0;
-    std::uint64_t revision = 0;
-    std::vector<std::vector<double>> values;
-    std::vector<std::vector<int>> columns;
-};
-}
 
 namespace coupled_solver {
 
@@ -186,14 +176,12 @@ struct CoupledSystem {
         duct = selectDuct(vg,tg,plan,coil,refresh,humidity);
         if (!duct) return false;
         // The control row has no wall columns, so reduction leaves it unchanged.
-        if (refresh) load[coil] = full.b[coil] = tg[vertexAtRow[coil]].current_requested_pre_temp;
+        if (refresh) walls.load[coil] = full.b[coil] = tg[vertexAtRow[coil]].current_requested_pre_temp;
         return true;
     }
 
-    Mat conductance;
-    Vec load;
+    WallReduction walls;
     ThermalSolverLinearDirect::detail::LinearSystem& full;
-    std::shared_ptr<ThermalSolverLinearDirect::detail::CoupledWallCache> cache;
 
     CoupledSystem(const VentilationNetwork& ventilation, ThermalNetwork& thermal, bool eliminateWater)
         : vent(ventilation), vg(ventilation.getGraph()), tg(thermal.getGraph()),
@@ -274,10 +262,10 @@ struct CoupledSystem {
         return true;
     }
 
-    bool prepareWaterRows(const Vec& y, Evaluation& out, double maxNorm) const {
+    bool prepareWaterRows(const RecoveryRows& exchanger, const Vec& y, Evaluation& out, double maxNorm) const {
         std::vector<HumidityBranchFlow> flow;
         flow.reserve(vg.edgeCount());
-        if (!pressureRows().evaluateFlows(y,out,&flow)) return false;
+        if (!exchanger.flow.evaluateFlows(y,out,&flow)) return false;
         // With X-independent density, the mass residual is final here.
         // Its scaled norm bounds the joint norm from below. A line search
         // needs strict improvement, even if every heat residual were zero.
@@ -286,7 +274,7 @@ struct CoupledSystem {
         water->network.buildTerms(water->view,vent,water->terms,&flow);
         // The common water matrix also handles stagnant rows (X = X_n)
         // and massless nodes connected by moisture conductance.
-        if (!recoveryRows().addRecoveryHumidityRows(out)) return false;
+        if (!exchanger.addRecoveryHumidityRows(out)) return false;
         water->prepareMixingRows(vg,tg,plan);
         for (const auto& row : reducedCooling)
             if (!prepareCoolingWaterRow(row)) return false;
@@ -294,25 +282,23 @@ struct CoupledSystem {
                water->terms.updateVertices.size()<=kReducedUnknownLimit;
     }
 
-    using CoolingResponse = std::optional<core::humidity::ReducedFleetWater>;
 
     bool solveCoolingRows(const Vec& y, Evaluation& out, CoolingResponse& cooling) const {
         if (reducedCooling.empty()) return true;
         auto& ctx=water->network.humiditySolverContext();
         std::vector<core::humidity::CoolingWaterUnit> units;
+        units.reserve(reducedCooling.size());
         for (const auto& [i,j] : reducedCooling)
             units.push_back({vertexAtRow[i],vertexAtRow[j],y[np+j],y[np+i],
                              water->terms.inflow[vertexAtRow[i]].front().second,np+j,np+i,
                               aircon::airflow::isDuctCentralModel(tg[vertexAtRow[i]]),moist.enabled});
-        cooling=core::humidity::reduceCoolingFleet(tg,ctx,units,water->tolerance,out.humidity);
-        if (!cooling) return false;
-        out.reducedCoolingLoads=cooling->loads;
-        return true;
+        cooling=core::humidity::reduceCoolingFleet(tg,ctx,std::move(units),water->tolerance,out.humidity);
+        return cooling.has_value();
     }
 
     enum class DensityStep { Reject, Iterate, Converged };
 
-    DensityStep resolveDensity(const Vec& y, Evaluation& out, Mat& sensitivity, const Vec& x,
+    DensityStep resolveDensity(const RecoveryRows& exchanger, const Vec& y, Evaluation& out, Mat& sensitivity, const Vec& x,
                                const CoolingResponse& cooling, double tol) const {
         const auto& ctx=water->network.humiditySolverContext();
         const int n=static_cast<int>(x.size());
@@ -322,7 +308,7 @@ struct CoupledSystem {
             residual[r]=out.humidity[v]-x[r];
         }
         const bool settled=residual.lpNorm<Eigen::Infinity>()<=std::min(1e-13,tol);
-        if (!waterResponse(y,out,cooling,sensitivity,!settled)) return DensityStep::Reject;
+        if (!waterResponse(exchanger,y,out,cooling,sensitivity,!settled)) return DensityStep::Reject;
         // Use the same implicit derivative for the nonlinear water
         // correction and for elimination into the P,T Jacobian.
         const Mat lhs=Mat::Identity(n,n)-sensitivity.rightCols(n);
@@ -349,19 +335,27 @@ struct CoupledSystem {
     }
 
     bool restoreReducedHumidity(const Vec& y, Evaluation& out, Mat& sensitivity, Result& result, double maxNorm) const {
+        CoolingResponse cooling;
+        if (!solveWaterBalance(y,out,sensitivity,result,maxNorm,cooling)) return false;
+        // The density iteration needs the full fleet until the final derivative check.
+        if (cooling) out.reducedCoolingLoads=std::move(cooling->loads);
+        return true;
+    }
+
+    bool solveWaterBalance(const Vec& y, Evaluation& out, Mat& sensitivity, Result& result,
+                           double maxNorm, CoolingResponse& cooling) const {
         auto& ctx=water->network.humiditySolverContext();
         const bool density=water->densityDependent;
         const double tol=core::humidity::linearTolerance(water->tolerance);
         out.humidity=water->base;
         Vec sampled;
-        CoolingResponse cooling;
         const auto exchanger = recoveryRows();
         out.wetRecovery.assign(recovery.size(),false);
         std::unordered_map<Vertex,double> fixed;
         // At fixed P/T solve the same water and condensate equations for
         // each density iterate. Never commit a lagged flow or phase.
         for (int iter=0;iter<(density ? 32 : 8);++iter) {
-            if ((density || iter==0) && !prepareWaterRows(y,out,maxNorm)) return false;
+            if ((density || iter==0) && !prepareWaterRows(exchanger,y,out,maxNorm)) return false;
             if (density && !exchanger.recoveryPhaseSet(y,out,out.wetRecovery)) return false;
             if (!exchanger.recoveryFixedHumidity(y,out,fixed)) return false;
             const auto stats=core::humidity::solveHumidityImplicitStep(
@@ -385,69 +379,14 @@ struct CoupledSystem {
                 out.wetRecovery=std::move(desired);
                 continue;
             }
-            if (!density) return waterResponse(y,out,cooling,sensitivity,false);
-            const auto step=resolveDensity(y,out,sensitivity,sampled,cooling,tol);
+            if (!density) return waterResponse(exchanger,y,out,cooling,sensitivity,false);
+            const auto step=resolveDensity(exchanger,y,out,sensitivity,sampled,cooling,tol);
             if (step!=DensityStep::Iterate) return step==DensityStep::Converged;
         }
         return false;
     }
 
     // Compute F_PT and (for variable density) F_X of X = F(P,T,X).
-    bool waterResponse(const Vec& y, const Evaluation& out,
-            const CoolingResponse& cooling, Mat& sensitivity, bool densityOnly) const {
-        auto& ctx=water->network.humiditySolverContext();
-        const int n=static_cast<int>(ctx.updateVertices.size());
-        const int cols=static_cast<int>(y.size())+(water->densityDependent ? n : 0);
-        Mat rhs=Mat::Zero(n,cols);
-        const auto rows = pressureRows();
-        Mat massDerivative=Mat::Zero(cooling ? cooling->units.size() : 0,cols);
-        if (cooling) for (std::size_t k=0;k<cooling->units.size();++k) {
-            const auto& unit=cooling->units[k];
-            if (!unit.variableMass) continue;
-            const auto terms=massTerms(vg, tg[unit.inlet].key,tg[unit.unit].key);
-            if (std::abs(mass(terms,out)-unit.mass)>massTol) return false;
-            rows.addMassColumns(massDerivative,static_cast<int>(k),terms,1.,out);
-        }
-        for (std::size_t branch=0;branch<out.flows.size();++branch) {
-            const auto& f=out.flows[branch];
-            const auto [a,b]=plan.ventilationLinks[branch];
-            const auto av=plan.thermalIndex[a], bv=plan.thermalIndex[b];
-            // Zero mass transport has a zero residual, not necessarily a
-            // zero derivative. At exactly zero choose the forward one-sided
-            // derivative, consistent with the upwind density in branchFlow.
-            if (!f.hasDerivative()) continue;
-            const double up=transportHumidity(out,f.mass>=0. ? av : bv,f.mass);
-            auto add=[&](Vertex v,double sign) {
-                const int r=water->transportRow(v);
-                if (r<0) return;
-                // For a mixer the outgoing column cancels identically.
-                const double transported=water->mixing[v] ? up-out.humidity[v] : up;
-                const double factor=-sign*core::humidity::waterRowScale(tg[v].effectiveMoistureCapacity(),water->dt)*transported;
-                rows.addFlowColumns(rhs,r,branch,factor,out);
-            };
-            add(av,1.);
-            add(bv,-1.);
-        }
-        if (!recoveryRows().addRecoveryHumiditySensitivity(y,out,rhs)) return false;
-        const double tol=core::humidity::linearTolerance(water->tolerance);
-        // P and T are held fixed during the density iteration. Only F_X
-        // contributes to the correction. The final solve checks all columns.
-        if (densityOnly) {
-            rhs=rhs.rightCols(n).eval();
-            if (cooling) massDerivative=massDerivative.rightCols(n).eval();
-        }
-        return ctx.solveSensitivity(rhs,sensitivity,tol) &&
-               (!cooling || core::humidity::applyReducedFleetSensitivity(*cooling,ctx,sensitivity,&massDerivative,densityOnly));
-    }
-
-    // The isolated row X=X_n only fixes a reference. With no inflow,
-    // source or storage its forward outflow equation is m*X=0. Take
-    // the same one-sided limit in the heat and water transport columns.
-    double transportHumidity(const Evaluation& ev, Vertex v, double mass) const {
-        if (mass==0. && water && water->network.humiditySolverContext().isolated(v)) return 0.;
-        return ev.humidityAt(tg,v);
-    }
-
     MoistHeatRows moistHeat() const { return {tg,plan,np,water.get()}; }
 
     // Both paths reset the entire RHS. A wet cache hit retains wall
@@ -665,45 +604,12 @@ struct CoupledSystem {
         return true;
     }
 
-    bool eliminateWalls(ThermalNetwork& net, Result& result) {
-        if (plan.wallCount() == 0) {
-            conductance = Mat::Zero(nt,nt);
-            load = Eigen::Map<const Vec>(full.b.data(),nt);
-            for (int i=0; i<nt; ++i)
-                for (std::size_t k=0; k<full.A[i].size(); ++k)
-                    conductance(i,full.colIndices[i][k]) += full.A[i][k];
-            return true;
-        }
-        auto& saved = net.directTContext().dryWallCache;
-        // Check both W and B exactly. Changes to sources and fixed temperatures
-        // affect only the RHS, which reduce() reads on every prediction.
-        if (saved && water && result.reusedAssembly && plan.wetWalls == saved) {
-            result.reusedWallFactor = true;
-        } else if (saved && saved->rooms == nt && saved->revision == net.getTopologyRevision() &&
-            std::equal(full.A.begin()+nt, full.A.end(), saved->values.begin(), saved->values.end()) &&
-            std::equal(full.colIndices.begin()+nt, full.colIndices.end(),
-                       saved->columns.begin(), saved->columns.end())) {
-            result.reusedWallFactor = true;
-        } else {
-            auto fresh = std::make_shared<ThermalSolverLinearDirect::detail::CoupledWallCache>();
-            if (!fresh->schur.prepare(full, [&](int i) { return i >= nt; })) return false;
-            fresh->rooms = nt;
-            fresh->revision = net.getTopologyRevision();
-            fresh->values.assign(full.A.begin()+nt,full.A.end());
-            fresh->columns.assign(full.colIndices.begin()+nt,full.colIndices.end());
-            saved = std::move(fresh);
-        }
-        cache = saved;
-        if (water) plan.wetWalls = saved;
-        return cache->schur.reduce(full,&conductance,load);
-    }
-
     bool build(ThermalNetwork& net, Result& result, bool coupled, NewtonProfile* profile) {
         std::vector<bool> extra(tg.vertexCount(),false);
         if (!prepareEquipment(net,coupled,extra) || !prepareThermalRows(net,extra,result) ||
             !applyControlRows(net,extra,coupled,result)) return false;
         if (profile) profile->enter(NewtonProfile::Schur);
-        return eliminateWalls(net,result);
+        return walls.eliminateWalls(net,plan,water != nullptr,result);
     }
 
     // Keep the summation order of each physical row. Heat transport adds
@@ -746,7 +652,7 @@ struct CoupledSystem {
     // Pressure, heat, moisture and equipment rows share dm/d(P,T,X,speed).
     // Only the fixed-mass temperature terms belong in the frozen heat matrix.
     auto branchHeat(const Evaluation& ev, Vertex a, Vertex b, double ta, double tb, double mass) const {
-        const double xa=moist.enabled ? transportHumidity(ev,plan.thermalIndex[a],mass) : 0.;
+        const double xa=moist.enabled ? transportHumidity(moistHeat(),ev,plan.thermalIndex[a],mass) : 0.;
         const double xb=moist.enabled ? ev.humidityAt(tg,plan.thermalIndex[b]) : 0.;
         return thermal_moist_air::linearizeTransport(ta,xa,tb,xb,mass,moist.enabled);
     }
@@ -812,14 +718,14 @@ struct CoupledSystem {
 
     bool assembleTransport(const Vec& y, Evaluation& out, Result& result, double maxNorm) const {
         Mat sensitivity;
+        const auto rows = pressureRows();
         if (water) {
             if (!restoreReducedHumidity(y,out,sensitivity,result,maxNorm)) return false;
             const auto heat = moistHeat();
             heat.addReducedStorage(y,out,sensitivity);
             if (water->appliedPhaseHeat) heat.addPhaseRows(y,out,sensitivity);
-        } else if (!pressureRows().evaluateFlows(y,out,nullptr)) return false;
+        } else if (!rows.evaluateFlows(y,out,nullptr)) return false;
         const Mat* dx=water ? &sensitivity : nullptr;
-        const auto rows = pressureRows();
         for (std::size_t k=0;k<plan.ventilationLinks.size();++k)
             addTransport(rows,k,y,out,dx);
         recoveryRows().addRecoveryRows(y,out,dx);
@@ -829,9 +735,9 @@ struct CoupledSystem {
     Evaluation evaluate(const Vec& y, Result& result, double maxNorm=INFINITY) const {
         ++result.evaluations;
         const int size = unknownCount();
-        Evaluation out(size, conductance);
+        Evaluation out(size, walls.conductance);
         out.flows.reserve(vg.edgeCount());
-        out.residual.segment(np,nt) = conductance * y.segment(np,nt) - load;
+        out.residual.segment(np,nt) = walls.conductance * y.segment(np,nt) - walls.load;
         if (!assembleTransport(y,out,result,maxNorm)) {
             if (!out.assemblyFailure) out.assemblyFailure="transport_assembly";
             out.mass=out.heat=INFINITY;
@@ -846,9 +752,7 @@ struct CoupledSystem {
     }
 
     bool checkFull(const Vec& y, const Evaluation& ev, Result& result, bool direct) {
-        if (cache) {
-            if (!cache->schur.expand(y.segment(np,nt),x)) return false;
-        } else x.assign(y.data()+np, y.data()+np+nt);
+        if (!walls.expand(y,np,nt,x)) return false;
         std::vector<double> residual(x.size());
         for (std::size_t i=0; i<x.size(); ++i) {
             if (!std::isfinite(x[i]) || x[i] <= -80 || x[i] >= 120) return false;

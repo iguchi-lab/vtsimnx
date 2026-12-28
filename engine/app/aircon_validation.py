@@ -11,6 +11,37 @@ POSITIVE_KEYS = ("bf_reference_flow_rate", "Af", "Ao", "coil_face_area", "coil_s
 MAX_BYPASS = 0.99
 
 
+# group, key, zero allowed, required for fan-only operation
+DUCT_FIELDS = (
+    ("Q", "min", True, False), ("Q", "mid", False, False), ("Q", "rtd", False, False),
+    ("P", "rtd", False, False), ("P_fan", "rtd", True, True),
+    ("V_inner", "mid", False, False), ("V_inner", "rtd", False, False),
+    ("V_inner", "dsgn", False, True),
+)
+# Strictly increasing chains. Names are resolved during C++ generation.
+DUCT_ORDER = (("Q.min", "Q.mid", "Q.rtd"), ("P_fan.rtd", "P.rtd"))
+
+
+def _validate_duct_mode(spec: dict[str, Any], mode: str, *, fan_only: bool = False) -> None:
+    values = {}
+    for group, key, zero, fan in DUCT_FIELDS:
+        if fan_only and not fan:
+            continue
+        value = spec.get(group, {}).get(mode, {}).get(key)
+        if (isinstance(value, bool) or not isinstance(value, (int, float)) or
+                not math.isfinite(value) or (value < 0 if zero else value <= 0)):
+            prefix = "OFF ventilation requires" if fan_only else "DUCT_CENTRAL requires valid"
+            raise ValueError(f"{prefix} ac_spec.{group}.{mode}.{key}")
+        values[f"{group}.{key}"] = value
+    if fan_only:
+        return
+    for chain in DUCT_ORDER:
+        if any(values[a] >= values[b] for a, b in zip(chain, chain[1:])):
+            if chain[0] == "Q.min":
+                raise ValueError(f"ac_spec.Q.{mode} requires min < mid < rtd")
+            raise ValueError(f"ac_spec.P.{mode}.rtd must exceed P_fan.{mode}.rtd")
+
+
 def validate_aircon_spec(node: dict[str, Any]) -> None:
     spec = node.get("ac_spec") or {}
     control = node.get("control_mode", "temperature_priority")
@@ -48,23 +79,7 @@ def validate_aircon_spec(node: dict[str, Any]) -> None:
     if names & {"COOLING", "2", "AUTO", "3"}:
         active.add("cooling")
     for mode in active:
-        for group, keys in {"Q": ("min", "mid", "rtd"), "P": ("rtd",),
-                            "P_fan": ("rtd",), "V_inner": ("mid", "rtd", "dsgn")}.items():
-            for key in keys:
-                value = spec.get(group, {}).get(mode, {}).get(key)
-                nonnegative = group == "P_fan" or (group == "Q" and key == "min")
-                if (isinstance(value, bool) or not isinstance(value, (int, float)) or
-                        not math.isfinite(value) or (value < 0 if nonnegative else value <= 0)):
-                    raise ValueError(f"DUCT_CENTRAL requires valid ac_spec.{group}.{mode}.{key}")
-        q = spec["Q"][mode]
-        if not q["min"] < q["mid"] < q["rtd"]:
-            raise ValueError(f"ac_spec.Q.{mode} requires min < mid < rtd")
-        if spec["P"][mode]["rtd"] <= spec["P_fan"][mode]["rtd"]:
-            raise ValueError(f"ac_spec.P.{mode}.rtd must exceed P_fan.{mode}.rtd")
+        _validate_duct_mode(spec, mode)
     if names & {"OFF", "0"} and node.get("vol_zero", 0) > 0:
         mode = "cooling" if "cooling" in spec.get("V_inner", {}) else "heating"
-        for group, key in (("P_fan", "rtd"), ("V_inner", "dsgn")):
-            value = spec.get(group, {}).get(mode, {}).get(key)
-            if (isinstance(value, bool) or not isinstance(value, (int, float)) or
-                    not math.isfinite(value) or (value < 0 if group == "P_fan" else value <= 0)):
-                raise ValueError(f"OFF ventilation requires ac_spec.{group}.{mode}.{key}")
+        _validate_duct_mode(spec, mode, fan_only=True)

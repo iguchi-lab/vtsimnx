@@ -121,17 +121,17 @@ inline bool acceptedFleetWater(const HumiditySolverContext& ctx, const ReducedFl
 
 inline std::optional<ReducedFleetWater> reduceCoolingFleet(
         const Graph& graph, const HumiditySolverContext& ctx,
-        const std::vector<CoolingWaterUnit>& units, double tolerance,
+        std::vector<CoolingWaterUnit> units, double tolerance,
         std::vector<double>& humidity) {
     const int n=static_cast<int>(units.size());
     if (n<1 || n>ctx.solution.size() || !ctx.solver || !ctx.factorized) return {};
     ReducedFleetWater fleet;
-    fleet.units=units;
+    fleet.units=std::move(units);
     fleet.loads.resize(n);
     fleet.partials.resize(n);
     Eigen::MatrixXd impulses=Eigen::MatrixXd::Zero(ctx.solution.size(),n);
     for (int k=0;k<n;++k) {
-        const auto& u=units[k];
+        const auto& u=fleet.units[k];
         if (!(u.mass>1e-8) || ctx.rowIndex(u.unit)<0 ||
             ctx.rowIndex(u.inlet)<0 || u.inlet==u.unit ||
             graph[u.unit].v!=0. || graph[u.unit].moisture_capacity!=0.) return {};

@@ -28,82 +28,103 @@ class PassiveDeadEndReduction {
     std::vector<FlatComponent> flat_;
     bool restored_ = false;
 
-public:
-    explicit PassiveDeadEndReduction(Graph& graph) : graph_(graph) {
-        std::vector<Edge> activeEdges;
-        std::vector<std::vector<std::size_t>> incident(graph.vertexCount());
-        std::vector<std::size_t> degree(incident.size(), 0);
-        std::vector<Vertex> pending;
-        for (auto e : graph.edges()) {
-            const auto& edge = graph[e];
-            if (!edge.current_enabled ||
-                (FlowCalculation::isFixedVolumeFlowEdge(edge) && edge.current_vol == 0.0) ||
-                (!FlowCalculation::isFixedVolumeFlowEdge(edge) && edge.type == "fan" &&
-                 edge.q_max == 0.0 && edge.q1 == 0.0)) continue;
-            const auto index = activeEdges.size();
-            activeEdges.push_back(e);
-            for (auto v : {graph.source(e), graph.target(e)}) {
-                incident[v].push_back(index);
-                ++degree[v];
-            }
+    // Temporary adjacency is released before the pressure solve. Once a leaf
+    // is peeled its edge must also be skipped by the component traversal.
+    struct Topology {
+        const Graph& graph;
+        std::vector<Edge> edges;
+        std::vector<std::vector<std::size_t>> incident;
+        std::vector<std::size_t> degree;
+        std::vector<bool> visited;
+
+        static bool passive(const EdgeProperties& edge) {
+            return !FlowCalculation::isFixedVolumeFlowEdge(edge) &&
+                   (edge.type == "simple_opening" || edge.type == "gap" || edge.type == "pressure_loss");
         }
-        std::vector<bool> removed(activeEdges.size(), false);
-        for (auto v : graph.vertices())
-            if (degree[v] == 1) pending.push_back(v);
-        for (std::size_t i = 0; i < pending.size(); ++i) {
-            const auto v = pending[i];
-            if (!graph[v].calc_p || degree[v] != 1) continue;
-            for (auto index : incident[v]) {
-                if (removed[index]) continue;
-                const auto e = activeEdges[index];
+
+        explicit Topology(const Graph& input)
+            : graph(input), incident(graph.vertexCount()), degree(incident.size(), 0) {
+            for (auto e : graph.edges()) {
                 const auto& edge = graph[e];
-                if (FlowCalculation::isFixedVolumeFlowEdge(edge) ||
-                    (edge.type != "simple_opening" && edge.type != "gap" &&
-                     edge.type != "pressure_loss")) continue;
-                const auto source = graph.source(e);
-                const auto target = graph.target(e);
-                leaves_.push_back({v, source == v ? target : source, e});
-                removed[index] = true;
-                for (auto endpoint : {source, target})
-                    if (--degree[endpoint] == 1) pending.push_back(endpoint);
-            }
-        }
-        // Peel leaves first, then inspect the remaining unknown-only
-        // connected components. Fixed nodes are terminals, not bridges.
-        // This deliberately excludes any prescribed nonzero transfer,
-        // fan, elevation head, or second fixed pressure boundary.
-        const Vertex noAnchor=graph.vertexCount();
-        std::vector<bool> seen(incident.size(),false), edgeSeen(activeEdges.size(),false);
-        for (auto v : graph.vertices()) {
-            if (!graph[v].calc_p || !degree[v] || seen[v]) continue;
-            FlatComponent component{noAnchor, {v}, {}};
-            bool eligible=true;
-            seen[v]=true;
-            for (std::size_t i=0;i<component.vertices.size();++i) {
-                const auto u=component.vertices[i];
-                for (const auto index : incident[u]) {
-                    if (removed[index] || edgeSeen[index]) continue;
-                    edgeSeen[index]=true;
-                    const auto e=activeEdges[index];
-                    const auto& edge=graph[e];
-                    if (FlowCalculation::isFixedVolumeFlowEdge(edge) ||
-                        (edge.type!="simple_opening" && edge.type!="gap" && edge.type!="pressure_loss") ||
-                        edge.h_from!=0. || edge.h_to!=0.) eligible=false;
-                    component.edges.push_back(e);
-                    const auto a=graph.source(e), b=graph.target(e);
-                    const auto other=a==u ? b : a;
-                    if (graph[other].calc_p) {
-                        if (!seen[other]) {
-                            seen[other]=true;
-                            component.vertices.push_back(other);
-                        }
-                    } else if (component.anchor==noAnchor) component.anchor=other;
-                    else if (component.anchor!=other) eligible=false;
+                if (!edge.current_enabled ||
+                    (FlowCalculation::isFixedVolumeFlowEdge(edge) && edge.current_vol == 0.0) ||
+                    (!FlowCalculation::isFixedVolumeFlowEdge(edge) && edge.type == "fan" &&
+                     edge.q_max == 0.0 && edge.q1 == 0.0)) continue;
+                const auto index = edges.size();
+                edges.push_back(e);
+                for (auto v : {graph.source(e), graph.target(e)}) {
+                    incident[v].push_back(index);
+                    ++degree[v];
                 }
             }
-            if (eligible && component.anchor!=noAnchor)
-                flat_.push_back(std::move(component));
+            visited.resize(edges.size(), false);
         }
+
+        void peelLeaves(std::vector<Leaf>& leaves) {
+            std::vector<Vertex> pending;
+            for (auto v : graph.vertices())
+                if (degree[v] == 1) pending.push_back(v);
+            for (std::size_t i = 0; i < pending.size(); ++i) {
+                const auto v = pending[i];
+                if (!graph[v].calc_p || degree[v] != 1) continue;
+                for (auto index : incident[v]) {
+                    if (visited[index]) continue;
+                    const auto e = edges[index];
+                    const auto& edge = graph[e];
+                    if (!passive(edge)) continue;
+                    const auto source = graph.source(e);
+                    const auto target = graph.target(e);
+                    leaves.push_back({v, source == v ? target : source, e});
+                    visited[index] = true;
+                    for (auto endpoint : {source, target})
+                        if (--degree[endpoint] == 1) pending.push_back(endpoint);
+                }
+            }
+        }
+
+        void findFlatComponents(std::vector<FlatComponent>& flat) {
+            // Peel leaves first, then inspect the remaining unknown-only
+            // connected components. Fixed nodes are terminals, not bridges.
+            // This deliberately excludes any prescribed nonzero transfer,
+            // fan, elevation head, or second fixed pressure boundary.
+            const Vertex noAnchor=graph.vertexCount();
+            std::vector<bool> seen(incident.size(),false);
+            for (auto v : graph.vertices()) {
+                if (!graph[v].calc_p || !degree[v] || seen[v]) continue;
+                FlatComponent component{noAnchor, {v}, {}};
+                bool eligible=true;
+                seen[v]=true;
+                for (std::size_t i=0;i<component.vertices.size();++i) {
+                    const auto u=component.vertices[i];
+                    for (const auto index : incident[u]) {
+                        if (visited[index]) continue;
+                        visited[index]=true;
+                        const auto e=edges[index];
+                        const auto& edge=graph[e];
+                        if (!passive(edge) || edge.h_from!=0. || edge.h_to!=0.) eligible=false;
+                        component.edges.push_back(e);
+                        const auto a=graph.source(e), b=graph.target(e);
+                        const auto other=a==u ? b : a;
+                        if (graph[other].calc_p) {
+                            if (!seen[other]) {
+                                seen[other]=true;
+                                component.vertices.push_back(other);
+                            }
+                        } else if (component.anchor==noAnchor) component.anchor=other;
+                        else if (component.anchor!=other) eligible=false;
+                    }
+                }
+                if (eligible && component.anchor!=noAnchor)
+                    flat.push_back(std::move(component));
+            }
+        }
+    };
+
+public:
+    explicit PassiveDeadEndReduction(Graph& graph) : graph_(graph) {
+        Topology topology(graph);
+        topology.peelLeaves(leaves_);
+        topology.findFlatComponents(flat_);
         // Allocate the reduction first; no partial mutation if allocation fails.
         for (const auto& component : flat_) {
             for (auto v : component.vertices) graph[v].calc_p=false;

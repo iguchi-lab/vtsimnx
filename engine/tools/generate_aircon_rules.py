@@ -1,4 +1,4 @@
-"""Generate a standalone C++ coil contract without a runtime Python dependency."""
+"""Generate a standalone C++ equipment contract without a runtime Python dependency."""
 import json
 from pathlib import Path
 import runpy
@@ -15,6 +15,19 @@ def render() -> str:
         values = ", ".join(json.dumps(v) for v in rules[name])
         lines.append(f"inline constexpr const char* {name}[] = {{{values}}};")
     lines.append(f"inline constexpr double MAX_BYPASS = {rules['MAX_BYPASS']};")
+    fields = rules["DUCT_FIELDS"]
+    names = [f"{group}.{key}" for group, key, _, _ in fields]
+    lines.extend(["struct DuctField { const char* group; const char* key; bool zero; bool fan; };",
+                  "inline constexpr DuctField ductFields[] = {"])
+    for field in fields:
+        lines.append("    {" + ", ".join(map(json.dumps, field)) + "},")
+    lines.extend(["};", "struct DuctOrder { int lower; int upper; const char* requirement; };",
+                  "inline constexpr DuctOrder ductOrder[] = {"])
+    for chain in rules["DUCT_ORDER"]:
+        requirement = "Q.min < mid < rtd" if chain[0] == "Q.min" else "P.rtd > P_fan.rtd"
+        for a, b in zip(chain, chain[1:]):
+            lines.append(f'    {{{names.index(a)}, {names.index(b)}, "{requirement}"}},')
+    lines.append("};")
     lines.extend(["", "template<class Keys>", "inline bool contains(const Keys& keys, std::string_view value) {",
                   "    for (auto key : keys) if (value == key) return true;",
                   "    return false;", "}", "} // namespace aircon::rules", ""])
