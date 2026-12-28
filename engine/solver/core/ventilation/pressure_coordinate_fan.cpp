@@ -152,22 +152,6 @@ bool coordinateSweep(CoordinateModel& model, PressureFlowEval& flow, double tole
     return true;
 }
 
-PressureNewtonResult finishCoordinateSeed(PressureNewtonCache& cache, int budget, double tolerance) {
-    PressureNewtonOptions options;
-    options.residualTol=tolerance;
-    options.maxIterations=std::min(30,budget);
-    options.retainFailedCandidate=true;
-    auto result=cache.solve(options);
-    if (result.finished || !result.usable || result.iterations>=budget) return result;
-    options.maxIterations=budget-result.iterations;
-    options.retainFailedCandidate=false;
-    options.damped=true;
-    options.polishIterations=3;
-    auto lm=cache.solve(options);
-    lm.iterations+=result.iterations;
-    return lm;
-}
-
 struct RestoreSeed {
     std::vector<double>& pressures;
     std::vector<double> saved;
@@ -198,7 +182,9 @@ FanCoordinateTrial tryFanCoordinatePressure(
         const int index=setup.vertexToParameterIndexVec[i];
         if (index>=0) setup.pressures[static_cast<std::size_t>(index)]=model->pressures[i];
     }
-    trial.solve=finishCoordinateSeed(cache,budget-trial.iterations,strict);
+    trial.solve = solvePressureStages(
+        [&](const PressureNewtonOptions& options) { return cache.solve(options); },
+        budget - trial.iterations, strict, false);
     trial.iterations+=trial.solve.iterations;
     std::ostringstream msg;
     msg<<"Native fan coordinate seed: "<<(trial.solve.finished?"strict Newton/LM residual met":trial.solve.reason)
@@ -209,8 +195,7 @@ FanCoordinateTrial tryFanCoordinatePressure(
     auto vertexPressures=flow.extractVertexPressures(setup.pressures,setup.vertexToParameterIndexVec);
     auto eval=flow.evaluatePressureSolution(vertexPressures,massBalanceMaxAbs,true,
                                            effectiveVentilationBalanceRelativeTolerance(constants));
-    if (eval.flowOk && eval.accepted && std::isfinite(eval.solvedNodeMetrics.maxAbs) &&
-        eval.solvedNodeMetrics.maxAbs<=strict) {
+    if (eval.passesStrictBalance(strict)) {
         trial.candidate.emplace(NativeMixedPassiveCandidate{
             setup.pressures,{std::move(vertexPressures),std::move(eval)}});
     }

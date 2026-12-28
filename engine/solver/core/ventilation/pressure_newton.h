@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ventilation/newton_branches.h"
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <limits>
@@ -68,5 +69,28 @@ private:
 
 // Failure restores the initial parameters unless explicitly retained for continuation.
 PressureNewtonResult solvePressureNewton(const PressureNewtonProblem& problem, const PressureNewtonOptions& options);
+
+// Ordinary solves may pass improved Newton values to LM. Coupling refinement
+// may instead retain an unfinished LM candidate for the caller's physical audit.
+// The caller supplies the remaining budget (after any coordinate sweeps).
+template<class Solve>
+PressureNewtonResult solvePressureStages(Solve solve, std::size_t budget,
+                                         double tolerance, bool refineForCoupling) {
+    PressureNewtonOptions options;
+    options.residualTol = tolerance;
+    options.maxIterations = static_cast<int>(std::min<std::size_t>(30, budget));
+    options.retainFailedCandidate = !refineForCoupling;
+    auto newton = solve(options);
+    const auto spent = static_cast<std::size_t>(newton.iterations);
+    if (!newton.usable || newton.finished || spent >= budget) return newton;
+
+    options.maxIterations = static_cast<int>(std::min<std::size_t>(100, budget - spent));
+    options.damped = true;
+    if (!refineForCoupling) options.polishIterations = 3;
+    options.retainFailedCandidate = refineForCoupling;
+    auto lm = solve(options);
+    lm.iterations += newton.iterations;
+    return lm;
+}
 
 } // namespace ventilation

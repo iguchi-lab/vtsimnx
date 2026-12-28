@@ -7,7 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cctype>
+#include <utility>
 #include <iomanip>
 #include <sstream>
 #include <vector>
@@ -59,37 +59,17 @@ void PressureSearch::searchPrimaryPressure(const SimulationConstants& constants,
     setup.newtonAccepted = false;
     setup.newtonIterations = 0;
     {
-        ventilation::PressureNewtonOptions newtonOptions;
-        newtonOptions.residualTol = refineForCoupling ? std::min(1e-13, 0.1 * massBalanceMaxAbs) : 0.1 * massBalanceMaxAbs;
-        newtonOptions.maxIterations = static_cast<int>(std::min<std::size_t>(30, constants.maxInnerIterations));
-        // Preserve useful ordinary-Newton progress for LM within the same total
-        // iteration budget. Coupling refinement keeps its existing trajectory.
         const auto initialPressures = setup.pressures;
-        newtonOptions.retainFailedCandidate = !refineForCoupling;
-        auto newton=cache ? cache->solve(newtonOptions)
-                          : ventilation::solvePressureNewton(problem,newtonOptions);
-        // An ordinary retained Newton iterate only seeds LM. Its acceptance
-        // still requires the original strict residual target and physical check.
-        if (newton.usable && !newton.finished) {
-            const auto iterations = newton.iterations;
-            newtonOptions.damped = true;
-            // Allow two additional local Newton polishing attempts *within*
-            // the existing LM budget, only for ordinary pressure solves.
-            if (!refineForCoupling) newtonOptions.polishIterations = 3;
-            // Retain only a finite, cost-improved LM iterate; the native solver
-            // restores on unusable/evaluation failure. This does not change its target.
-            newtonOptions.retainFailedCandidate = refineForCoupling;
-            newtonOptions.maxIterations = static_cast<int>(std::min<std::size_t>(
-                100, constants.maxInnerIterations - std::min<std::size_t>(
-                    constants.maxInnerIterations, static_cast<std::size_t>(iterations))));
-            if (newtonOptions.maxIterations > 0) {
-                auto lm=cache ? cache->solve(newtonOptions)
-                              : ventilation::solvePressureNewton(problem,newtonOptions);
-                lm.iterations += iterations;
-                writeDomainLog(logFile_, "圧力", std::string("LM: ") + (lm.finished ? "accepted residual" : lm.reason));
-                newton = lm;
-            }
-        }
+        const double strict = 0.1 * massBalanceMaxAbs;
+        const auto newton = ventilation::solvePressureStages(
+            [&](const ventilation::PressureNewtonOptions& options) {
+                auto step = cache ? cache->solve(options) : ventilation::solvePressureNewton(problem, options);
+                if (options.damped)
+                    writeDomainLog(logFile_, "圧力", std::string("LM: ") +
+                                   (step.finished ? "accepted residual" : step.reason));
+                return step;
+            }, constants.maxInnerIterations, refineForCoupling ? std::min(1e-13, strict) : strict,
+            refineForCoupling);
         if (newton.usable) {
             setup.newtonAttempted = true;
             setup.newtonIterations = newton.iterations;
@@ -119,43 +99,32 @@ void PressureSearch::searchPrimaryPressure(const SimulationConstants& constants,
         }
     }
 
-    // Try an equivalent mixed P/Q formulation
-    // only for supported passive, anchored networks. Rejected candidates
-    if (!refineForCoupling) {
-        auto mixed = ventilation::tryNativeMixedPassive(
-            network_, flowEval_, setup, constants, massBalanceMaxAbs, logFile_);
-        if (mixed.result.eligible) {
-            setup.newtonAttempted = true;
-            setup.newtonIterations += mixed.result.solve.iterations;
-        }
-        if (mixed.candidate) {
-            std::copy(mixed.candidate->pressures.begin(), mixed.candidate->pressures.end(),
-                      setup.pressures.begin());
-            setup.newtonAccepted = true;
-            summary = ventilation::PressureSearchSummary{};
-            summary.final_cost = mixed.result.solve.finalCost;
-            summary.termination_type = ventilation::PressureTermination::Converged;
-            setup.acceptedEvaluation.emplace(std::move(mixed.candidate->accepted));
-            return;
-        }
-    }
+    if (refineForCoupling) return;
 
-    if (!refineForCoupling && cache) {
+    // Both alternatives have already passed the strict forward balance audit.
+    // Keep the parameter array in place, since the Newton cache points into it.
+    auto acceptCandidate = [&](bool attempted, int iterations, double cost,
+                               std::optional<ventilation::NativeMixedPassiveCandidate>& candidate) {
+        if (attempted) {
+            setup.newtonAttempted = true;
+            setup.newtonIterations += iterations;
+        }
+        if (!candidate) return false;
+        std::copy(candidate->pressures.begin(), candidate->pressures.end(), setup.pressures.begin());
+        setup.newtonAccepted = true;
+        summary = ventilation::PressureSearchSummary{};
+        summary.final_cost = cost;
+        summary.termination_type = ventilation::PressureTermination::Converged;
+        setup.acceptedEvaluation.emplace(std::move(candidate->accepted));
+        return true;
+    };
+    auto mixed = ventilation::tryNativeMixedPassive(
+        network_, flowEval_, setup, constants, massBalanceMaxAbs, logFile_);
+    const auto& solve = mixed.result.solve;
+    if (acceptCandidate(mixed.result.eligible, solve.iterations, solve.finalCost, mixed.candidate)) return;
+    if (cache) {
         auto fan = ventilation::tryFanCoordinatePressure(
             network_, flowEval_, setup, constants, massBalanceMaxAbs, *cache, logFile_);
-        if (fan.attempted) {
-            setup.newtonAttempted = true;
-            setup.newtonIterations += fan.iterations;
-        }
-        if (fan.candidate) {
-            std::copy(fan.candidate->pressures.begin(), fan.candidate->pressures.end(),
-                      setup.pressures.begin());
-            setup.newtonAccepted = true;
-            summary = ventilation::PressureSearchSummary{};
-            summary.final_cost = fan.solve.finalCost;
-            summary.termination_type = ventilation::PressureTermination::Converged;
-            setup.acceptedEvaluation.emplace(std::move(fan.candidate->accepted));
-            return;
-        }
+        acceptCandidate(fan.attempted, fan.iterations, fan.solve.finalCost, fan.candidate);
     }
 }

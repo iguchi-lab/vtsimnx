@@ -107,6 +107,37 @@ int main() {
     const auto rejected = solvePressureNewton(nonlinear, one);
     check(!rejected.finished && !rejected.candidateRetained && q==1.,
           "default LM path still restores the original state");
+    // Exercise the shared continuation policy independently of sparse QR.
+    for (bool refine : {false, true}) for (int budget : {0, 7, 31, 160}) {
+        int calls = 0;
+        auto run = [&](const PressureNewtonOptions& stage) {
+            const bool lm = calls++ == 1;
+            check(stage.damped == lm && stage.residualTol == 1e-13, "strict stage target");
+            check(stage.retainFailedCandidate == (lm == refine), "candidate ownership");
+            check(stage.polishIterations == (lm && !refine ? 3 : 1), "polish window");
+            const int available = lm ? budget - 30 : budget;
+            check(stage.maxIterations == std::min(lm ? 100 : 30, available), "remaining budget");
+            PressureNewtonResult result;
+            result.usable = true;
+            result.iterations = stage.maxIterations;
+            return result;
+        };
+        const auto stages = solvePressureStages(run, budget, 1e-13, refine);
+        check(calls == (budget > 30 ? 2 : 1) && stages.iterations == std::min(130, budget),
+              "no extra LM budget");
+    }
+    // A usable trial residual with an invalid accepted derivative must not
+    // become a retained LM candidate, even after reducing the cost.
+    q = 1.;
+    auto broken = nonlinear;
+    broken.residuals.front().evaluate = [&](double const* const* p, double* r, double** j) {
+        return (!j || q == 1.) && quadratic.evaluate(p, r, j);
+    };
+    one.retainFailedCandidate = true;
+    const auto invalid = solvePressureNewton(broken, one);
+    check(!invalid.finished && !invalid.candidateRetained && invalid.finalCost < invalid.initialCost &&
+          q == 1., "invalid LM derivatives restore the initial pressure");
+
     // Nearly dependent pressure residuals: column-equilibrated damping can
     // leave the nonlinear weak mode unresolved until the final step.
     // Both variants have the same two-iteration cap and strict residual.

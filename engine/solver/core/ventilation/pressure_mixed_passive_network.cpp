@@ -12,22 +12,18 @@
 #include <utility>
 
 namespace ventilation {
-NativeMixedPassiveTrial tryNativeMixedPassive(
-    VentilationNetwork& network, PressureFlowEval& flow,
-    const PressureSolverSetup& setup, const SimulationConstants& constants,
-    double massBalanceMaxAbs, std::ostream& log) {
-    NativeMixedPassiveTrial trial;
-    const auto& graph = network.getGraph();
+// Unsupported branches reject the entire trial before any pressure is changed.
+static bool buildPassiveModel(MixedPassiveProblem& model, const Graph& graph,
+                              PressureFlowEval& flow, const PressureSolverSetup& setup) {
     const auto& indices = setup.vertexToParameterIndexVec;
     const auto n = graph.vertexCount();
-    if (indices.size() != n) return trial;
-    MixedPassiveProblem model;
+    if (indices.size() != n) return false;
     model.pressures = flow.extractVertexPressures(setup.pressures, indices);
     model.fixed.resize(n);
     model.fixedBalance.assign(n, 0.);
     model.linearLimit = flow_curve::pressureLinearLimitPa();
     for (std::size_t i = 0; i < n; ++i) {
-        if (!std::isfinite(model.pressures[i])) return trial;
+        if (!std::isfinite(model.pressures[i])) return false;
         model.fixed[i] = indices[i] < 0;
     }
     const bool mass = flow_curve::massBalance();
@@ -39,13 +35,13 @@ NativeMixedPassiveTrial tryNativeMixedPassive(
         const auto law = FlowCalculation::resolveFlowLaw(e);
         if (law == FlowLaw::Disabled) continue;
         if (law == FlowLaw::FixedVolume) {
-            if (!std::isfinite(e.current_vol)) return trial;
+            if (!std::isfinite(e.current_vol)) return false;
             model.fixedBalance[s] += e.current_vol;
             model.fixedBalance[t] -= e.current_vol;
             continue;
         }
         if (law != FlowLaw::Gap && law != FlowLaw::SimpleOpening &&
-            law != FlowLaw::PressureLoss) return trial;
+            law != FlowLaw::PressureLoss) return false;
 
         const auto& sn = graph[s];
         const auto& tn = graph[t];
@@ -64,7 +60,7 @@ NativeMixedPassiveTrial tryNativeMixedPassive(
             } else {
                 const auto cp = flow_curve::pressureLossCoefficient(e, rp);
                 const auto cm = flow_curve::pressureLossCoefficient(e, rm);
-                if (!cp || !cm) return trial;
+                if (!cp || !cm) return false;
                 kp = *cp;
                 km = *cm;
             }
@@ -80,6 +76,16 @@ NativeMixedPassiveTrial tryNativeMixedPassive(
             mass ? massFlowRatio(law, -1., ds, dt) : 1.,
             exponent});
     }
+    return true;
+}
+
+NativeMixedPassiveTrial tryNativeMixedPassive(
+    VentilationNetwork& network, PressureFlowEval& flow,
+    const PressureSolverSetup& setup, const SimulationConstants& constants,
+    double massBalanceMaxAbs, std::ostream& log) {
+    NativeMixedPassiveTrial trial;
+    MixedPassiveProblem model;
+    if (!buildPassiveModel(model, network.getGraph(), flow, setup)) return trial;
     trial.result = solveMixedPassivePressure(
         model, std::min(1e-13, 0.1*massBalanceMaxAbs), constants.maxInnerIterations);
     if (!trial.result.eligible) return trial;
@@ -92,17 +98,16 @@ NativeMixedPassiveTrial tryNativeMixedPassive(
     writeDomainLog(log, "圧力", message.str());
     if (!solve.finished) return trial;
 
+    const auto& indices = setup.vertexToParameterIndexVec;
     auto pressures = setup.pressures;
-    for (std::size_t i = 0; i < n; ++i)
+    for (std::size_t i = 0; i < indices.size(); ++i)
         if (indices[i] >= 0)
             pressures[static_cast<std::size_t>(indices[i])] = trial.result.pressures[i];
     auto vertexPressures = flow.extractVertexPressures(pressures, indices);
     auto eval = flow.evaluatePressureSolution(
         vertexPressures, massBalanceMaxAbs, true,
         effectiveVentilationBalanceRelativeTolerance(constants));
-    const bool strict = eval.flowOk && eval.accepted &&
-        std::isfinite(eval.solvedNodeMetrics.maxAbs) &&
-        eval.solvedNodeMetrics.maxAbs <= 0.1*massBalanceMaxAbs;
+    const bool strict = eval.passesStrictBalance(0.1 * massBalanceMaxAbs);
     std::ostringstream audit;
     audit << std::scientific << std::setprecision(6)
           << "Native mixed P/Q forward audit: " << (strict ? "accepted" : "rejected")

@@ -141,6 +141,12 @@ struct PressureSolutionEvaluation {
     bool flowOk = false;
     bool accepted = false;
     std::string detail;
+
+    // Mixed P/Q and coordinate seeds must also pass the strict absolute check.
+    bool passesStrictBalance(double limit) const {
+        const double residual = solvedNodeMetrics.maxAbs;
+        return flowOk && accepted && std::isfinite(residual) && residual <= limit;
+    }
 };
 
 // 内部停止条件と物理合否を分離する内部設定。
