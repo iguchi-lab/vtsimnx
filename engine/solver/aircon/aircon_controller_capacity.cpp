@@ -285,7 +285,8 @@ struct AirconController::CapacityCandidate {
     bool belowHumiditySearchRange(const ThermalNetwork& thermal, const VertexProperties& unit,
                                   bool moist) const {
         const auto& data = context.validData;
-        return moist && data.airconTemp < std::min(data.indoorTemp, unit.min_coil_temperature) &&
+        return moist && !unit.aircon_step.humidity_search.settleSupply &&
+               data.airconTemp < std::min(data.indoorTemp, unit.min_coil_temperature) &&
                needsHumiditySearch(unit, context.airFlowRate) && coupled_solver::fixedHumidityDuct(thermal);
     }
 

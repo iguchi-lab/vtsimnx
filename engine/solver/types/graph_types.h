@@ -22,6 +22,7 @@ struct HumiditySearchBracket {
     double high = std::numeric_limits<double>::quiet_NaN();
     double errorLow = std::numeric_limits<double>::quiet_NaN();
     double errorHigh = std::numeric_limits<double>::quiet_NaN();
+    bool settleSupply = false;
 };
 
 // 時間段階先頭で落とす空調探索。メンバを足しても reset は代入のまま。
