@@ -3,6 +3,8 @@
 from math import isfinite, pi
 from typing import Any
 
+from vtsimnx.archenv.wind import _resolve_zero_wind_direction
+
 from .envelope import ROOM_VOLUME, room_nodes
 
 # 方位、室、幅、高さ、下端高さ [m]。LD南の2窓は独立した開口。
@@ -132,12 +134,14 @@ def gap_nodes(temperature, humidity, pressure, *, central_air=False):
     return nodes
 
 
-def facade_pressures(weather, coefficients):
-    """Colabの気象表（外気温 °C、風速 m/s、風向1～16）と16方位の風圧係数表からPaを返す。"""
+def facade_pressures(weather, coefficients, *, zero_is_north=False):
+    """16方位の風圧係数表からPaを返す。風向0と正の風速は警告する。"""
+    direction = _resolve_zero_wind_direction(
+        weather["風向"], weather["風速"], zero_is_north=zero_is_north)
     density = 101324.6 / (287.05 * (273.15 + weather["外気温"]))
     dynamic = 0.5 * density * weather["風速"] ** 2
     table = coefficients.loc[list(range(1, 17))]
-    return {face: (weather["風向"].map(table[face + "面"]).fillna(0) * dynamic).tolist() for face in "東南西北"}
+    return {face: (direction.map(table[face + "面"]).fillna(0) * dynamic).tolist() for face in "東南西北"}
 
 
 def central_aircon():

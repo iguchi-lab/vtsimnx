@@ -53,3 +53,29 @@ def test_make_wind_requires_aligned_index():
 
     with pytest.raises(ValueError, match="index"):
         _ = vt.make_wind(d, s)
+
+
+def test_zero_positive_speed_warns_once_preserving_horizontal_pressure():
+    idx = pd.date_range("2026-01-01", periods=4, freq="h")
+    direction = pd.Series([0, 4, 0, 0], idx)
+    speed = pd.Series([2.0, 3.0, 4.0, 0.0], idx)
+    with pytest.warns(RuntimeWarning, match=r"風向0・正の風速が 2 件.*最大風速 4 m/s") as warnings:
+        df, pressure = vt.make_wind(direction, speed, air_density_kg_m3=1.2)
+    assert len(warnings) == 1
+    for face in "ESWN":
+        assert pressure[face].iloc[[0, 2, 3]].tolist() == [0.0] * 3
+        assert df[f"wind_speed_{face.lower()}"].iloc[[0, 2, 3]].tolist() == [0.0] * 3
+    assert pressure["E"].iloc[1] == pytest.approx(0.6 * 0.7 * 9)
+    assert pressure["H"].tolist() == pytest.approx([0.6 * -0.90 * v**2 for v in speed])
+    assert direction.tolist() == [0, 4, 0, 0]
+
+
+def test_zero_as_north_requires_explicit_convention():
+    idx = pd.date_range("2026-01-01", periods=2, freq="h")
+    direction = pd.Series([0, 0], idx)
+    speed = pd.Series([3.0, 0.0], idx)
+    with pytest.warns(RuntimeWarning, match="北（16）"):
+        _, actual = vt.make_wind(direction, speed, zero_is_north=True)
+    _, expected = vt.make_wind(pd.Series([16, 0], idx), speed)
+    for face in actual:
+        pd.testing.assert_series_equal(actual[face], expected[face])

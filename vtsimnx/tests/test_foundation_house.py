@@ -52,8 +52,18 @@ def test_wind_and_rooms():
     h = vt.standard_house
     table = pd.DataFrame({f + "面": [0.5] * 16 for f in "東南西北"}, index=range(1, 17))
     weather = pd.DataFrame({"風向": [0, 3], "風速": [2.0, 2.0], "外気温": [10.0, 20.0]})
-    p = h.facade_pressures(weather, table)
+    with pytest.warns(RuntimeWarning, match="風向0・正の風速が 1 件"):
+        p = h.facade_pressures(weather, table)
     assert p["南"] == pytest.approx([0, 101324.6 / (287.05 * 293.15)])
     nodes = h.gap_nodes([10.0, 20.0], [0.007] * 2, p, central_air=True)
     assert len([n for n in nodes if n.get("calc_p")]) == 14
     assert next(n for n in nodes if n["key"] == "東")["p"] == p["東"]
+
+
+def test_facade_pressure_explicit_zero_as_north():
+    table = pd.DataFrame({f + "面": list(range(1, 17)) for f in "東南西北"}, index=range(1, 17))
+    weather = pd.DataFrame({"風向": [0, 0, 3], "風速": [2., 0., 2.], "外気温": [20.] * 3})
+    with pytest.warns(RuntimeWarning, match="北（16）"):
+        actual = vt.standard_house.facade_pressures(weather, table, zero_is_north=True)
+    expected = vt.standard_house.facade_pressures(weather.assign(風向=[16, 0, 3]), table)
+    assert actual == expected
