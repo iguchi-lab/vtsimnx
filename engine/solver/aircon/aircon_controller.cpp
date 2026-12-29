@@ -331,15 +331,15 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
                 search.seededFromPrevious = true;
                 search.ratio = warm_.humidityAirflowWarmRatio.at(key);
                 const double roomT = aircon::network_utils::getControlledRoomTemperature(thermalNetwork, node);
+                const double requested = node.current_requested_pre_temp;
                 node.current_pre_temp = aircon::humidity_control::simultaneous(node)
-                    ? node.current_requested_pre_temp
-                    : std::max(roomT, node.current_requested_pre_temp-node.max_overcooling);
+                    ? requested : std::clamp(roomT, requested-node.max_overcooling, requested);
                 // A previous operating point is only a numerical initial guess.
                 // Today's humidity request must establish its own on/hold state;
                 // otherwise a dry hour would keep yesterday's fan trial alive.
                 node.aircon_step.humidity_overcool_hold = false;
-                node.aircon_control_state = node.current_pre_temp > node.current_requested_pre_temp+aircon::tol::kSetpointK
-                    ? AirconControlState::CapacityLimited : AirconControlState::SetpointControlled;
+                // A previous room temperature does not establish today's capacity limit.
+                node.aircon_control_state = AirconControlState::SetpointControlled;
                 const double target = search.ratio * *coolingDesign;
                 aircon::airflow::applyDuctCentralTargetFlow(
                     ventNetwork, node, OperationMode::Cooling, target,

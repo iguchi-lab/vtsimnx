@@ -283,7 +283,11 @@ void finishCooling(LatentProcessResult& result, double tIn, double tOut, double 
             tIn, xIn, tOut, result.supplyX, airFlowRate, /*heating=*/false);
         const double sensible = -thermal_moist_air::signedSensibleHeatW(
             tIn, xIn, tOut, result.supplyX, std::abs(airFlowRate), true);
-        result.sensibleHeatCapacity = std::clamp(sensible, 0.0, qTotal);
+        // The dry-coil branch has already established exactly equal humidity.
+        // Its enthalpy drop is entirely sensible; do not manufacture latent
+        // duty by subtracting two algebraically equal floating-point values.
+        result.sensibleHeatCapacity = result.condensationRateKgPerS == 0.0
+            ? qTotal : std::clamp(sensible, 0.0, qTotal);
         result.latentHeatCapacity = std::max(0.0, qTotal - result.sensibleHeatCapacity);
     }
 }

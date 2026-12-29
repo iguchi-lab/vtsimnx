@@ -336,7 +336,7 @@ public:
     // Mixing moist reverse flow into cold supply can require condensation in
     // a plenum. This model has no plenum condensate/latent-heat sink; reject
     // that operating point rather than silently deleting its excess water.
-    std::string invalidMixedSupplyOutlet(ThermalNetwork& thermal) const;
+    std::string invalidCoolingOutlet(ThermalNetwork& thermal, const FlowRateMap& flows) const;
 
     bool checkAndAdjustCapacity(ThermalNetwork& thermalNetwork, VentilationNetwork& ventNetwork,
                                 const SimulationConstants& constants,

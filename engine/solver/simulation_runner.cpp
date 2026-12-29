@@ -495,7 +495,7 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
             }
 
             const auto invalidOutlet = ctx.constants.humidityCalc
-                ? ctx.aircon.invalidMixedSupplyOutlet(ctx.thermal) : std::string{};
+                ? ctx.aircon.invalidCoolingOutlet(ctx.thermal, step.flowRates) : std::string{};
             if (!invalidOutlet.empty()) {
                 if (!rejectCandidate(invalidOutlet))
                     throw simulation::Error(simulation::ErrorCode::CapacityConstraintUnresolved, invalidOutlet);

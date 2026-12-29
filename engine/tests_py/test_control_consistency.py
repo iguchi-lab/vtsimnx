@@ -231,8 +231,9 @@ def test_temperature_started_humidistat_resolves_cold_return_or_real_cooling(moi
     assert min(s("thermal_temperature", "room")) >= 24.0 - 0.001
     assert max(s("thermal_temperature", "room")) <= 26.001
     assert max(s("aircon_room_rh", "AC")) < 60.0
-    # Enthalpy subtraction can leave O(1e-14 W) float roundoff.
-    assert max(abs(s("aircon_latent_heat", "AC"))) <= 1e-9
+    # A dry coil has no water removal, including on the enthalpy basis.
+    assert max(abs(s("aircon_latent_heat", "AC"))) == 0.0
+    assert max(s("thermal_temperature", "AC")) <= return_t + 0.001
     assert max(s("aircon_reheat", "AC")) == 0.0
     assert min(s("aircon_power", "AC")) > 1.0
     if fan_only:
@@ -241,3 +242,22 @@ def test_temperature_started_humidistat_resolves_cold_return_or_real_cooling(moi
     else:
         assert min(s("aircon_sensible_heat", "AC")) > 1.0
         assert min(s("aircon_cop", "AC")) > 0.0
+
+
+@pytest.mark.parametrize("moist", [False, True])
+def test_humidity_airflow_warm_start_rechecks_capacity_and_coil_direction(moist):
+    # The first hour is capacity limited. The next hours have a colder return
+    # and a much smaller load: yesterday's unmet room temperature is not a
+    # capacity constraint and cannot authorize heating in cooling mode.
+    raw = _remote_return_humidity_case([27.0, 24.8, 24.8], [0.009] * 3)
+    raw["nodes"][0].update(t=[46.0, 26.3, 26.3], x=[0.009] * 3)
+    raw["nodes"][1]["x"] = 0.009
+    raw["aircon"][0]["ac_spec"]["Q"]["cooling"]["max"] = 0.5
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = moist
+    s = run(raw)
+    assert s("aircon_temperature_unmet", "AC")[0] > 0.1
+    active = s("aircon_operating_mode", "AC") == 2
+    assert np.all(s("thermal_temperature", "AC")[active] <=
+                  np.array([27.0, 24.8, 24.8])[active] + 0.001)
+    assert max(s("aircon_reheat", "AC")) == 0.0
+    assert max(s("aircon_sensible_heat", "AC") + s("aircon_latent_heat", "AC")) <= 500.01
