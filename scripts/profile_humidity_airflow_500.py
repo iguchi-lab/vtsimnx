@@ -121,6 +121,20 @@ if "series" in a and "series" in b:
         assert aa.shape==bb.shape and np.array_equal(np.isfinite(aa),np.isfinite(bb))
         finite=np.isfinite(aa)
         diffs[name]={"equal":a["series"][name]==b["series"][name],"max_abs":float(np.max(np.abs(aa[finite]-bb[finite]),initial=0))}
+    def load_series(root,name):
+        return np.fromfile(root/(name+".f32.bin"),"<f4").reshape(n,-1)
+    pa,pb=[load_series(root,"aircon.power") for root in roots]
+    indices=np.argsort(np.abs(pa[:,0]-pb[:,0]))[-10:][::-1]
+    for i in indices:
+        row={"step":int(i+1)}
+        for name in ("aircon.power","aircon.cop","aircon.sensible_heat","aircon.latent_heat","aircon.reheat","aircon.operating_mode","aircon.room_rh","aircon.humidity_unmet","aircon.temperature_unmet"):
+            row[name]=[load_series(root,name)[i].tolist() for root in roots]
+        keys=json.loads((roots[0]/"schema.json").read_text())["series"]
+        for name in ("thermal.temperature","humidity.x"):
+            cols=keys[name.replace(".","_")]["keys"]
+            wanted=[j for j,k in enumerate(cols) if k in ("LD","全館空調","AC出口","AC入口")]
+            row[name]={cols[j]:[float(load_series(root,name)[i,j]) for root in roots] for j in wanted}
+        print("POWER_DIFF",json.dumps(row,ensure_ascii=False))
     report={"series_count":len(diffs),"diffs":diffs,"base_seconds":a["seconds"],"head_seconds":b["seconds"]}
     print("PAIRED",json.dumps(report))
     Path("paired.json").write_text(json.dumps(report,indent=2))
