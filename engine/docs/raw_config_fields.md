@@ -78,6 +78,7 @@
 | `beta` | 時系列可 |  |  |  | 1/s | 沈着・一次減衰率。calc_flag.c=true かつ calc_c=true のノードで使用 |
 | `thermal_mass` | number |  |  |  | J/K | builder が容量ノード・容量枝へ展開する総熱容量（空気分を含めて指定） |
 | `moisture_capacity` | number |  |  |  |  | builder が材料側の追加節点へ展開する付加湿気容量。単位は moisture_capacity_unit |
+| `moisture_time_constant_s` | number |  |  | > 0 |  | 空気湿度固定時の材料応答時定数 [s]。省略時は計算刻み |
 | `moisture_capacity_unit` | string |  |  |  |  | 湿気容量の入力単位。"J/(kg/kg')"（既定）または "kg/(kg/kg)" |
 | `w` | 時系列可 |  |  |  |  | 材料状態。calc_x=true では初期値（一定の配列は初期値に畳み、変化する配列は拒否）。湿気求解後は current_x に追従 |
 | `ref_node` | string |  |  |  |  | 参照ノード（nodes[].key） |

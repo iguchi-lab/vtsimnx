@@ -147,7 +147,8 @@ input_data["nodes"] = [
 ]
 ```
 
-- `h.room_nodes(...)` は、各室に気積 `v`、`calc_t`・`calc_x`、空気＋内装等の総熱容量 `thermal_mass`（気積×12.6 kJ/(m³·K)）、建材の湿気容量 `moisture_capacity` を付けて返します。湿気容量の単位は J/(kg/kg')で、kg/(kg/kg)とは異なります。
+- `h.room_nodes(...)` は、各室に気積 `v`、`calc_t`・`calc_x`、空気＋内装等の総熱容量 `thermal_mass`（気積×12.6 kJ/(m³·K)）、建材の湿気容量 `moisture_capacity` を付けて返します。湿気容量の単位は J/(kg/kg')で、kg/(kg/kg)とは異なります。標準住宅は材料の応答時定数 `moisture_time_constant_s` を3,600秒に固定します。
+- [v2.8.0以降の検証](records/simheat_buffer_doors.md)では、室内建具の面間熱抵抗を修正し、両面を室内条件にしています。
 - 温度を未知数とするノードは `calc_t: True`。
 
 #### 4.3 `ventilation_branches`

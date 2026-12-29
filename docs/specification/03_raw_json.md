@@ -50,6 +50,7 @@ simulation.warmup.start は MM-DD（例 12-15）。parse の前に典型年の�
 | beta | 沈着率 1/s | 濃度有効時、未指定は0 |
 | thermal_mass | 熱容量 J/K | 容量枝へ展開して元項目を除去 |
 | moisture_capacity | 湿気容量 | 単位を変換し材料ノードへ展開 |
+| moisture_time_constant_s | 材料の湿度応答時定数（秒） | 正の有限値。moisture_capacity と併用。省略時は計算刻み |
 | moisture_capacity_unit | 湿気容量の入力単位 | 既定 J/(kg/kg')、内部 kg/(kg/kg) |
 | w | 材料状態 | 時系列。湿気求解後は current_x と同値に追従 |
 

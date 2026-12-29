@@ -201,6 +201,17 @@ def test_room_nodes_omit_weather_boundaries():
     ld = nodes[2]
     assert ld["calc_t"] is True
     assert ld["v"] == pytest.approx(51.67)
+    assert ld["moisture_time_constant_s"] == 3600
+
+
+@pytest.mark.parametrize("grade", ["default", "grade5", "grade6", "grade7"])
+def test_interior_door_uses_catalog_core_and_two_indoor_films(grade):
+    door = vt.standard_house.surface_types[grade]["室内建具"]
+    assert door["alpha_i"] == door["alpha_o"] == 4.4
+    resistance = 1 / door["u_value"]
+    assert 1 / (resistance + 1 / 25 + 1 / 9.1) == pytest.approx(2.33)
+    assert 1 / (resistance + 2 / 9.1) == pytest.approx(2.003708)
+
 
 @pytest.mark.parametrize("grade, count, window_u, scr", [
     (5, 260, 3.49, 0.453644),

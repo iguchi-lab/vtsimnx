@@ -167,6 +167,8 @@ def make_surface_types() -> dict[str, dict[str, Any]]:
     sheer = (0.868616, 0.031384)
     shoji_u = 1 / (1 / U_VALUE_WINDOW + 0.069)
     # SimHeat 部位表のドア全体Uを面間値へ変換。alpha は対流のみ。
+    # 室内建具もカタログの基準表面抵抗を除き、計算時は両面を室内側とする。
+    interior_door_u = face_to_face_u(2.33)
     exterior_door_u = face_to_face_u(WHOLE_OPENING_U)
     return {
         "地盤": {"part": "floor", "layer_key": "地盤"},
@@ -195,7 +197,7 @@ def make_surface_types() -> dict[str, dict[str, Any]]:
         "間仕切壁": _wall("間仕切壁", alpha_o=4.4),
         "床": _floor("床", 2.0, 2.0),
         "天井": _floor("天井", 6.4, 6.4),
-        "室内建具": {"part": "wall", "u_value": 2.33, "alpha_i": 4.4, "alpha_o": 4.4},
+        "室内建具": {"part": "wall", "u_value": interior_door_u, "alpha_i": _ALPHA_I_CONV, "alpha_o": _ALPHA_I_CONV},
         "W_玄関ドア": {
             "part": "wall",
             "u_value": exterior_door_u,
@@ -439,6 +441,7 @@ def room_nodes(
             "v": vol,
             "thermal_mass": vol * t_capa_per_m3,
             "moisture_capacity": vol * m_capa_per_m3,
+            "moisture_time_constant_s": 3600.0,  # 従来の1時間計算の材料応答を刻みによらず維持
             "moisture_capacity_unit": "J/(kg/kg')",
         })
     return nodes

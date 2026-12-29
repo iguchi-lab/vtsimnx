@@ -143,6 +143,7 @@ class NodeType(TypedDict):
     # - w: 材料側含湿状態（時系列）を保持する拡張フィールド
     moisture_capacity: float | None
     moisture_capacity_unit: str | None
+    moisture_time_constant_s: NotRequired[float]
     w: np.ndarray | None
 
 

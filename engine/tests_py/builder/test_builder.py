@@ -371,3 +371,26 @@ def test_glass_solar_distribution_includes_target_side_surface_nodes():
     )
     solar_keys = [str(b.get("key", "")) for b in out.get("thermal_branches", []) if b.get("subtype") == "solar_gain"]
     assert any("void->LD-ホール_wall_s" in k for k in solar_keys)
+
+
+@pytest.mark.parametrize("tau", [0, -1, float("inf"), float("nan"), "bad"])
+def test_moisture_invalid_time_constant(tau):
+    from app.builder.moisture_capacity import process_moisture_capacities
+
+    with pytest.raises(ValueError, match="moisture_time_constant_s"):
+        process_moisture_capacities([dict(key="A", moisture_capacity=100, moisture_time_constant_s=tau)], 60)
+
+
+def test_moisture_time_constant_compatibility():
+    from app.builder.moisture_capacity import process_moisture_capacities, strip_moisture_capacity_fields
+
+    node = dict(key="A", moisture_time_constant_s=3600)
+    with pytest.raises(ValueError, match="moisture_time_constant_s without moisture_capacity"):
+        process_moisture_capacities([node], 60)
+    strip_moisture_capacity_fields([node])
+    assert node == {"key": "A"}
+    for settings, tau in [({}, 60), ({"moisture_time_constant_s": 3600}, 3600)]:
+        room = dict(key="A", moisture_capacity=12, moisture_capacity_unit="kg/(kg/kg)", **settings)
+        _, branches = process_moisture_capacities([room], 60)
+        assert branches[0]["moisture_conductance"] == 12 / tau
+        assert room == {"key": "A", "calc_x": True}
