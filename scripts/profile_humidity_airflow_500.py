@@ -57,7 +57,23 @@ for label,exe in [("base",Path("binaries/base/vtsimnx_solver").resolve())]+([("h
         meta=json.loads((folder/"out.json").read_text())
         if p.returncode or meta.get("status")!="ok":
             print("FAIL",label,meta.get("error"),p.stderr[-2000:])
-            raise RuntimeError("solver failed")
+            # Keep running the other binary even when the baseline fails.
+            diagnostic = dict(meta)
+            diagnostic.pop("metrics", None)
+            print("FAIL META", json.dumps(diagnostic, default=str)[:3000])
+            if not prof:
+                trace = folder/"trace.json"
+                trace_model = json.loads(data)
+                trace_model["simulation"]["log"]["verbosity"] = 2
+                trace.write_text(json.dumps(trace_model, ensure_ascii=False))
+                with (folder/"trace.log").open("wb") as log:
+                    subprocess.run([str(exe),"trace.json","trace-out.json"], cwd=folder, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=900)
+                for lp in [p for p in folder.rglob("*.log") if p.is_file()]:
+                    lines=lp.read_text(errors="replace").splitlines()
+                    print("TRACE",lp, "\n".join(lines[-35:])[-7000:])
+            results.append({"label":label,"profile":prof,"error":meta.get("error"),"seconds":elapsed})
+            Path("summary.json").write_text(json.dumps(results,indent=2))
+            break
         m=meta["metrics"]; assert m["solve_timesteps"]==n
         art=folder/meta["artifact_dir"]
         schema=json.loads((art/"schema.json").read_text())["series"]
@@ -71,6 +87,8 @@ for label,exe in [("base",Path("binaries/base/vtsimnx_solver").resolve())]+([("h
              "max_RH":float(read("aircon_room_rh").max()),
              "mean_RH":float(read("aircon_room_rh").mean()),
              "electricity_kWh":float(read("aircon_power").sum()/1000)}
+        from scripts.audit_standard_rooms import audit
+        row["room_balances"] = np.max([np.abs(b).max(axis=1) for _, b in audit(model,folder/"out.json",start=1)],axis=0).tolist()
         if prof:
             profile=m["aircon_profile"]
             assert not profile["omitted"]
@@ -90,3 +108,18 @@ for label,exe in [("base",Path("binaries/base/vtsimnx_solver").resolve())]+([("h
         results.append(row)
         Path("summary.json").write_text(json.dumps(results,indent=2))
         print(json.dumps(row),flush=True)
+
+a,b=[next((r for r in results if r["label"]==k and not r["profile"]),{}) for k in ("base","head")]
+if "series" in a and "series" in b:
+    diffs={}
+    metas=[json.loads((Path(f"run-{k}-0")/"out.json").read_text()) for k in ("base","head")]
+    roots=[Path(f"run-{k}-0")/m["artifact_dir"] for k,m in zip(("base","head"),metas)]
+    assert set(a["series"])==set(b["series"])
+    for name in a["series"]:
+        aa,bb=[np.memmap(root/name,"<f4","r").astype(float) for root in roots]
+        assert aa.shape==bb.shape and np.array_equal(np.isfinite(aa),np.isfinite(bb))
+        finite=np.isfinite(aa)
+        diffs[name]={"equal":a["series"][name]==b["series"][name],"max_abs":float(np.max(np.abs(aa[finite]-bb[finite]),initial=0))}
+    report={"series_count":len(diffs),"diffs":diffs,"base_seconds":a["seconds"],"head_seconds":b["seconds"]}
+    print("PAIRED",json.dumps(report))
+    Path("paired.json").write_text(json.dumps(report,indent=2))
