@@ -603,8 +603,11 @@ coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::s
     if (!initial && boundary.empty()) return coupled_solver::TrialMode{};
     const coupled_solver::TrialMode mode(coupled_solver::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
     if (initial) return mode;
+    // A water-only update belongs to the ongoing coil boundary search.
+    if (mode.moist() && boundary == "humidity" && coupled_solver::fixedHumidityDuct(ctx.thermal))
+        return coupled_solver::TrialMode{};
     const bool selected = ctx.automatic && ctx.automatic->enabled();
-    const bool humidityControlRetry = mode.automatic() && selected &&
+    const bool humidityControlRetry = mode.useNewton(selected) &&
         (boundary == "capacity" || boundary == "humidity_search") &&
         coupled_solver::fixedHumidityDuct(ctx.thermal);
     if (!humidityControlRetry && (boundary == "humidity_search" || !mode.retriesBoundary(boundary, selected)))
@@ -628,7 +631,7 @@ void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState
     const bool enabled = mode.useNewton(ctx.automatic && ctx.automatic->enabled());
     state.newton = enabled ? Trial::Ready : Trial::Idle;
     // The humidistat's candidate already prescribes a fan command.
-    const bool fixedHumidityFan = mode.automatic() && coupled_solver::fixedHumidityDuct(ctx.thermal);
+    const bool fixedHumidityFan = mode.coupled() && coupled_solver::fixedHumidityDuct(ctx.thermal);
     if (enabled && hasActiveDuct(ctx.thermal) && !fixedHumidityFan) {
         // Respect an active fixed-speed boundary search. Otherwise the
         // same bounded fan-load row can participate in both PT and PTX.

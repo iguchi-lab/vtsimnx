@@ -128,3 +128,21 @@ def test_high_load_wet_coil_respects_rating_on_restart(method, tmp_path):
     assert np.max(q) > 0.95 * qmax
     assert q[4] == 0 and s("aircon_power", "AC")[4] == 0
     assert np.max(s("aircon_temperature_unmet", "AC")) > 0
+
+
+@pytest.mark.parametrize("method", ["bf", "coil_aoaf"])
+def test_moist_humidistat_fixed_fan(method, tmp_path):
+    from tests_py.physics.helpers import read_series, run_from_raw
+    raw = fan_case(method)
+    raw["nodes"][1]["calc_p"] = False  # Pressure reference for the recirculation loop.
+    raw["nodes"][2]["v"] = 0.
+    raw["simulation"]["ventilation_balance"] = "mass"
+    raw["simulation"].setdefault("coupling", {})["moist_enthalpy_enabled"] = True
+    out, art = run_from_raw(raw_config=raw, run_id="wet-fan", tmp_base_dir=tmp_path,
+                            add_aircon=True, add_capacity=True, add_surface=False,
+                            add_moisture_capacity=False)
+    log = (art / "solver.log").read_text()
+    assert "newton_moist_coupled accepted=1 duct=0" in log
+    latent = np.asarray(read_series(art, out, "aircon_latent_heat", "AC"))
+    assert np.all(latent[[0, 1, 2, 6, 7, 8]] > 1)
+    assert latent[5] == latent[9] == 0

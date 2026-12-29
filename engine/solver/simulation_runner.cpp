@@ -10,6 +10,7 @@
 #include "aircon/aircon_humidity_control.h"
 #include "core/thermal/thermal_linear_utils.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
+#include "core/coupled_solver.h"
 #include "core/humidity/humidity_coupling.h"
 #include "core/humidity/room_condensation.h"
 #include "network/contaminant_network.h"
@@ -137,9 +138,11 @@ static void setTrialRelaxation(simulation::Context& ctx, simulation::InnerCoupli
     // all tolerances and the independent balance check intact.
     innerCtx.constants.temperatureRelaxation = ctx.constants.temperatureRelaxation;
     const bool slowBoundary = wetDuct && budget.boundary > 3 * budget.maxBoundary / 4;
+    if (slowBoundary && coupled_solver::fixedHumidityDuct(ctx.thermal))
+        innerCtx.refineMoistureBoundary(1e-6, true);
     if (dampDuctRetry || slowBoundary || (ctx.constants.moistEnthalpyEnabled && consecutiveRejections >= 4)) {
         auto& alpha = innerCtx.constants.temperatureRelaxation;
-        if (!(alpha > 0.0 && alpha <= 0.5)) alpha = 0.5;
+        alpha = std::min(alpha, 0.5);
     }
     if (dampDuctRetry)
         innerCtx.constants.humidityRelaxation = std::min(0.5, ctx.constants.humidityRelaxation);
