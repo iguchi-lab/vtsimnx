@@ -119,6 +119,45 @@ std::optional<double> AirconController::dryFanStopTrial(
     return node.current_requested_pre_temp;
 }
 
+namespace {
+// At the room floor, project the same sensible duty at a different speed.
+// Only a fresh network solve can establish the actual flow and accept a point.
+bool mayRemoveWater(const VertexProperties& unit, const AirconValidationData& data,
+                    double flow, double scale, bool moist) {
+    const double drop = data.indoorTemp - data.airconTemp;
+    if (!(drop > 0. && flow > 0. && scale > 0.)) return true;
+    const double q = flow * scale;
+    const double floor = aircon::latent::minimumCoolingOutletTemperature(data, unit, q, moist);
+    const double outlet = std::max(floor, data.indoorTemp - drop / scale);
+    const auto coil = aircon::latent::evaluateCoolingCoil(unit, data.indoorTemp, outlet,
+        data.indoorX, archenv::DENSITY_DRY_AIR * q, moist);
+    return coil.coilTemp > outlet || coil.condensationRateKgPerS > 0.;
+}
+
+template<class Context>
+void updateGrid(aircon::operating_point::AirflowSearch& search, const VertexProperties& unit,
+                aircon::operating_point::Score score, double roomT, bool moist, Context context) {
+    if (score.feasible() || search.best.feasible()) return;
+    const bool atFloor = unit.on && unit.control_mode == AirconControlMode::HumidityPriority &&
+        unit.current_requested_pre_temp - roomT >= unit.max_overcooling - aircon::tol::kTempBandK;
+    if (search.expanded) {
+        // Stop the ascending scan only after a solved lower speed did better.
+        if (atFloor && search.bestPoint.on && search.bestPoint.ratio < search.ratio &&
+            score.humidityExcess > search.best.humidityExcess) search.pending.clear();
+        return;
+    }
+    if (!search.pending.empty()) return;
+    if (!atFloor || !(search.ratio > 0.)) {
+        search.expand([](double) { return true; });
+        return;
+    }
+    const auto c = context();
+    search.expand([&](double speed) {
+        return mayRemoveWater(unit, c.validData, c.airFlowRate, speed / search.ratio, moist);
+    });
+}
+} // namespace
+
 bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         VentilationNetwork& ventilation, const FlowRateMap& flows, std::ostream& logs) {
     // Called only after the complete coupled candidate passed physical checks.
@@ -195,6 +234,9 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
             ? std::clamp(room.current_t, requested-node.max_overcooling, requested) : requested;
         // Only a solved point may carry a capacity-limited state. A different
         // flow has a different coil duty and must establish its own limit.
+        updateGrid(search, node, score, room.current_t, moistEnthalpyEnabled_, [&] {
+            return prepareRuntimeContext(key, thermal, node, flows);
+        });
         const auto next = search.nextPoint(score, solved, {1., setpoint, true, hold}, solvedAlternative, stop);
         if (!next) {
             finishSelection();

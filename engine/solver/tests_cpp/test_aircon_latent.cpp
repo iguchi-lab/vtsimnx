@@ -1,5 +1,6 @@
 // 空調の潜熱・湿度: コイル除湿、飽和制約
 #include "aircon_test_support.h"
+#include "aircon/aircon_latent.h"
 #include "aircon/aircon_humidity_control.h"
 #include "core/humidity/reduced_coil_water.h"
 #include "archenv/include/archenv.h"
@@ -846,7 +847,23 @@ void testHumidityTargetUsesRoomTemperature() {
     expectTrue(0.015 < hot, "no dehumidification demand below the RH setpoint");
 }
 
+// Independent BF mixing and Ao/Af transfer calculations, 0.1 m3/s dry-air basis.
+static void checkCoilReference(const char* law, double surface, double outletX) {
+    VertexProperties u{};
+    u.control_mode = AirconControlMode::HumidityPriority;
+    u.ac_spec = {{"latent_method", law}, {"Ao", 2.}, {"Af", .133},
+                 {"bf_reference_flow_rate", .45755416666666665}, {"bf", .1}};
+    const auto wet = aircon::latent::evaluateCoolingCoil(u, 27., 16., .013, .12, true);
+    expectNear(wet.coilTemp, surface, 1e-7, "wet surface temperature");
+    expectNear(wet.supplyX, outletX, 1e-11, "wet supply humidity");
+    expectNear(wet.condensationRateKgPerS, .12 * (.013 - outletX), 1e-11, "water removal");
+    const auto dry = aircon::latent::evaluateCoolingCoil(u, 27., 16., .006, .12, true);
+    expectTrue(dry.supplyX == .006 && dry.condensationRateKgPerS == 0., "dry coil");
+}
+
 int main() {
+    checkCoilReference("bf", 15.9997076773, .0113576574656);
+    checkCoilReference("coil_aoaf", 9.35339022053, .0085785351451);
     testCoilWaterResponseAndRoot();
     testReducedCoilSensitivity();
     testCoilEnthalpyPartials();

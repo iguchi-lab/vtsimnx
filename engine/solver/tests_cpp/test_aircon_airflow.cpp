@@ -518,11 +518,23 @@ int main() {
         AirflowSearch grid;
         grid.minimumRatio = .1;
         grid.tried = {.1, 1.};
+        grid.expand([](double) { return true; });
         const auto low = grid.nextPoint({0., 2.}, {1., 27.}, {}, true);
         expectTrue(low && grid.pending.size() == 2, "three interior airflow candidates");
         expectNear(low->ratio, std::pow(.1, .75), 1e-12, "first low-flow candidate");
         expectNear(grid.pending[0], std::sqrt(.1), 1e-12, "geometric mean airflow");
         expectNear(grid.pending[1] * low->ratio, .1, 1e-12, "equal relative spacing");
+
+        AirflowSearch screened;
+        screened.minimumRatio = .1;
+        screened.expand([](double speed) { return speed > .3 && speed < .4; });
+        expectTrue(screened.pending.size() == 2 && screened.pending.front() == .1,
+                   "keep minimum and only potentially wet interior speed");
+        AirflowSearch tie;
+        tie.enqueue(.6);
+        const auto load = tie.nextPoint({0., 0.}, {1., 25.}, {}, false);
+        expectTrue(load && !tie.nextPoint({0., .05}, *load, {}, true) && !tie.restoring,
+                   "feasible demand command takes precedence over reference");
 
         // A cold start still visits the demand point. An inferior alternative
         // must restore the entire command, including a stopped fan.

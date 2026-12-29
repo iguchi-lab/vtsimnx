@@ -72,7 +72,6 @@ struct AirflowSearch {
     std::vector<double> tried;
     std::vector<double> pending;
 
-
     void enqueue(double value) {
         const double r = std::clamp(value, minimumRatio, 1.0);
         for (double old : tried) if (std::abs(r-old) < 1e-3) return;
@@ -80,8 +79,16 @@ struct AirflowSearch {
         pending.push_back(r);
     }
 
-    // The demand point has priority. Only expand the bounded grid if none
-    // of the physically solved points meets both room requirements.
+    template<class MayRemoveWater>
+    void expand(MayRemoveWater mayRemoveWater) {
+        expanded = true;
+        enqueue(minimumRatio);
+        for (double fraction : {.75, .5, .25, 0.}) {
+            const double speed = std::pow(minimumRatio, fraction);
+            if (mayRemoveWater(speed)) enqueue(speed);
+        }
+    }
+
     std::optional<AirflowPoint> nextPoint(Score score, const AirflowPoint& solved,
                                            AirflowPoint proposal, bool alternative,
                                            std::optional<double> stopSetpoint = std::nullopt) {
@@ -94,12 +101,8 @@ struct AirflowSearch {
             pending.clear();
             return AirflowPoint{0., *stopSetpoint, false};
         }
+        // Prefer a feasible demand point to the reference. A stop trial takes precedence.
         if (alternative && score.feasible()) return std::nullopt;
-        if (pending.empty() && !expanded && !best.feasible()) {
-            expanded = true;
-            for (double fraction : {0., .25, .5, .75, 1.})
-                enqueue(std::pow(minimumRatio, 1. - fraction));
-        }
         if (!pending.empty()) {
             proposal.ratio = pending.front();
             pending.erase(pending.begin());
