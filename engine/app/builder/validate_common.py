@@ -277,60 +277,46 @@ def _normalize_pressure_loss_fields(branch: dict[str, Any], context: str) -> lis
             errors.append(f"{prefix} の'area'は正の値である必要があります")
 
     k_total = _as_float("k_total")
-    ff = _as_float("friction_factor")
-    length = _as_float("length")
-    diameter = _as_float("diameter")
+    fields = ("friction_factor", "length", "diameter")
+    terms = {}
+    for name in fields:
+        value = _as_float(name)
+        if value is not None:
+            terms[name] = value
     zeta_total = _as_float("zeta_total")
     if zeta_total is None:
         zeta_total = 0.0
 
-    has_formula = (ff is not None) or (length is not None) or (diameter is not None)
-    if k_total is None and not has_formula:
-        errors.append(
-            f"{prefix} は 'k_total' か "
-            "'friction_factor'+'length'+'diameter' のいずれかが必要です"
-        )
-        return errors
-
     if k_total is None:
-        missing_formula_fields: list[str] = []
-        if ff is None:
-            missing_formula_fields.append("friction_factor")
-        if length is None:
-            missing_formula_fields.append("length")
-        if diameter is None:
-            missing_formula_fields.append("diameter")
-        if missing_formula_fields:
+        if not terms:
             errors.append(
-                f"{prefix} の式入力が不足しています: {', '.join(missing_formula_fields)}"
+                f"{prefix} は 'k_total' か "
+                "'friction_factor'+'length'+'diameter' のいずれかが必要です"
             )
             return errors
-        if diameter is not None and diameter <= 0.0:
+        missing = [name for name in fields if name not in terms]
+        if missing:
+            errors.append(f"{prefix} の式入力が不足しています: {', '.join(missing)}")
+            return errors
+        diameter = terms["diameter"]
+        if diameter <= 0.0:
             errors.append(f"{prefix} の'diameter'は正の値である必要があります")
             return errors
-        if ff is not None and ff < 0.0:
-            errors.append(f"{prefix} の'friction_factor'は0以上である必要があります")
-        if length is not None and length < 0.0:
-            errors.append(f"{prefix} の'length'は0以上である必要があります")
+        for name in ("friction_factor", "length"):
+            if terms[name] < 0.0:
+                errors.append(f"{prefix} の'{name}'は0以上である必要があります")
         if zeta_total < 0.0:
             errors.append(f"{prefix} の'zeta_total'は0以上である必要があります")
         if errors:
             return errors
-        assert ff is not None and length is not None and diameter is not None
-        k_total = ff * length / diameter + zeta_total
+        k_total = terms["friction_factor"] * terms["length"] / diameter + zeta_total
 
-    if k_total is not None:
-        branch["k_total"] = float(k_total)
-        if k_total <= 0.0:
-            errors.append(f"{prefix} の'k_total'は正の値である必要があります")
+    branch["k_total"] = float(k_total)
+    if k_total <= 0.0:
+        errors.append(f"{prefix} の'k_total'は正の値である必要があります")
 
-    # solver に渡すために正規化済みの式項も保持
-    if ff is not None:
-        branch["friction_factor"] = float(ff)
-    if length is not None:
-        branch["length"] = float(length)
-    if diameter is not None:
-        branch["diameter"] = float(diameter)
+    # 直接指定を優先し、併記された式項も正規化して保持する。
+    branch.update(terms)
     branch["zeta_total"] = float(zeta_total)
     return errors
 

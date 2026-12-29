@@ -131,8 +131,10 @@ void HumidityNetwork::buildStepTerms(ConstNodeStateView state, const Ventilation
 }
 
 static void addOccupantWater(const Graph& tGraph,HumidityNetworkTerms& terms) {
-    for(const auto& a:people::state.occupants) if(a.n)
-        terms.genByVertex[a.room]+=people::water(a,tGraph[a.room].current_t);
+    for (const auto& source : people::sources()) {
+        if (source.n)
+            terms.genByVertex[source.room] += people::water(source, tGraph[source.room].current_t);
+    }
 }
 
 void HumidityNetwork::collectGenerationAndRefreshNodes(const Graph& tGraph, const Graph& vGraph,

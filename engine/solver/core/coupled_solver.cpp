@@ -273,9 +273,14 @@ struct CoupledSystem {
         if (!water->densityDependent && np &&
             out.residual.head(np).lpNorm<Eigen::Infinity>()/massTol >= maxNorm) return false;
         water->network.buildTerms(water->view,vent,water->terms,&flow);
-        for(const auto& a:people::state.occupants) if(a.n){
-            int i=plan.row[a.room];if(i<0||i>=nt)return false;
-            water->terms.genByVertex[a.room]+=people::water(a,y[np+i])-people::water(a,tg[a.room].current_t);
+        // buildTerms used the accepted room temperature. Replace only the
+        // occupant increment with its current Newton trial value.
+        for (const auto& source : people::sources()) {
+            if (!source.n) continue;
+            const int i = plan.row[source.room];
+            if (i < 0 || i >= nt) return false;
+            water->terms.genByVertex[source.room] +=
+                people::water(source, y[np + i]) - people::water(source, tg[source.room].current_t);
         }
         // The common water matrix also handles stagnant rows (X = X_n)
         // and massless nodes connected by moisture conductance.
@@ -399,13 +404,19 @@ struct CoupledSystem {
     // PT keeps all rows, PTX rebuilds the room rows, and a miss rebuilds all.
     bool updateSourceColumns(int rebuiltRows) {
         // Full positive-sign balance before Schur elimination, including surfaces.
-        for(const auto& a:people::state.occupants) for(auto [v,w]:a.weights){
-            int i=plan.row[v],j=plan.row[a.room];
-            if(i<0||j<0)return false;
-            if(i<rebuiltRows){full.A[i].push_back(w*a.slope);full.colIndices[i].push_back(j);}
-            else {
-                if(full.colIndices[i].at(0)!=j)return false;
-                full.A[i][0]=w*a.slope;
+        for (const auto& source : people::sources()) {
+            const int column = plan.row[source.room];
+            if (column < 0) return false;
+            for (auto [v, weight] : source.weights) {
+                const int row = plan.row[v];
+                if (row < 0) return false;
+                if (row < rebuiltRows) {
+                    full.A[row].push_back(weight * source.slope);
+                    full.colIndices[row].push_back(column);
+                } else {
+                    if (full.colIndices[row].at(0) != column) return false;
+                    full.A[row][0] = weight * source.slope;
+                }
             }
         }
         return true;
@@ -772,36 +783,29 @@ struct CoupledSystem {
         return out;
     }
 
-    bool checkFull(const Vec& y, const Evaluation& ev, Result& result, bool direct) {
-        if (!walls.expand(y,np,nt,x)) return false;
-        std::vector<double> residual(x.size());
-        for (std::size_t i=0; i<x.size(); ++i) {
-            if (!std::isfinite(x[i]) || x[i] <= -80 || x[i] >= 120) return false;
-            residual[i] = ThermalSolverLinearDirect::detail::thermalRowResidual(full, x, i);
-        }
-        if (water) {
-            if (water->appliedPhaseHeat) core::humidity::forEachPhaseHeat(tg,water->terms,
-                [&](Vertex v){ return x[plan.row[v]]; },
-                [&](Vertex v){ return ev.humidity[v]; },
-                [&](Vertex a, Vertex m, const auto& q) {
-                    residual[plan.row[a]]+=q.watts;
-                    residual[plan.row[m]]-=q.watts;
-                });
-            for (int i=0;i<nt;++i) {
-                const Vertex v=vertexAtRow[i];
-                residual[i]+=water->storageCorrection(v,x[i],ev);
-                // A fixed-drain trial can cross the dew point. The active
-                // phase solve must see it before checking the final state.
-                if (tg[v].calc_x && tg[v].type=="normal" && tg[v].v>0. &&
-                    !aircon::latent::unsaturatedBeforeAndAfterSerialization(x[i],ev.humidity[v])) {
-                    const auto& ctx=water->network.humiditySolverContext();
-                    if (!ctx.roomCondensationActive || !tg[v].calc_t || ctx.rowIndex(v)<0) return false;
-                }
+    bool addMoistBalance(const Evaluation& ev, std::vector<double>& residual) const {
+        if (water->appliedPhaseHeat) core::humidity::forEachPhaseHeat(tg,water->terms,
+            [&](Vertex v){ return x[plan.row[v]]; },
+            [&](Vertex v){ return ev.humidity[v]; },
+            [&](Vertex a, Vertex m, const auto& q) {
+                residual[plan.row[a]]+=q.watts;
+                residual[plan.row[m]]-=q.watts;
+            });
+        for (int i=0;i<nt;++i) {
+            const Vertex v=vertexAtRow[i];
+            residual[i]+=water->storageCorrection(v,x[i],ev);
+            // A fixed-drain trial can cross the dew point. The active
+            // phase solve must see it before checking the final state.
+            if (tg[v].calc_x && tg[v].type=="normal" && tg[v].v>0. &&
+                !aircon::latent::unsaturatedBeforeAndAfterSerialization(x[i],ev.humidity[v])) {
+                const auto& ctx=water->network.humiditySolverContext();
+                if (!ctx.roomCondensationActive || !tg[v].calc_t || ctx.rowIndex(v)<0) return false;
             }
         }
-        // DuctTrial selected the row before wall expansion. No controlled
-        // room is eliminated. Check the physical capacity residual here.
-        if (duct && duct->limited) residual[outlets.front()] = ev.coilHeat - duct->maximum;
+        return true;
+    }
+
+    bool addTransportBalance(const Evaluation& ev, bool direct, std::vector<double>& residual) const {
         // Wall recovery only fills eliminated temperatures. No ventilation
         // endpoint is eliminated, so its mass flow is exactly the evaluated one.
         if (ev.flows.size() != vg.edgeCount()) return false;
@@ -816,6 +820,21 @@ struct CoupledSystem {
             const int to=heatReceiver(a,b,f,ti,heatRows);
             if (to>=0) residual[to] += branchHeat(ev,a,b,ta,tb,f.mass).residualW;
         }
+        return true;
+    }
+
+    bool checkFull(const Vec& y, const Evaluation& ev, Result& result, bool direct) {
+        if (!walls.expand(y,np,nt,x)) return false;
+        std::vector<double> residual(x.size());
+        for (std::size_t i=0; i<x.size(); ++i) {
+            if (!std::isfinite(x[i]) || x[i] <= -80 || x[i] >= 120) return false;
+            residual[i] = ThermalSolverLinearDirect::detail::thermalRowResidual(full, x, i);
+        }
+        if (water && !addMoistBalance(ev, residual)) return false;
+        // DuctTrial selected the row before wall expansion. No controlled
+        // room is eliminated. Check the physical capacity residual here.
+        if (duct && duct->limited) residual[outlets.front()] = ev.coilHeat - duct->maximum;
+        if (!addTransportBalance(ev, direct, residual)) return false;
         if (!recoveryRows().checkOutlets(x,ev,residual,result)) return false;
         for (double r : residual) {
             if (!std::isfinite(r)) return false;
@@ -1233,27 +1252,39 @@ struct TrialInputs {
     bool* controlOnly = nullptr;
 };
 
+// Eligibility and assembly failures precede Newton iteration. Preserve the
+// rejection code so the caller can decide whether a different trial is valid.
+static const char* prepareTrial(const TrialInputs& in, CoupledSystem& model,
+                                Result& result, bool eliminateWater) {
+    const bool coupled = in.method == Method::CoupledNewton;
+    if (eliminateWater) {
+        if (!model.prepareMoist(in.thermal, in.constants, in.solveDuct && in.refresh))
+            return "moist_ineligible";
+        if (!model.prepareReducedHumidity(in.thermal, in.constants, in.humidity, in.appliedPhaseHeat))
+            return "humidity_elimination_ineligible";
+    }
+    if (!model.build(in.thermal, result, coupled, in.profile)) return "model_build";
+    if (in.profile) in.profile->enter(NewtonProfile::Iteration);
+    if (in.solveDuct && (!coupled || !model.bindDuct(in.refresh, in.constants.humidityCalc)))
+        return "duct_ineligible";
+    return nullptr;
+}
+
 static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int budget) {
-    const auto& [vent, thermal, constants, method, profile, solveDuct, refresh,
-                 humidity, appliedPhaseHeat, controlOnly] = inputs;
+    const auto& constants = inputs.constants;
+    auto* profile = inputs.profile;
     Result result;
     const auto reject = [&](const char* reason) {
         result.rejection = reason;
         return result;
     };
-    const bool coupled = method == Method::CoupledNewton;
-    const bool direct = isDirectMethod(method);
-    CoupledSystem model(vent,thermal,eliminateWater);
-    if (eliminateWater && !model.prepareMoist(thermal,constants,solveDuct && refresh)) return reject("moist_ineligible");
-    if (eliminateWater && !model.prepareReducedHumidity(thermal,constants,humidity,appliedPhaseHeat))
-        return reject("humidity_elimination_ineligible");
-    if (!model.build(thermal,result,coupled,profile)) return reject("model_build");
-    if (profile) profile->enter(NewtonProfile::Iteration);
-    if (solveDuct && (!coupled || !model.bindDuct(refresh,constants.humidityCalc))) return reject("duct_ineligible");
+    const bool direct = isDirectMethod(inputs.method);
+    CoupledSystem model(inputs.vent, inputs.thermal, eliminateWater);
+    if (auto reason = prepareTrial(inputs, model, result, eliminateWater)) return reject(reason);
     Vec y(model.unknownCount());
-    DuctTrial ductTrial{model, y, result, refresh};
+    DuctTrial ductTrial{model, y, result, inputs.refresh};
     ductTrial.restoreInitialState();
-    if (!valid(y,model.nt,solveDuct)) return reject("initial_state");
+    if (!valid(y, model.nt, inputs.solveDuct)) return reject("initial_state");
     ductTrial.warmStart();
     auto ev = model.evaluate(y,result);
     int initialized=0;
@@ -1267,16 +1298,16 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
         if (!std::isfinite(ev.norm())) return reject("nonfinite_residual");
         if (ev.converged(direct,constants)) {
             if (profile) profile->enter(NewtonProfile::Verify);
-            if (solveDuct) {
+            if (inputs.solveDuct) {
                 const auto action = ductTrial.check(ev);
                 if (action == DuctTrial::Action::Reevaluate) continue;
                 if (action == DuctTrial::Action::Reject) return result;
             }
             if (!model.checkFull(y,ev,result,direct)) return reject("full_balance");
-            TrialCandidate candidate{model, y, ev, result, controlOnly};
+            TrialCandidate candidate{model, y, ev, result, inputs.controlOnly};
             if (direct && !candidate.verifyDirect(constants)) return result;
             if (direct && profile) profile->enter(NewtonProfile::Commit);
-            candidate.commit(vent, thermal, constants, method, refresh);
+            candidate.commit(inputs.vent, inputs.thermal, constants, inputs.method, inputs.refresh);
             return result;
         }
         if (it == budget) break;

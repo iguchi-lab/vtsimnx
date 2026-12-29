@@ -180,6 +180,35 @@ void updateGrid(aircon::operating_point::AirflowSearch& search, const VertexProp
 }
 } // namespace
 
+bool AirconController::startHumidityAirflowSearch(aircon::operating_point::AirflowSearch& search,
+        ThermalNetwork& thermal, const VentilationNetwork& ventilation, const VertexProperties& node,
+        const FlowRateMap& flows, double actualFlow, double design) const {
+    const bool simultaneous = aircon::humidity_control::simultaneous(node);
+    const double floor = node.current_requested_pre_temp - node.max_overcooling;
+    const double roomT = thermal.getNode(node.set_node).current_t;
+    // Do not start cooling in a stopped room that is already below the floor.
+    if (!node.on && (!node.aircon_step.humidity_demand ||
+        (!simultaneous && roomT < floor - aircon::tol::kTempBandK))) return false;
+
+    const double minimumW = aircon::airflow::minimumProcessHeatW(node, OperationMode::Cooling);
+    const auto flowFor = [&](double watts) {
+        return aircon::airflow::computeTargetFlowFromProcessedHeat(
+            node, OperationMode::Cooling, std::max(1.0, watts), 0.0, minimumW);
+    };
+    const auto minimumFlow = flowFor(minimumW);
+    if (!minimumFlow) return false;
+    search.initialized = true;
+    search.minimumRatio = std::clamp(*minimumFlow / design, 1e-4, 1.0);
+    search.ratio = currentRatio(ventilation, node, actualFlow, design);
+    search.tried.push_back(search.ratio);
+    // Only humidity priority depends on the initial sensible demand.
+    if (!simultaneous) {
+        const auto request = coolingRequest(thermal, node, node.on, false, true, false, &flows);
+        if (const auto flow = flowFor(request.sensibleW)) search.enqueue(*flow / design);
+    }
+    return true;
+}
+
 bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         VentilationNetwork& ventilation, const FlowRateMap& flows, std::ostream& logs) {
     // Called only after the complete coupled candidate passed physical checks.
@@ -194,9 +223,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         auto& search = timestep_.humidityAirflowSearch[key];
         if (search.complete) continue;
         const auto& room = thermal.getNode(node.set_node);
-        const double vapor = archenv::STANDARD_ATMOSPHERIC_PRESSURE * room.current_x /
-            (0.622 + room.current_x);
-        const double rh = 100.0*vapor/archenv::saturation_vapor_pressure(room.current_t);
+        const double rh = aircon::humidity_control::relativeHumidityPercent(room.current_t, room.current_x);
         const bool simultaneous = aircon::humidity_control::simultaneous(node);
         const auto watts = [&] {
             return estimatePowerAndCOPForAircon(key, thermal, node, flows, logs, false).first;
@@ -224,36 +251,12 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         }
         const auto fanSetpoint = dryFanSetpoint(thermal, node, flows, score);
         const bool solvedAlternative = search.initialized;
-        std::optional<double> demandFlow;
-        if (!solvedAlternative) {
-            const bool belowFloor = room.current_t < node.current_requested_pre_temp
-                - node.max_overcooling - aircon::tol::kTempBandK;
-            if (!node.on && (!node.aircon_step.humidity_demand ||
-                (belowFloor && !simultaneous))) {
-                // An already cold, stopped room cannot start cooling to reach
-                // its lower bound. Do not manufacture heating for a fan trial.
-                search.complete = true;
-                continue;
-            }
-            search.initialized = true;
-            search.ratio = currentRatio(ventilation, node, actualFlow, design);
-            const double minimumW = aircon::airflow::minimumProcessHeatW(node, OperationMode::Cooling);
-            const auto minimumFlow = aircon::airflow::computeTargetFlowFromProcessedHeat(
-                node, OperationMode::Cooling, std::max(1.0, minimumW), 0.0, minimumW);
-            if (!minimumFlow) { search.complete = true; continue; }
-            // Same declared control floor as temperature-priority operation;
-            // this is not a newly invented hardware minimum airflow.
-            search.minimumRatio = std::clamp(*minimumFlow/design, 1e-4, 1.0);
-            // The sensible demand depends on the initial airflow. For reheat
-            // use the same equipment grid regardless of the starting point.
-            if (!simultaneous) {
-                const auto request = coolingRequest(thermal, node, node.on, false, true, false, &flows);
-                demandFlow = aircon::airflow::computeTargetFlowFromProcessedHeat(
-                    node, OperationMode::Cooling, std::max(1.0, request.sensibleW), 0.0, minimumW);
-            }
+        if (solvedAlternative) {
+            search.tried.push_back(search.ratio);
+        } else if (!startHumidityAirflowSearch(search, thermal, ventilation, node, flows, actualFlow, design)) {
+            search.complete = true;
+            continue;
         }
-        search.tried.push_back(search.ratio);
-        if (demandFlow) search.enqueue(*demandFlow / design);
         const aircon::operating_point::AirflowPoint solved{
             search.ratio, node.current_pre_temp, node.on, node.aircon_step.humidity_overcool_hold,
             node.aircon_control_state == AirconControlState::CapacityLimited,
@@ -290,15 +293,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         }
         captureAirflowCandidate(thermal, ventilation, key, search.ratio);
         search.ratio = next->ratio;
-        timestep_.capacityLimitBracket.clear();
-        timestep_.capacityFlowBoost.erase(key);
-        timestep_.capacityRecoveryAttempted.erase(key);
-        timestep_.humidityFloorBlocked.erase(key);
-        timestep_.humidityFanTrialDone.erase(key);
-        if (next->fanTrialDone) timestep_.humidityFanTrialDone.insert(key);
-        timestep_.boundaryIterations.erase(key);
-        for (const auto& other : getAirconKeys()) timestep_.humiditySearchRebase.insert(other);
-        if (!next->on) timestep_.humidityFloorBlocked.insert(key);
+        timestep_.beginAirflowTrial(key, *next, getAirconKeys());
         applyAirflowPoint(ventilation, node, *next, design);
         return true;
     }

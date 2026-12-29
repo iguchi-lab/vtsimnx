@@ -120,7 +120,7 @@ flowchart LR
 #### 3.1.1 builder の処理ON/OFF（raw_configだけで再現したい場合）
 
 `builder` では、builder の自動展開処理を **raw_config内でON/OFF**できます。
-（API からフラグを渡す場合は、API側の指定が優先されます。）
+各フラグは、関数や API の明示指定、`raw_config.builder`、`raw_config` 直下の互換指定、既定値の順に解決します。例えば `builder.add_capacity` が `true` でも、API に `add_capacity=false` を渡すと熱容量を自動展開しません。API で省略した場合と `null` の場合は次の指定を参照します。
 
 ```json
 {
@@ -138,6 +138,18 @@ flowchart LR
 ```
 
 各フラグの意味と既定は [項目一覧 builder](raw_config_fields.md#builderoptions) です。`add_moisture_capacity` の展開規則は [仕様 第九章 §2.1](../../docs/specification/09_moisture.md#21-材料の湿気容量の展開)、`add_surface_radiation` の対象は [仕様 第八章 §3.2](../../docs/specification/08_thermal.md#32-室内長波放射) です。
+
+#### 3.2 人体発熱の入力と展開
+
+当該時刻の室温で顕熱と潜熱を配分する場合は、室温を計算する室に対して次のように指定します。
+
+```json
+{"occupants": [{"room": "LD", "count": 2, "radiation": 0.5}]}
+```
+
+`count` は一定人数または計算時刻ごとの配列です。助走期間を自動追加する場合は本計算分の配列を渡します。ビルダーは室の湿度計算を有効にし、顕熱の放射分を室内側表面の面積比で配分します。対象面がない場合は顕熱の全量を室に与えます。同じ人の発熱・発湿を `heat_source` や `humidity_source` にも入れると二重計上になります。
+
+`/validate` と `/build` の孤立節点の検査では、`occupants.room` も室への参照として数えます。熱収支が成立するかどうかは別途確認してください。
 
 ---
 

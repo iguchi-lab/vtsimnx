@@ -26,7 +26,7 @@ from app.solver_runner import (
 )
 from app.solver_runner import run_solver as _default_run_solver
 from app.schemas.config import UnknownKeysMode, prepare_raw_config
-from app.schemas.request import SimulationRequest
+from app.schemas.request import SimulationRequest, builder_flags
 from app.schemas.response import SimulationResponse
 from app.services.artifact_policy import (
     enforce_run_size_limit,
@@ -227,14 +227,7 @@ def run_from_request(req: SimulationRequest, *, owner_key_id: str | None = None)
         raw_config,
         debug=req.debug,
         debug_verbosity=req.debug_verbosity,
-        add_surface=req.add_surface,
-        add_aircon=req.add_aircon,
-        add_capacity=req.add_capacity,
-        add_moisture_capacity=req.add_moisture_capacity,
-        add_surface_solar=req.add_surface_solar,
-        add_surface_nocturnal=req.add_surface_nocturnal,
-        add_surface_radiation=req.add_surface_radiation,
-        add_surface_radiation_exclude_glass=req.add_surface_radiation_exclude_glass,
+        **builder_flags(req),
         unknown_keys=req.unknown_keys,
         initial_warnings=pre_warnings,
         initial_warning_details=pre_details,

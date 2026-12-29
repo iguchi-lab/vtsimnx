@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace aircon {
 
@@ -34,6 +35,21 @@ struct AirconTrialState {
 // 風量探索は候補をまたぐ。試した比率と未試行の候補を保存・復元の対象から外す。
 struct AirconTimestepSearches : AirconTrialState {
     std::unordered_map<std::string, operating_point::AirflowSearch> humidityAirflowSearch;
+
+    // Changing a flow invalidates the capacity interval and the shared
+    // humidity response. Keep other units’ local fan and boundary histories.
+    void beginAirflowTrial(const std::string& key, const operating_point::AirflowPoint& next,
+                           const std::vector<std::string>& keys) {
+        capacityLimitBracket.clear();
+        capacityFlowBoost.erase(key);
+        capacityRecoveryAttempted.erase(key);
+        boundaryIterations.erase(key);
+        humiditySearchRebase.insert(keys.begin(), keys.end());
+        if (next.on) humidityFloorBlocked.erase(key);
+        else humidityFloorBlocked.insert(key);
+        if (next.fanTrialDone) humidityFanTrialDone.insert(key);
+        else humidityFanTrialDone.erase(key);
+    }
 
     void clearTimestep() { *this = {}; }
     void captureTrial(AirconTrialState& out) const { out = *this; }

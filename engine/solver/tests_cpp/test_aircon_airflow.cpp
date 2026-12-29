@@ -10,6 +10,32 @@ using namespace aircon_test;
 
 namespace {
 
+void testAirflowTrialState() {
+    aircon::AirconTimestepSearches search;
+    search.humidityFanTrialDone = {"a", "b"};
+    search.capacityFlowBoost = {"a", "b"};
+    search.boundaryIterations["a"] = {};
+    search.humidityAirflowSearch["a"].tried = {1.};
+    aircon::AirconTrialState saved;
+    search.captureTrial(saved);
+    search.beginAirflowTrial("a", {0., 27., false}, {"a", "b"});
+    expectTrue(search.humidityFloorBlocked.count("a") && !search.humidityFanTrialDone.count("a"),
+               "off trial blocks floor and clears fan status");
+    expectTrue(search.capacityFlowBoost.count("b") && search.humidityFanTrialDone.count("b") &&
+               !search.capacityFlowBoost.count("a") && search.boundaryIterations.empty(),
+               "local resets preserve other units");
+    expectTrue(search.humiditySearchRebase.size() == 2, "all coupled intervals invalidated");
+    search.humidityAirflowSearch["a"].tried.push_back(.2);
+    search.restoreTrial(saved);
+    expectTrue(search.humidityAirflowSearch.at("a").tried.size() == 2 &&
+               search.humiditySearchRebase.empty() && search.humidityFanTrialDone.count("a") &&
+               search.boundaryIterations.count("a") && search.humidityFloorBlocked.empty(),
+               "rollback retains tried speeds only");
+    search.clearTimestep();
+    expectTrue(search.humidityAirflowSearch.empty() && search.capacityFlowBoost.empty(),
+               "new step has no previous trials");
+}
+
 void testCouplingDefaults() {
     using namespace coupling_options;
     constexpr const char* names[] = {
@@ -299,6 +325,7 @@ void testAirflowRestoresControlRegime() {
 
 int main() {
     testCouplingDefaults();
+    testAirflowTrialState();
     testDuctTrialEntry();
     testDuctSwitches();
     {

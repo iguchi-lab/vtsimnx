@@ -37,6 +37,23 @@ def _endpoint_nodes(branches: list[dict[str, Any]]) -> set[str]:
     return nodes
 
 
+def _normalize_node_value(
+    node: dict[str, Any], field: str, default: float, sim_config: SimConfigType, errors: list[str]
+) -> None:
+    value = node.get(field)
+    if value is None:
+        node[field] = default
+    elif isinstance(value, (int, float)):
+        node[field] = float(value)
+    elif isinstance(value, (list, np.ndarray)):
+        try:
+            node[field] = ensure_timeseries(value, int(sim_config["index"]["length"]))
+        except ValueError as e:
+            errors.append(f"ノード {node['key']} の'{field}': {e}")
+    else:
+        errors.append(f"ノード {node['key']} の'{field}'は数値または配列である必要があります")
+
+
 def validate_node_config(
     sim_config: SimConfigType,
     node_config: list[dict[str, Any]],
@@ -83,39 +100,15 @@ def validate_node_config(
         # ノードタイプの既定値
         node["type"] = node.get("type", NodeTypeEnum.NORMAL)
 
-        # p の既定値・形式（換気に関与するノードのみ）
-        if node["key"] in ventilation_nodes:
-            p_val = node.get("p")
-            if p_val is None:
-                node["p"] = 0.0
-            elif isinstance(p_val, (int, float)):
-                node["p"] = float(p_val)
-            elif isinstance(p_val, (list, np.ndarray)):
-                try:
-                    node["p"] = ensure_timeseries(p_val, int(sim_config["index"]["length"]))
-                except ValueError as e:
-                    errors.append(f"ノード {node['key']} の'p': {e}")
-            else:
-                errors.append(f"ノード {node['key']} の'p'は数値または配列である必要があります")
-        elif "p" in node:
-            del node["p"]
-
-        # t の既定値・形式（どちらかに関与するノード）
-        if node["key"] in thermal_nodes or node["key"] in ventilation_nodes:
-            t_val = node.get("t")
-            if t_val is None:
-                node["t"] = 20.0
-            elif isinstance(t_val, (int, float)):
-                node["t"] = float(t_val)
-            elif isinstance(t_val, (list, np.ndarray)):
-                try:
-                    node["t"] = ensure_timeseries(t_val, int(sim_config["index"]["length"]))
-                except ValueError as e:
-                    errors.append(f"ノード {node['key']} の't': {e}")
-            else:
-                errors.append(f"ノード {node['key']} の't'は数値または配列である必要があります")
-        elif "t" in node:
-            del node["t"]
+        ventilated = node["key"] in ventilation_nodes
+        if ventilated:
+            _normalize_node_value(node, "p", 0.0, sim_config, errors)
+        else:
+            node.pop("p", None)
+        if ventilated or node["key"] in thermal_nodes:
+            _normalize_node_value(node, "t", 20.0, sim_config, errors)
+        else:
+            node.pop("t", None)
 
         # エアコン特有の pre_temp / pre_rh
         if node.get("type") == NodeTypeEnum.AIRCON:

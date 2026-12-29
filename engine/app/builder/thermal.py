@@ -1,18 +1,16 @@
 from __future__ import annotations
 
 from .logger import get_logger
-from .physical_constants import DRY_AIR_RHO_CP as _DRY_AIR_RHO_CP
+from .physical_constants import dry_air_capacity
 from .surface_layers import _scalar_initial_temperature
 
 logger = get_logger(__name__)
-
-# archenv と揃えた乾き空気の ρ·cp [J/(m³·K)]
 
 
 def add_capacity(node: dict, time_step: float) -> tuple[list, list]:
     """熱容量を追加する。
 
-    v>0 のとき空気質量 ρ·cp·V を subtype=air_capacity として分離し、
+    v>0 のとき空気熱容量 ρ·cp·V を subtype=air_capacity として分離し、
     残り（家具等）を従来の subtype=capacity とする。
 
     thermal_mass < ρ·cp·V は入力エラー（切り詰めない）。
@@ -24,76 +22,39 @@ def add_capacity(node: dict, time_step: float) -> tuple[list, list]:
 
     thermal_mass = float(node["thermal_mass"])
     volume = float(node.get("v") or 0.0)
-    air_mass = _DRY_AIR_RHO_CP * volume if volume > 0.0 else 0.0
-    if air_mass > thermal_mass + 1e-9:
+    air_capacity = dry_air_capacity(volume)
+    if air_capacity > thermal_mass + 1e-9:
         raise ValueError(
             f"ノード【{node['key']}】: thermal_mass ({thermal_mass:.6g} J/K) が "
-            f"空気熱容量 ρ·cp·V ({air_mass:.6g} J/K, v={volume}) 未満です。"
+            f"空気熱容量 ρ·cp·V ({air_capacity:.6g} J/K, v={volume}) 未満です。"
             f" thermal_mass を空気分以上にするか、体積 v を減らしてください。"
         )
-    furniture_mass = max(0.0, thermal_mass - air_mass)
+    furniture_capacity = max(0.0, thermal_mass - air_capacity)
     init_t = _scalar_initial_temperature(node.get("t"))
 
-    if furniture_mass > 0.0:
-        logger.info(f"　熱容量ノード【{node['key']}_c】を追加します。")
-        nodes.append(
-            {
-                "key": f"{node['key']}_c",
-                "calc_t": False,
-                "type": "capacity",
-                "ref_node": node["key"],
-                **({"t": init_t} if init_t is not None else {}),
-            }
-        )
-        logger.info(f"　熱容量ブランチ【{node['key']}_c->{node['key']}】を追加します。")
-        thermal_branches.append(
-            {
-                "key": f"{node['key']}_c->{node['key']}",
-                "conductance": furniture_mass / time_step,
-                "subtype": "capacity",
-            }
-        )
-
-    if air_mass > 0.0:
-        logger.info(f"　空気熱容量ノード【{node['key']}_air】を追加します。")
-        nodes.append(
-            {
-                "key": f"{node['key']}_air",
-                "calc_t": False,
-                "type": "capacity",
-                "ref_node": node["key"],
-                **({"t": init_t} if init_t is not None else {}),
-            }
-        )
-        logger.info(f"　空気熱容量ブランチ【{node['key']}_air->{node['key']}】を追加します。")
-        thermal_branches.append(
-            {
-                "key": f"{node['key']}_air->{node['key']}",
-                "conductance": air_mass / time_step,
-                "subtype": "air_capacity",
-            }
-        )
-
-    # v==0 など空気質量が無い場合は従来どおり1本
-    if furniture_mass <= 0.0 and air_mass <= 0.0 and thermal_mass > 0.0:
-        logger.info(f"　熱容量ノード【{node['key']}_c】を追加します。")
-        nodes.append(
-            {
-                "key": f"{node['key']}_c",
-                "calc_t": False,
-                "type": "capacity",
-                "ref_node": node["key"],
-                **({"t": init_t} if init_t is not None else {}),
-            }
-        )
-        logger.info(f"　熱容量ブランチ【{node['key']}_c->{node['key']}】を追加します。")
-        thermal_branches.append(
-            {
-                "key": f"{node['key']}_c->{node['key']}",
-                "conductance": thermal_mass / time_step,
-                "subtype": "capacity",
-            }
-        )
+    # 家具、空気の順序は出力系列の並びにも使われる。気積ゼロなら全量が家具側。
+    for capacity, suffix, subtype, label in (
+        (furniture_capacity, "_c", "capacity", "熱容量"),
+        (air_capacity, "_air", "air_capacity", "空気熱容量"),
+    ):
+        if capacity <= 0.0:
+            continue
+        key = f"{node['key']}{suffix}"
+        branch = f"{key}->{node['key']}"
+        logger.info("　%sノード【%s】を追加します。", label, key)
+        nodes.append({
+            "key": key,
+            "calc_t": False,
+            "type": "capacity",
+            "ref_node": node["key"],
+            **({"t": init_t} if init_t is not None else {}),
+        })
+        logger.info("　%sブランチ【%s】を追加します。", label, branch)
+        thermal_branches.append({
+            "key": branch,
+            "conductance": capacity / time_step,
+            "subtype": subtype,
+        })
 
     return nodes, thermal_branches
 

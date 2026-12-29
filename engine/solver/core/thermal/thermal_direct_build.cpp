@@ -57,6 +57,32 @@ void captureConstantRows(const Graph& graph, const TopologyCache& topo, std::uin
     plan.valid = true;
 }
 
+// A*T = -Q. The controlled room balance moves to the unit row, but
+// the source still depends on room temperature. Restore each cached
+// coefficient before subtracting its current slope, including zero.
+void applyOccupantSlopes(const Graph& graph, const TopologyCache& topo,
+                         LinearSystem& system, bool reuseConstantRows) {
+    auto& plan = system.constantRows;
+    if (!reuseConstantRows) plan.sourceBase.clear();
+    size_t slot = 0;
+    for (const auto& source : people::sources()) {
+        const int column = topo.vertexToParameterIndex[source.room];
+        for (auto [receiver, weight] : source.weights) {
+            const Vertex ac = activeSetpointAircon(graph, topo, receiver);
+            const Vertex balance = ac == std::numeric_limits<Vertex>::max() ? receiver : ac;
+            const int row = topo.vertexToParameterIndex[balance];
+            if (row < 0) throw std::runtime_error("fixed occupant surface");
+            const int index = topo.rowIndexMaps[row].get(column);
+            if (index < 0) throw std::runtime_error("missing physical incidence");
+            double& coefficient = system.A[row][index];
+            if (!reuseConstantRows) plan.sourceBase.push_back(coefficient);
+            else if (plan.isConstant[row]) coefficient = plan.sourceBase.at(slot);
+            coefficient -= weight * source.slope;
+            ++slot;
+        }
+    }
+}
+
 } // namespace
 
 void buildLinearSystemAbsoluteFast(const Graph& graph, const TopologyCache& topo, std::uint64_t enableSig,
@@ -97,23 +123,7 @@ void buildLinearSystemAbsoluteFast(const Graph& graph, const TopologyCache& topo
             thermal_edge_physics::assembleEdgeAtNode(graph, edge, balance, 1., add,
                 [&](double delta) { system.b[i] += delta; }, &topo.moist);
     }
-    // A*T = -Q. The room balance moves to the unit row during control.
-    // Restore the unmodified coefficient before applying the slope.
-    // This permits a new occupancy without touching unrelated wall rows.
-    if(!reuseConstantRows) plan.sourceBase.clear();
-    size_t slot=0;
-    for(const auto& a:people::state.occupants) for(auto [v,w]:a.weights){
-        const auto ac=activeSetpointAircon(graph,topo,v);
-        int row=topo.vertexToParameterIndex[ac==std::numeric_limits<Vertex>::max()?v:ac];
-        if(row<0) throw std::runtime_error("fixed occupant surface");
-        int j=topo.rowIndexMaps[row].get(topo.vertexToParameterIndex[a.room]);
-        if(j<0)throw std::runtime_error("missing physical incidence");
-        double& coeff=system.A[row][j];
-        if(!reuseConstantRows)plan.sourceBase.push_back(coeff);
-        else if(plan.isConstant[row])coeff=plan.sourceBase.at(slot);
-        coeff-=w*a.slope;
-        ++slot;
-    }
+    applyOccupantSlopes(graph, topo, system, reuseConstantRows);
     // A zero-volume plenum disconnected by a stopped fan has no temperature
     // equation. Retaining its last temperature is a gauge, not added heat.
     // Require both a zero row and a zero column; never hide an unbalanced

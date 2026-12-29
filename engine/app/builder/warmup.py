@@ -68,6 +68,23 @@ _SERIES_FIELDS = {
 }
 
 
+def _prepend_warmup_series(raw: dict[str, Any], head: list[int], orig_len: int) -> None:
+    """本計算と同じ長さの系列だけに助走期間を付加する。"""
+    for section, fields in _SERIES_FIELDS.items():
+        records = raw.get(section) or []
+        if isinstance(records, dict):
+            records = records.values()
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            for field in fields:
+                series = record.get(field)
+                if series is not None and hasattr(series, "tolist"):
+                    series = series.tolist()
+                if isinstance(series, (list, tuple)) and len(series) == orig_len:
+                    record[field] = [series[i] for i in head] + list(series)
+
+
 def apply_typical_year_warmup(raw: dict[str, Any]) -> None:
     """raw をその場で伸ばす。典型年の warmup.start 以降を前年として先頭に付ける。"""
     sim = raw.get("simulation")
@@ -123,19 +140,7 @@ def apply_typical_year_warmup(raw: dict[str, Any]) -> None:
     else:
         raise ValueError("simulation.warmup には正の index.timestep が必要です。")
 
-    for section, fields in _SERIES_FIELDS.items():
-        records = raw.get(section) or []
-        if isinstance(records, dict):
-            records = records.values()
-        for record in records:
-            if not isinstance(record, dict):
-                continue
-            for field in fields:
-                series = record.get(field)
-                if series is not None and hasattr(series, "tolist"):
-                    series = series.tolist()
-                if isinstance(series, (list, tuple)) and len(series) == orig_len:
-                    record[field] = [series[i] for i in head] + list(series)
+    _prepend_warmup_series(raw, head, orig_len)
 
     warmup["start"] = f"{month:02d}-{day:02d}"
     warmup["steps"] = int(len(head))

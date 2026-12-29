@@ -42,6 +42,17 @@ from .surface_solar import process_glass_solar, process_wall_nocturnal, process_
 logger = get_logger(__name__)
 
 
+def _initial_node_temperatures(nodes: list | None) -> dict[str, float]:
+    temperatures: dict[str, float] = {}
+    for node in nodes or []:
+        if not isinstance(node, dict) or not node.get("key") or "t" not in node:
+            continue
+        value = _scalar_initial_temperature(node["t"])
+        if value is not None:
+            temperatures[str(node["key"])] = value
+    return temperatures
+
+
 def process_surfaces(
     surface_config: list,
     sim_length: int,
@@ -76,20 +87,7 @@ def process_surfaces(
     thermal_branches: list = []
 
     surface_data = surface_config
-    initial_t_by_node_key: dict[str, float] = {}
-    if node_config:
-        for n in node_config:
-            if not isinstance(n, dict):
-                continue
-            k = n.get("key")
-            if not k:
-                continue
-            if "t" not in n:
-                continue
-            init_t = _scalar_initial_temperature(n.get("t"))
-            if init_t is None:
-                continue
-            initial_t_by_node_key[str(k)] = init_t
+    initial_t_by_node_key = _initial_node_temperatures(node_config)
 
     # 表面の分解
     logger.info("表面の解析を開始します。")

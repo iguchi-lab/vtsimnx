@@ -80,16 +80,18 @@ public:
 
     template<class Index>
     void bindSources(const Index& row, double sign) {
-        if(!ready_)return;
-        for(const auto& a:people::state.occupants){
-            int col=local_.at(row.at(a.room));
-            if(col<0)throw std::runtime_error("occupant room eliminated");
-            Eigen::VectorXd in=Eigen::VectorXd::Zero(walls_.size());
-            for(auto [v,w]:a.weights){
-                int k=local_.at(row.at(v));
-                if(k<0)in[-1-k]+=sign*w;
+        if (!ready_) return;
+        // Solve once for a unit change in each room's slope. Negative
+        // local indices encode eliminated wall rows as -1 - wallIndex.
+        for (const auto& source : people::sources()) {
+            const int column = local_.at(row.at(source.room));
+            if (column < 0) throw std::runtime_error("occupant room eliminated");
+            Eigen::VectorXd rhs = Eigen::VectorXd::Zero(walls_.size());
+            for (auto [receiver, weight] : source.weights) {
+                const int index = local_.at(row.at(receiver));
+                if (index < 0) rhs[-1 - index] += sign * weight;
             }
-            response_.push_back({col,a.slope,a.slope,gain_.col(col),lu_.solve(in)});
+            response_.push_back({column, source.slope, source.slope, gain_.col(column), lu_.solve(rhs)});
         }
     }
 
@@ -98,12 +100,12 @@ public:
     using ReducedFactor = std::optional<Eigen::FullPivLU<Eigen::MatrixXd>>;
 
     void refreshSourceColumns() {
-        for(size_t k=0;k<response_.size();++k){
-            auto& c=response_[k];
-            const double s=people::state.occupants[k].slope;
-            if(c.last==s)continue;
-            gain_.col(c.column)=c.base+(s-c.initial)*c.unit;
-            c.last=s;
+        for (size_t k = 0; k < response_.size(); ++k) {
+            auto& response = response_[k];
+            const double slope = people::sources()[k].slope;
+            if (response.last == slope) continue;
+            gain_.col(response.column) = response.base + (slope - response.initial) * response.unit;
+            response.last = slope;
         }
     }
 

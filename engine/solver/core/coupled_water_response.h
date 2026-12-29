@@ -23,10 +23,13 @@ void addOccupantColumns(const RecoveryRows& recovery,const Vec& y,Mat& rhs) {
     const auto& tg=recovery.heat.tg;
     const auto* water=rows.water;
     // d(X generation)/dT, in the same row scaling as the transport system.
-    for(const auto& a:people::state.occupants) if(a.n){
-        int r=water->transportRow(a.room);
-        if(r>=0)rhs(r,rows.np+plan.row[a.room])+=people::waterDerivative(a,y[rows.np+plan.row[a.room]])*
-            core::humidity::waterRowScale(tg[a.room].effectiveMoistureCapacity(),water->dt);
+    for (const auto& source : people::sources()) {
+        if (!source.n) continue;
+        const int row = water->transportRow(source.room);
+        if (row < 0) continue;
+        const int column = rows.np + plan.row[source.room];
+        const double scale = core::humidity::waterRowScale(tg[source.room].effectiveMoistureCapacity(), water->dt);
+        rhs(row, column) += people::waterDerivative(source, y[column]) * scale;
     }
 }
 

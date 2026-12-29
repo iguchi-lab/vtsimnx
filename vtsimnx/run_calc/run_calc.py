@@ -1,4 +1,3 @@
-import json
 import threading
 import time
 import warnings
@@ -243,9 +242,7 @@ class CalcRunResult:
                 "bytes": len(raw),
             }
             return self._log_text
-        except ArtifactError as e:
-            self._handle_fetch_error("__log__", e, raise_on_error=raise_on_error)
-        except (TypeError, ValueError, OSError) as e:
+        except (ArtifactError, TypeError, ValueError, OSError) as e:
             self._handle_fetch_error("__log__", e, raise_on_error=raise_on_error)
         except Exception as e:
             # 通信系など実行時依存の失敗は「取得失敗」として扱う
@@ -296,9 +293,7 @@ class CalcRunResult:
             self._dataframes[series_name] = df
             self._series_profiles[series_name] = profile
             return df
-        except ArtifactError as e:
-            self._handle_fetch_error(series_name, e, raise_on_error=raise_on_error)
-        except (TypeError, ValueError, json.JSONDecodeError) as e:
+        except (ArtifactError, TypeError, ValueError) as e:
             self._handle_fetch_error(series_name, e, raise_on_error=raise_on_error)
         except Exception as e:
             wrapped = RuntimeError(f"{type(e).__name__}: {e}")

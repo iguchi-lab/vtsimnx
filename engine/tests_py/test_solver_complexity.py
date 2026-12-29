@@ -133,7 +133,7 @@ LIMITS = [
     ("core/coupled_balance.h", "bool evaluateFlows", 14, 4),
     ("core/coupled_balance.h", "static bool validWaterFlow", 10, 1),
     (COUPLED, "bool assembleTransport", 7, 2),
-    (COUPLED, "static Result solveTrial", 30, 4),
+    (COUPLED, "static Result solveTrial", 25, 4),
     (COUPLED, "static Result solveWithHumidityPolicy", 14, 2),
     (COUPLED, "bool tryPrediction", 26, 3),
     (COUPLED, "bool addCoilConstraint", 13, 4),
@@ -184,7 +184,7 @@ LIMITS = [
     (ACCEPTANCE, "bool acceptedThermalConverged", 4, 2),
     (ACCEPTANCE, "bool acceptedHumidityConverged", 17, 3),
     (ACCEPTANCE, "bool acceptedLatentConverged", 5, 2),
-    ("simulation_aircon_iteration.cpp", "AirconIterationAction runAirconIteration", 30, 3),
+    ("simulation_aircon_iteration.cpp", "AirconIterationAction runAirconIteration", 26, 3),
     ("simulation_timestep_result.cpp", "void buildTimestepResult", 22, 4),
     (RUNNER, "static void resetAttemptMetrics", 4, 1),
     (RUNNER, "static AttemptResult runTimestepAttempt", 26, 4),
@@ -202,7 +202,7 @@ LIMITS = [
     (CAPACITY, "bool settle", 9, 2),
     (CAPACITY, "AirconController::advanceFleet", 14, 3),
     (CAPACITY, "bool advanceDuct", 2, 1),
-    ("aircon/aircon_operating_point.cpp", "AirconController::advanceHumidityAirflowSearch", 27, 4),
+    ("aircon/aircon_operating_point.cpp", "AirconController::advanceHumidityAirflowSearch", 20, 4),
     ("aircon/aircon_operating_point.h", "std::optional<AirflowPoint> nextPoint", 13, 3),
     ("aircon/heating_fan_speed_search.h", "std::optional<double> proposeSpeed", 22, 3),
     ("aircon/heating_fan_speed_search.h", "bool needsBracket", 15, 2),
@@ -361,10 +361,20 @@ def test_python_solver_branches(file, name, limit):
     assert python_branches(func) <= limit
 
 
-@pytest.mark.parametrize("file", ["builder/validate_aircon.py", "aircon_validation.py"])
-def test_aircon_validation_complexity(file):
-    tree = ast.parse((ENGINE / "app" / file).read_text(encoding="utf-8"))
-    functions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
-    assert functions
-    scores = {f"{f.name}:{f.lineno}": python_branches(f) for f in functions}
-    assert max(scores.values()) <= 25, scores
+def test_python_production_complexity():
+    # engine 単体の配布環境ではクライアントが含まれない。
+    app = ENGINE / "app"
+    assert (app / "builder/validate_aircon.py").is_file()
+    assert (app / "aircon_validation.py").is_file()
+    failures = []
+    for root in (app, ENGINE.parent / "vtsimnx"):
+        for path in sorted(root.rglob("*.py")):
+            if "tests" in path.relative_to(root).parts:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    score = python_branches(node)
+                    if score > 25:
+                        failures.append((str(path), node.name, node.lineno, score))
+    assert not failures, failures

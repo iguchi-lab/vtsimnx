@@ -52,6 +52,18 @@ void finishControlTrace(AirconProfile& trace, const AirconIterationContext& ctx,
             unit.push_back(value);
     }
 }
+
+const VertexProperties& ductUnit(AirconIterationContext& ctx) {
+    return ctx.thermal.getNode(ctx.aircon.getAirconKeys().front());
+}
+
+// Capacity and fan searches own the operating point until they finish.
+bool tryProvisionalSwitch(AirconIterationContext& ctx) {
+    if (!ctx.ductPoint || ctx.aircon.hasCapacityFlowBoost()) return false;
+    if (ctx.fanSearch && ctx.fanSearch->ownsSpeed()) return false;
+    return ctx.ductPoint->provisionalSwitch(ctx.ventilation, ductUnit(ctx));
+}
+
 } // namespace
 
 AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
@@ -97,12 +109,7 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
         return result;
     };
 
-    const auto ductUnit = [&]() -> const VertexProperties& {
-        return ctx.thermal.getNode(ctx.aircon.getAirconKeys().front());
-    };
-    const bool provisional = ctx.ductPoint && !ctx.aircon.hasCapacityFlowBoost() &&
-        (!ctx.fanSearch || !ctx.fanSearch->ownsSpeed()) &&
-        ctx.ductPoint->provisionalSwitch(ctx.ventilation, ductUnit());
+    const bool provisional = tryProvisionalSwitch(ctx);
     // 1) ON/OFF（符号付き必要負荷）。OFF 変更があれば能力・風量より先に再計算へ戻る。
     const bool allAirconControlled = timed(0, "aircon_control", [&] {
         const auto onOffTiming = aircon::onoff::OnOffTimingLimits::fromSimulation(
@@ -113,11 +120,11 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
             &supplyHumidityChanged, humidityAbsTol, &proposals, &flowRates,
             ctx.constants.airconRestartBandK, ctx.heatingRestartBandK, onOffTiming, provisional,
             ctx.ductPoint && ctx.constants.moistEnthalpyEnabled &&
-            ctx.ductPoint->supportsFanOnly(ctx.ventilation, ductUnit()));
+            ctx.ductPoint->supportsFanOnly(ctx.ventilation, ductUnit(ctx)));
     });
 
     if (!allAirconControlled) {
-        if (provisional) ctx.ductPoint->switched(ductUnit().on);
+        if (provisional) ctx.ductPoint->switched(ductUnit(ctx).on);
         if (ctx.ductPoint && ctx.ductPoint->ownsSpeed()) ctx.ductPoint->cancel();
         return finish(Reason::OnOffChanged);
     }

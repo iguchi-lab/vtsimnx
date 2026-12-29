@@ -111,17 +111,27 @@ def _line_length(line, surfaces, used_keys):
     return length, {"length": float(length), "length_source": source, "wall_area": float(area)}
 
 
-def envelope_performance(input_data, assessment):
-    """実際の surfaces と評価条件から UA, eta_AC, eta_AH と部位別熱損失・日射取得量を返す。"""
-    region = assessment["region"]
-    if type(region) is not int or not 1 <= region <= 8:
-        raise ValueError("region must be an integer from 1 to 8")
-    surfaces = {s["key"]: s for s in input_data["surfaces"]}
-    if len(surfaces) != len(input_data["surfaces"]):
-        raise ValueError("duplicate surface key")
+def _window_values(spec, surfaces, weights, total, region):
+    """面積で加重した季節別日射取得率を、計算用と出力用に分けて返す。"""
+    keys = spec["keys"]
+    seasons = ("C",) if region == 8 else ("C", "H")
+    # A grouped part can contain windows with different surface specifications.
+    values = [window_eta(spec, surfaces[k], seasons) for k in keys]
+    spec = dict(spec)
+    adopted = {}
+    for season in seasons:
+        eta = (
+            sum(w * _number(v[season], f"{k}: eta_d", maximum=1) for k, w, v in zip(keys, weights, values))
+            / total
+        )
+        spec["eta_d_" + season] = eta
+        adopted["eta_d_" + season] = float(eta)
+    return spec, adopted
+
+
+def _surface_rows(assessment, surfaces, region):
     seen = set(assessment["excluded"])
     details = []
-    window_values = {}
     for spec in assessment["parts"]:
         keys = spec["keys"]
         if not keys or len(set(keys)) != len(keys) or seen.intersection(keys):
@@ -131,8 +141,9 @@ def envelope_performance(input_data, assessment):
         total = sum(weights)
         area = total.quantize(D(".01"), rounding=ROUND_HALF_UP)
         kind = spec["kind"]
+        adopted = {}
         if kind == "slab":
-            details.append((keys[0], area, D(0), D(0), D(0)))
+            details.append((keys[0], area, D(0), D(0), D(0), adopted))
             continue
         if kind not in {"window", "door", "wall", "floor", "ceiling", "roof"}:
             raise ValueError(f"unknown kind {kind!r}")
@@ -141,24 +152,16 @@ def envelope_performance(input_data, assessment):
         u = sum(a * _u(surfaces[k], spec) for a, k in zip(weights, keys)) / total
         q = area * u * _number(spec["H"], "H", maximum=1)
         if kind == "window":
-            seasons = ("C",) if region == 8 else ("C", "H")
-            # A grouped part can contain windows with different surface specifications.
-            values = [window_eta(spec, surfaces[k], seasons) for k in keys]
-            spec = dict(spec)
-            adopted = {}
-            for season in seasons:
-                eta = (
-                    sum(w * _number(v[season], f"{k}: eta_d", maximum=1) for k, w, v in zip(keys, weights, values))
-                    / total
-                )
-                spec["eta_d_" + season] = eta
-                adopted["eta_d_" + season] = float(eta)
-            window_values[keys[0]] = adopted
+            spec, adopted = _window_values(spec, surfaces, weights, total, region)
         mc = area * _solar(spec, "C", region, u)
         mh = area * _solar(spec, "H", region, u) if region != 8 else D(0)
-        details.append((keys[0], area, q, mc, mh))
+        details.append((keys[0], area, q, mc, mh, adopted))
     if seen != set(surfaces):
         raise ValueError(f"assessment/input surface mismatch: {sorted(seen.symmetric_difference(surfaces))}")
+    return details
+
+
+def _line_rows(assessment, surfaces, region):
     if any(part["kind"] == "slab" for part in assessment["parts"]) and not any(
         line["kind"] == "perimeter" for line in assessment["lines"]
     ):
@@ -175,9 +178,22 @@ def envelope_performance(input_data, assessment):
         mc = length * _solar(line, "C", region, psi) if bridge else D(0)
         mh = length * _solar(line, "H", region, psi) if bridge and region != 8 else D(0)
         line_details.append((line["name"], D(0), q, mc, mh, adopted_length))
+    return line_details
+
+
+def envelope_performance(input_data, assessment):
+    """実際の surfaces と評価条件から UA, eta_AC, eta_AH と部位別熱損失・日射取得量を返す。"""
+    region = assessment["region"]
+    if type(region) is not int or not 1 <= region <= 8:
+        raise ValueError("region must be an integer from 1 to 8")
+    surfaces = {s["key"]: s for s in input_data["surfaces"]}
+    if len(surfaces) != len(input_data["surfaces"]):
+        raise ValueError("duplicate surface key")
+    details = _surface_rows(assessment, surfaces, region)
+    line_details = _line_rows(assessment, surfaces, region)
     if not details or not (area := sum(row[1] for row in details)):
         raise ValueError("positive envelope area required")
-    rows = [(*row, window_values.get(row[0], {})) for row in details] + line_details
+    rows = details + line_details
     q, mc, mh = (sum(row[i] for row in rows) for i in (2, 3, 4))
     return {
         "UA": float((q / area).quantize(D(".01"), rounding=ROUND_CEILING)),
