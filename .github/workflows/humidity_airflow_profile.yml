@@ -1,0 +1,78 @@
+name: Duct humidity airflow independent audit 500
+on:
+  push:
+    branches: ["validation/airflow-dry-52469985633"]
+    paths: ["scripts/profile_humidity_airflow_500.py", ".github/workflows/humidity_airflow_profile.yml"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  wait:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          for i in $(seq 1 120); do
+            id=$(gh api repos/${{ github.repository }}/actions/runs/52469985633/artifacts --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .id')
+            if [ -n "$id" ]; then break; fi
+            status=$(gh api repos/${{ github.repository }}/actions/runs/52469985633 --jq .status)
+            if [ "$status" = "completed" ]; then exit 1; fi
+            sleep 10
+          done
+          test -n "$id"
+  profile:
+    needs: wait
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        grade: [4, 6]
+        transport: [sensible, enthalpy]
+        control: [humidity_priority]
+        method: [bf, coil_aoaf]
+    env:
+      PYTHONPATH: .:engine
+      PYTHONHASHSEED: 0
+      OMP_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
+      GRADE: ${{ matrix.grade }}
+      TRANSPORT: ${{ matrix.transport }}
+      CONTROL: ${{ matrix.control }}
+      METHOD: ${{ matrix.method }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 52467921861
+          github-token: ${{ github.token }}
+          path: binaries/base
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-release
+          run-id: 52469985633
+          github-token: ${{ github.token }}
+          path: binaries/head
+      - uses: actions/download-artifact@v4
+        with:
+          name: pinned-tokyo-weather
+          run-id: 50784201444
+          github-token: ${{ github.token }}
+          path: .
+      - run: |
+          chmod +x binaries/{base,head}/vtsimnx_solver
+          python -m pip install '.[dev,engine]'
+          python -m scripts.profile_humidity_airflow_500
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profile-${{ matrix.grade }}-${{ matrix.transport }}-${{ matrix.control }}-${{ matrix.method }}
+          path: |
+            summary.json
+            paired.json
