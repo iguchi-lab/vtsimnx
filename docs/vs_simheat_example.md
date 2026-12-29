@@ -201,8 +201,8 @@ power = result.get_series_df("aircon_power")  # W、1時間刻みなら合計/10
 Colab の `127.0.0.1` は Colab 自身を指すので、Colab から到達できる API の URL を設定します。パッケージには `examples/` が含まれないため、リポジトリを取得してから実行します。
 
 ```text
-!pip -q install git+https://github.com/iguchi-lab/vtsimnx.git@v2.7.2
-!git clone -q --branch v2.7.2 https://github.com/iguchi-lab/vtsimnx.git
+!pip -q install git+https://github.com/iguchi-lab/vtsimnx.git@v2.8.0
+!git clone -q --branch v2.8.0 https://github.com/iguchi-lab/vtsimnx.git
 
 import os
 from google.colab import userdata
@@ -212,7 +212,7 @@ os.environ["VTSIMNX_API_URL"] = userdata.get("VTSIMNX_API_URL")
 !python vtsimnx/examples/vs_simheat_sample.py /content/weather.has --run --results results_ac4
 ```
 
-この例は v2.7.2 のコードとパッケージを使います。v2.6.0 とは内部発熱の放射配分と等級4の窓係数が異なります。[年間ベンチマーク](records/simheat_951.md)も参照してください。
+この例は v2.8.0 のコードとパッケージを使います。v2.8.0 では当該時刻の室温で人体の顕熱と潜熱を配分します。従来の24 ℃固定と比較する場合は両方の環境で入力条件をそろえてください。[人体発熱の設定](../engine/docs/occupant_heat.md)を参照してください。v2.6.0 とは内部発熱の放射配分と等級4の窓係数が異なります。[年間ベンチマーク](records/simheat_951.md)も参照してください。
 
 ---
 

@@ -64,7 +64,7 @@ void reopenInterval(HumiditySearchBracket& b, double floor, double requested,
 }
 
 double nextHumiditySetpoint(HumiditySearchBracket& b, double floor, double requested,
-                            double old, double error, bool rebase, bool dryFanTrial, bool dryTarget) {
+                            double old, double error, bool rebase, bool dryFanTrial, bool dryTarget, bool fanDone) {
     using namespace aircon::tol;
     if (rebase) {
         const double span = b.high - b.low;
@@ -93,7 +93,10 @@ double nextHumiditySetpoint(HumiditySearchBracket& b, double floor, double reque
         }
     }
     if (b.errorLow < 0.0 && b.errorHigh > 0.0) {
-        const double fraction = std::clamp(-b.errorLow / (b.errorHigh - b.errorLow), 0.1, 0.9);
+        double fraction = -b.errorLow / (b.errorHigh - b.errorLow);
+        // Fan-only trials solve the return/supply temperature difference.
+        // Keep a safeguarded step for the subsequent coil search.
+        if (fanDone) fraction = std::clamp(fraction, 0.1, 0.9);
         next = b.low + fraction * (b.high - b.low);
     }
     if (error > 0.0 && old - floor < kTempBandK) next = floor;
@@ -142,7 +145,7 @@ bool AirconController::advanceHumidityOvercoolSearch(const std::string& airconKe
     const bool dryFanTrial = !fanDone && aircon::humidity_control::coupledEnabled() &&
         getAirconKeys().size() == 1 && airconHumidityPassthrough(nodeProps);
     const double next = nextHumiditySetpoint(bracket, floor, requested, old, error,
-        timestep_.humiditySearchRebase.erase(airconKey) != 0, dryFanTrial, dryTarget);
+        timestep_.humiditySearchRebase.erase(airconKey) != 0, dryFanTrial, dryTarget, fanDone);
     if (!fanDone && step.humidity_demand &&
         std::abs(next-old) <= aircon::tol::kSetpointK && std::abs(fanOnlyError) <= aircon::tol::kTempSearchK) {
         // Re-evaluate the same temperature with humidity demand before acceptance.
