@@ -974,6 +974,25 @@ void moistDuctFan(SimulationConstants c) {
                   ac.current_pre_temp == set && std::abs(room.current_t-set)<1e-8,
                   std::string("release wet duct limit: ")+(reason?reason:"wrong state"));
         }
+        if (!heating && asymmetric && !density && latent == "rh95" && (x == .004 || x == .020)) {
+            ac.control_mode = AirconControlMode::HumidityPriority;
+            ac.current_pre_temp = set - .1;
+            ac.current_pre_rh = 60.;
+            ac.max_overcooling = 2.;
+            ac.aircon_control_state = AirconControlState::SetpointControlled;
+            check(!eligibleMoistState(thermal) && eligibleMoistState(thermal,false,true),
+                  "humidistat PTX requires an explicitly fixed outer command");
+            check(!eligibleMoistState(thermal,true,true), "humidistat cannot refresh variable fan capacity");
+            reason = nullptr;
+            check(tryPrediction(vent,thermal,c,logs,ptx,&reason,false,nullptr,&humidity),
+                  std::string("fixed humidistat PTX: ")+(reason?reason:"unknown"));
+            check(std::abs(room.current_t-(set-.1))<1e-8 && ac.current_pre_temp==set-.1,
+                  "PTX preserves the outer effective temperature");
+            for (auto e : vent.getGraph().edges())
+                if (vent.getGraph()[e].type=="fan")
+                    check(std::abs(vent.getGraph()[e].q_max/vent.getGraph()[e].q_max_rated-speed)<1e-10,
+                          "PTX preserves the outer fixed fan command");
+        }
         std::cout<<"moist_duct_fan latent="<<latent<<" moist_density="<<density<<" heating="<<heating<<" x="<<x
                  <<" sensible_W="<<sensible<<" total_W="<<total<<" speed="<<speed
                  <<" condensate_kg_s="<<mass*(xi-xo)<<"\n";

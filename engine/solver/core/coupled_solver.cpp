@@ -189,7 +189,8 @@ struct CoupledSystem {
           pi(plan.pi), ti(plan.ti), vertexAtRow(plan.vertexAtRow), full(plan.full) {}
 
     bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants, bool refreshDuctLimit = false) {
-        if (!(constants.timestep > 0) || !eligibleMoistState(net, refreshDuctLimit)) return false;
+        if (!(constants.timestep > 0) ||
+            !eligibleMoistState(net, refreshDuctLimit, constants.moistEnthalpyEnabled)) return false;
         if (constants.ventilationMoistDensity &&
             !ventilation::flow_curve::runtimeTuning().massBalance) return false;
         auto& ctx = net.directTContext();
