@@ -1,8 +1,12 @@
 #pragma once
 
 #include "core/coupled_solver.h"
+#include <array>
 
 namespace coupled_solver::test {
+// Independent two-row fixture. Entries are Rp, Rt, Jpp, Jpt, Jtp, Jtt.
+std::array<double,6> roomLinearization(VentilationNetwork&, ThermalNetwork&,
+                                       const SimulationConstants&, double pressure, double temperature);
 // Exercises the complete assembled residual, including eliminated water and
 // wall rows. Numerical differences are confined to the C++ test build.
 void checkReducedJacobian(VentilationNetwork& vent, ThermalNetwork& thermal,

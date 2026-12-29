@@ -1,5 +1,7 @@
 # PTX 行列
 
+[回路網の枝と縮約PTX・空調ヤコビアン](branch_ptx_jacobian.md) と [独立数値微分による検証記録](../records/branch_ptx_audit.md)（v2.8.2）
+
 [目次](README.md)　|　前：[Gauss–Newton 法と LM 法](02_gauss_newton_lm.md)　|　次：[混合相補性問題](04_complementarity.md)
 
 > **実行教材**　[一室のPTX行列を組み立てて解く](../../tutorials/math_solver/04_ptx.ipynb)で、§1〜5の反復と縮約を数値・グラフで確認できます。

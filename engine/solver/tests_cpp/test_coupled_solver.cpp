@@ -1,6 +1,8 @@
 #include "core/coupling_options.h"
 #include "core/coupled_solver.h"
 #include "core/coupled_newton.h"
+#include "core/people.h"
+#include "core/humidity/material_phase.h"
 #include "reduced_jacobian_check.h"
 #include "aircon/aircon_airflow.h"
 #include "core/coupled_assembly.h"
@@ -70,6 +72,8 @@ EdgeProperties edge(std::string kind, std::string from, std::string to, double h
     e.k_total = 2.;
     return e;
 }
+
+#include "branch_fd_cases.inc"
 
 void volumeDutyDerivatives(SimulationConstants c) {
     // Compare the assembled gradient with the independent scalar control
@@ -516,6 +520,11 @@ void hvac(SimulationConstants c) {
           std::abs(thermal.getNode("SA").current_x-.005)<1e-10,"recovery boundaries");
     check(vent.getNode("SA").current_t == thermal.getNode("SA").current_t,
           "ventilation received updated HRV temperature");
+    // Exercise both auxiliary HRV rows and the RAC setpoint away from gap reversal.
+    const double originalPressure=vent.getNode("R").current_p;
+    vent.getNode("R").current_p=.5;
+    coupled_solver::test::checkReducedJacobian(vent,thermal,c);
+    vent.getNode("R").current_p=originalPressure;
     const double load = ac.required_heat_w;
     const double balance = thermal.getLastThermalMaxBalance();
     // No sequential solve has run. The neutral endpoint must use the
@@ -961,6 +970,11 @@ void moistDuctFan(SimulationConstants c) {
             coupled_solver::test::checkReducedJacobian(vent,thermal,c,true,true,&humidity);
         }
         if (asymmetric && latent == "rh95" && x == .004) {
+            auto dry=c;
+            dry.moistEnthalpyEnabled=dry.ventilationMoistDensity=dry.humidityCalc=false;
+            coupled_solver::test::checkReducedJacobian(vent,thermal,dry,true,false);
+            if (heating) coupled_solver::test::checkReducedJacobian(vent,thermal,dry,true,true);
+            ventilation::flow_curve::applySimulationTuning(c);
             // A previously binding constraint must be able to release when
             // capacity is sufficient again. A fixed fan cannot own this row.
             ac.aircon_control_state = AirconControlState::CapacityLimited;
@@ -1134,6 +1148,8 @@ void moistDirect(SimulationConstants c) {
 
 int main() {
     testReducedNewton();
+    branchSweep();
+    materialSweep();
     humidityDensityDerivatives(SimulationConstants{});
     coupledMoistDensityAnalyticJacobian();
     for (int mode : {0,1,2}) {
@@ -1148,6 +1164,7 @@ int main() {
         c.logVerbosity = 0;
         ventilation::flow_curve::applySimulationTuning(c);
         if (mode == 0) {
+            roomSweep(c);
             moistDirect(c); moistWorkspaceReuse(c);
             moistWallReuse(c); moistDuctFan(c);
             for (const std::string kind : {"gap", "pressure_loss", "simple_opening"}) {

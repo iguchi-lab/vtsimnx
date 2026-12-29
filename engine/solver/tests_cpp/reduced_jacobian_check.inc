@@ -5,6 +5,23 @@
 #include <stdexcept>
 
 namespace coupled_solver::test {
+std::array<double,6> roomLinearization(VentilationNetwork& vent, ThermalNetwork& thermal,
+                                       const SimulationConstants& c, double p, double t) {
+    ventilation::flow_curve::applySimulationTuning(c);
+    const bool wet = c.needsCoupledHumidity();
+    CoupledSystem model(vent, thermal, wet);
+    Result result;
+    if ((wet && (!model.prepareMoist(thermal,c) ||
+                 !model.prepareReducedHumidity(thermal,c,nullptr,nullptr))) ||
+        !model.build(thermal,result,true,nullptr) || model.np!=1 || model.nt!=1 || result.walls!=1)
+        throw std::runtime_error("one-room reduction");
+    Vec y(2);
+    y << p,t;
+    const auto ev=model.evaluate(y,result);
+    if (!std::isfinite(ev.norm())) throw std::runtime_error("one-room residual");
+    return {ev.residual[0],ev.residual[1],ev.jac(0,0),ev.jac(0,1),ev.jac(1,0),ev.jac(1,1)};
+}
+
 // Near air balance a pressure perturbation of only a few nanopa may
 // switch a water row. Fit one slope to symmetric residual samples inside
 // the same branch, avoiding amplification of roundoff in a single pair.
@@ -53,7 +70,8 @@ static void checkState(VentilationNetwork& vent, ThermalNetwork& thermal,
     CoupledSystem model(vent, thermal, wet);
     Result result;
     require(!wet || model.prepareMoist(thermal,c), "Jacobian audit: moist model");
-    require(!wet || model.prepareReducedHumidity(thermal,c,humidity,nullptr),
+    const std::vector<double> prior(thermal.getGraph().vertexCount(),0.);
+    require(!wet || model.prepareReducedHumidity(thermal,c,humidity,c.latentCouplingActive()?&prior:nullptr),
             "Jacobian audit: humidity model");
     require(model.build(thermal,result,true,nullptr), "Jacobian audit: model build");
     require(!duct || model.bindDuct(false,c.humidityCalc), "Jacobian audit: duct model");
@@ -79,12 +97,34 @@ static void checkState(VentilationNetwork& vent, ThermalNetwork& thermal,
     require(std::isfinite(base.norm()), "Jacobian audit: invalid base state");
     const auto mixing = wet ? model.water->mixing : std::vector<unsigned char>{};
     double maxError = 0.;
+    double fixedError = 0.;
     int oneSided = 0, fitted = 0;
     for (Eigen::Index j=0; j<y.size(); ++j) {
         // Pressure (Pa), temperature (K), load (W), and fan ratio have
         // different scales. Reduce the step if it crosses a water-row switch.
         double h = duct && j==model.np+model.nt ? 1e-3 :
                    duct && j==model.np+model.nt+1 ? 1e-6 : 1e-5;
+        // Additional centered check on displaced states. Fix the stencil
+        // before reading J. Never choose a direction by its agreement with J.
+        if (shifted) {
+            Vec hi=y,lo=y;
+            hi[j]+=h;
+            lo[j]-=h;
+            const auto high=model.evaluate(hi,result);
+            require(std::isfinite(high.norm()) && (!wet || model.water->mixing==mixing), "upper FD state");
+            const auto low=model.evaluate(lo,result);
+            require(std::isfinite(low.norm()) && (!wet || model.water->mixing==mixing), "lower FD state");
+            const Vec fd=(high.residual-low.residual)/(hi[j]-lo[j]);
+            for (Eigen::Index i=0; i<y.size(); ++i) {
+                const double a=base.jac(i,j), b=fd[i];
+                const double err=std::abs(a-b)/(1.+std::abs(a)+std::abs(b));
+                if (!(err<=2e-5))
+                    std::cerr<<"FD_OUTLIER i="<<i<<" j="<<j<<" size="<<y.size()<<" analytic="<<a
+                             <<" centered="<<b<<" norm="<<err<<" h="<<h<<"\n";
+                require(err<=2e-5,"fixed centered Jacobian mismatch");
+                fixedError=std::max(fixedError,err);
+            }
+        }
         double best = INFINITY;
         bool bestOneSided = false;
         const auto deviation = [&](const Vec& diff) {
@@ -136,7 +176,7 @@ static void checkState(VentilationNetwork& vent, ThermalNetwork& thermal,
     std::cout<<(shifted ? "reduced_jacobian" : "restored_jacobian")
              <<" fitted="<<fitted<<" wet="<<wet<<" duct="<<duct<<" limited="<<limited
              <<" columns="<<y.size()<<" walls="<<result.walls
-             <<" one_sided="<<oneSided<<" max_normalized_error="<<maxError<<"\n";
+             <<" fixed_error="<<fixedError<<" one_sided="<<oneSided<<" max_normalized_error="<<maxError<<"\n";
 }
 
 void checkReducedJacobian(VentilationNetwork& vent, ThermalNetwork& thermal,
