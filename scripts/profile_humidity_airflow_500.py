@@ -110,17 +110,31 @@ for label,exe in [("base",Path("binaries/base/vtsimnx_solver").resolve())]+([("h
         flow = column("vent_flow_rate", edge)
         mass = column("vent_mass_flow_rate", edge)
         q = q_s + q_l
-        coil = abs(mass) * abs(h(key)-h(inlet))
+        tin,tout = column("thermal_temperature",inlet),column("thermal_temperature",key)
+        xin,xout = column("humidity_x",inlet),column("humidity_x",key)
+        sensible_signed = abs(mass)*1006*(tin-tout)
+        enthalpy_signed = abs(mass)*(h(inlet)-h(key))
+        # The sensible-transport duct reports dry-air sensible and
+        # temperature-dependent latent duty; enthalpy mode reports total
+        # enthalpy difference. Keep both audits and the signed reverse duty.
+        if model["simulation"]["coupling"]["moist_enthalpy_enabled"]:
+            coil = np.maximum(0,enthalpy_signed)
+        else:
+            coil = np.maximum(0,sensible_signed)+abs(mass)*np.maximum(0,xin-xout)*(2500800-2366.8*tout)
         op = column("aircon_operating_mode", key)
         power = column("aircon_power", key)
         cop = column("aircon_cop", key)
         room_t = column("thermal_temperature", unit.get("set_node", "LD"))
         cooling = unit["ac_spec"]["Q"]["cooling"]
         q_max = 1000*next(cooling[k] for k in ("max","rtd","mid") if k in cooling)
-        fan_power = 1000*unit["ac_spec"]["P_fan"]["cooling"]["rtd"]*abs(flow)/unit["ac_spec"]["V_inner"]["cooling"]["dsgn"]
+        fan_power = 1000*unit["ac_spec"]["P_fan"]["cooling"]["rtd"]*(abs(mass)/1.2)/unit["ac_spec"]["V_inner"]["cooling"]["dsgn"]
         fan_only = (op==2)&(cop==0)&(power>0)
         active = op==2
-        check = {"coil_balance_W": float(abs(coil-q)[q>0].max(initial=0)),
+        check = {"coil_balance_W": float(abs(coil-q)[op==2].max(initial=0)),
+                 "enthalpy_difference_W": float(abs(abs(enthalpy_signed)-q)[q>0].max(initial=0)),
+                 "reverse_sensible_W": float(np.maximum(0,-sensible_signed)[active].max(initial=0)),
+                 "reverse_enthalpy_W": float(np.maximum(0,-enthalpy_signed)[active].max(initial=0)),
+                 "reverse_sensible_h": int((active & (sensible_signed< -0.01)).sum()),
                  "above_max_1mW": int((q>q_max+0.001).sum()),
                  "air_above_max_30mW": int((active & (coil>q_max+0.03)).sum()),
                  "off_load_W": float(q[op==0].max(initial=0)),
@@ -132,6 +146,11 @@ for label,exe in [("base",Path("binaries/base/vtsimnx_solver").resolve())]+([("h
                  "fan_only_max_latent_W": float(q_l[fan_only].max(initial=0)),
                  "fan_only_max_dT_K": float(abs(column("thermal_temperature",key)-column("thermal_temperature",inlet))[fan_only].max(initial=0)),
                  "fan_only_power_error_W": float(abs(power-fan_power)[fan_only].max(initial=0))}
+        # Largest reverse-load examples distinguish genuine heating in
+        # cooling mode from a mistaken unsigned audit or zero flow.
+        for i in np.argsort(np.where(active,np.maximum(0,-sensible_signed),0))[-3:][::-1]:
+            if sensible_signed[i] >= -0.01: continue
+            print("REVERSE_DUTY",label,json.dumps({"step":int(i+1),"T_in":float(tin[i]),"T_out":float(tout[i]),"x_in":float(xin[i]),"x_out":float(xout[i]),"mass":float(mass[i]),"Qs":float(q_s[i]),"Ql":float(q_l[i]),"power":float(power[i]),"cop":float(cop[i]),"room":float(room_t[i]),"mode":float(op[i])}),flush=True)
         row["physical_check"] = check
         print("PHYSICAL_CHECK",label,json.dumps(check),flush=True)
         from scripts.audit_standard_rooms import audit
