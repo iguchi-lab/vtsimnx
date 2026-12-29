@@ -215,3 +215,28 @@ def test_humidity_priority_can_meet_demand_by_dry_return_air_without_heating(ret
     assert max(s("aircon_reheat", "AC")) == 0
     assert min(s("aircon_power", "AC")) > 1.0  # Intentional fan-only operation.
     assert max(s("aircon_cop", "AC")) == 0.0  # No compressor on the dry-mixing root.
+
+
+@pytest.mark.parametrize("moist", [False, True])
+@pytest.mark.parametrize("return_t,fan_only", [(24.8, True), (27.0, False)])
+def test_temperature_started_humidistat_resolves_cold_return_or_real_cooling(moist, return_t, fan_only):
+    # The off room is warmer than the target, but the duct's remote return
+    # can be colder than it. Neither an ON/OFF cycle nor fictitious coil
+    # heating is a valid solution. A warm return must still use the compressor.
+    raw = _remote_return_humidity_case([return_t] * 3, [0.009] * 3)
+    raw["nodes"][0].update(t=26.3, x=[0.009] * 3)
+    raw["nodes"][1]["x"] = 0.009
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = moist
+    s = run(raw)
+    assert min(s("thermal_temperature", "room")) >= 24.0 - 0.001
+    assert max(s("thermal_temperature", "room")) <= 26.001
+    assert max(s("aircon_room_rh", "AC")) < 60.0
+    assert max(s("aircon_latent_heat", "AC")) == 0.0
+    assert max(s("aircon_reheat", "AC")) == 0.0
+    assert min(s("aircon_power", "AC")) > 1.0
+    if fan_only:
+        assert max(s("aircon_sensible_heat", "AC")) < 1.0
+        assert max(s("aircon_cop", "AC")) == 0.0
+    else:
+        assert min(s("aircon_sensible_heat", "AC")) > 1.0
+        assert min(s("aircon_cop", "AC")) > 0.0
