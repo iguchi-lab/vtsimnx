@@ -98,8 +98,8 @@ def test_fan_only_approach(method, tmp_path, monkeypatch):
         power = np.asarray(read_series(art, out, "aircon_power", "AC"))
         cop = np.asarray(read_series(art, out, "aircon_cop", "AC"))
         fan_only = (mode == 2) & (flow > 1e-5) & (qs + ql <= 1e-9)
-        if method in ("bf", "coil_aoaf"):
-            assert fan_only.any(), "regression must exercise powered circulation with zero coil heat"
+        # Once the room dries, no circulation is needed to meet the setpoints.
+        np.testing.assert_array_equal(power[300:360], 0.)
         spec = raw["aircon"][0]["ac_spec"]
         expected_fan_w = 1000 * spec["P_fan"]["cooling"]["rtd"] * flow / spec["V_inner"]["cooling"]["dsgn"]
         np.testing.assert_allclose(power[fan_only], expected_fan_w[fan_only], atol=1e-4, rtol=0.)
@@ -110,3 +110,21 @@ def test_fan_only_approach(method, tmp_path, monkeypatch):
             ("aircon_power", "AC"), ("aircon_latent_heat", "AC"), ("vent_flow_rate", "return->AC"))])
     np.testing.assert_array_equal(results[0], results[1])
     assert counts[1] < counts[0]
+
+
+@pytest.mark.parametrize("method", ["rh95", "bf", "coil_aoaf"])
+def test_required_dry_circulation_power(method):
+    from tests_py.test_control_consistency import _remote_return_humidity_case, run
+
+    raw = _remote_return_humidity_case([24.6] * 3, [0.009] * 3)
+    spec = raw["aircon"][0]["ac_spec"]
+    raw["simulation"]["ventilation_balance"] = "volume"
+    spec.update(latent_method=method, bf=0.1, bf_flow_correction=True)
+    s = run(raw)
+    flow = s("vent_flow_rate", "return->AC")
+    assert np.all(flow > 1e-5)
+    assert np.all(s("aircon_operating_mode", "AC") == 2)
+    assert np.all(s("aircon_sensible_heat", "AC") + s("aircon_latent_heat", "AC") <= 1e-9)
+    expected = 1000 * spec["P_fan"]["cooling"]["rtd"] * flow / spec["V_inner"]["cooling"]["dsgn"]
+    np.testing.assert_allclose(s("aircon_power", "AC"), expected, atol=1e-4, rtol=0.)
+    np.testing.assert_array_equal(s("aircon_cop", "AC"), 0.)
