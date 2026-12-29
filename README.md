@@ -41,7 +41,7 @@ python -c 'import json; r=json.load(open("result.json"))["result"]; print(r["sta
 
 ## バージョンと再現性
 
-安定版は [v2.8.1](docs/releases/v2.8.1.md) です。[リリース一覧](https://github.com/iguchi-lab/vtsimnx/releases) と [mainの未リリース変更](docs/releases/unreleased.md) を区別してください。このREADMEはmain向けです。研究条件の比較では `git rev-parse HEAD`、ソルバのビルド情報、気象・入力・設定を保存し、同じ版で計算します。
+安定版は [v2.8.2](docs/releases/v2.8.2.md) です。[リリース一覧](https://github.com/iguchi-lab/vtsimnx/releases) と [mainの未リリース変更](docs/releases/unreleased.md) を区別してください。このREADMEはmain向けです。研究条件の比較では `git rev-parse HEAD`、ソルバのビルド情報、気象・入力・設定を保存し、同じ版で計算します。
 
 [現行の物理モデルと数値解法](docs/calculation_guide.md) ・ [単位](docs/units.md) ・ [公開API](docs/public_api.md) ・ [版管理](docs/release_policy.md) ・ [v2.0.0への移行](docs/releases/v2.0.0.md#移行の注意)
 
