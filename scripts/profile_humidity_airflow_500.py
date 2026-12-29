@@ -75,8 +75,8 @@ for label,exe in [("base",Path("binaries/base/vtsimnx_solver").resolve())]+([("h
                 for lp in [p for p in folder.rglob("*.log") if p.is_file()]:
                     lines=lp.read_text(errors="replace").splitlines()
                     print("TRACE",lp, "\n".join(lines[-35:])[-7000:])
-                    print("LAST ONOFF", "\n".join(l for l in lines if "humidistat:" in l)[-10000:])
-                    print("LAST CONTROL", "\n".join(l for l in lines if any(k in l for k in ("humidity search:", "airflow candidate", "latent_boundary", "時刻", "ステップ")))[-10000:])
+                    for line in [l for l in lines if "humidistat:" in l][-12:]: print("LAST ONOFF", line)
+                    for line in [l for l in lines if any(k in l for k in ("humidity search:", "airflow candidate", "latent_boundary", "時刻", "ステップ"))][-15:]: print("LAST CONTROL", line)
             results.append({"label":label,"profile":prof,"error":meta.get("error"),"seconds":elapsed,"accepted_steps":written})
             Path("summary.json").write_text(json.dumps(results,indent=2))
             break
@@ -113,7 +113,7 @@ for label,exe in [("base",Path("binaries/base/vtsimnx_solver").resolve())]+([("h
             row.update(counts=dict(count),cost_ms=dict(cost),candidate_histogram=dict(collections.Counter(step_trials.get(i,0) for i in range(1,n+1))))
         results.append(row)
         Path("summary.json").write_text(json.dumps(results,indent=2))
-        print(json.dumps(row),flush=True)
+        print("CASE_SUMMARY",json.dumps({k:v for k,v in row.items() if k!="series"}),flush=True)
 
 a,b=[next((r for r in results if r["label"]==k and not r["profile"]),{}) for k in ("base","head")]
 if "series" in a and "series" in b:
