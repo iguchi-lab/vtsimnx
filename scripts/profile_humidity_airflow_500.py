@@ -71,6 +71,7 @@ for label,exe in [("base",Path("binaries/base/vtsimnx_solver").resolve())]+([("h
                 for lp in [p for p in folder.rglob("*.log") if p.is_file()]:
                     lines=lp.read_text(errors="replace").splitlines()
                     print("TRACE",lp, "\n".join(lines[-35:])[-7000:])
+                    print("LAST CONTROL", "\n".join(l for l in lines if any(k in l for k in ("humidistat:", "humidity search:", "airflow candidate", "latent_boundary", "時刻", "ステップ")))[-14000:])
             results.append({"label":label,"profile":prof,"error":meta.get("error"),"seconds":elapsed})
             Path("summary.json").write_text(json.dumps(results,indent=2))
             break
@@ -116,7 +117,7 @@ if "series" in a and "series" in b:
     roots=[Path(f"run-{k}-0")/m["artifact_dir"] for k,m in zip(("base","head"),metas)]
     assert set(a["series"])==set(b["series"])
     for name in a["series"]:
-        aa,bb=[np.memmap(root/name,"<f4","r").astype(float) for root in roots]
+        aa,bb=[np.fromfile(root/name,"<f4").astype(float) for root in roots]
         assert aa.shape==bb.shape and np.array_equal(np.isfinite(aa),np.isfinite(bb))
         finite=np.isfinite(aa)
         diffs[name]={"equal":a["series"][name]==b["series"][name],"max_abs":float(np.max(np.abs(aa[finite]-bb[finite]),initial=0))}

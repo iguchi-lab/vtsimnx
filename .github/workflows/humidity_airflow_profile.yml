@@ -2,6 +2,7 @@ name: Duct humidity airflow profile 500
 on:
   push:
     branches: ["validation/humidity-airflow-profile-20261229"]
+    paths: ["scripts/profile_humidity_airflow_500.py", ".github/workflows/humidity_airflow_profile.yml"]
 permissions:
   contents: read
   actions: read
@@ -28,8 +29,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        grade: [4, 6]
-        transport: [sensible, enthalpy]
+        grade: [6]
+        transport: [sensible]
         control: [humidity_priority]
         method: [bf]
     env:

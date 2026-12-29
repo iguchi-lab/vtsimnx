@@ -2,6 +2,7 @@ name: Tokyo 32 paired - wind and humidistat 988
 on:
   push:
     branches: ["validation/humidity-airflow-profile-20261229"]
+    paths: ["scripts/paired_883_standard.py", "scripts/paired_883_physical.py"]
 permissions:
   contents: read
   actions: read
