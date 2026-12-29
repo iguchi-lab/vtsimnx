@@ -1,3 +1,4 @@
+#include "core/people.h"
 #include "core/thermal/thermal_direct_internal.h"
 #include "aircon/aircon_airflow.h"
 #include "aircon/aircon_network_utils.h"
@@ -183,6 +184,11 @@ std::pair<double, double> summarizeBalances(const Graph& graph, const TopologyCa
     return {maxB, rmseB};
 }
 
+void addOccupantSlopes(const Graph& graph, std::vector<double>& heatBalance) {
+    for(const auto& a:people::state.occupants) if(a.slope)
+        for(auto [v,w]:a.weights)heatBalance[v]-=w*a.slope*graph[a.room].current_t;
+}
+
 } // namespace
 
 void postprocessAndReport(ThermalNetwork& network,
@@ -204,6 +210,7 @@ void postprocessAndReport(ThermalNetwork& network,
     std::vector<double> heatBalance(curV, 0.0);
     accumulateEdgeBalances(graph, topo, curV, storeBreakdown, balancePlan, heatBalance);
     addNodeSources(graph, topo, curV, heatBalance);
+    addOccupantSlopes(graph,heatBalance);
     updateAirconLoads(network, graph, topo, storeBreakdown, heatBalance);
 
     const auto [maxB, rmseB] = summarizeBalances(graph, topo, heatBalance, acceptance);

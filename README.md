@@ -150,3 +150,7 @@ C++ のコンパイル結果は ccache で次回の実行に引き継ぎます�
 - 運用利用前の入力条件・仮定・出力結果の妥当性確認は利用者の責任で実施してください。
 
 住宅の外皮性能（UA・ηAC・ηAH）の入力例と計算条件は[外皮性能の計算](docs/envelope_rating.md)にまとめています。
+
+### 標準住宅の人体発熱
+
+標準住宅では `**house.internal_gains()` で当該時刻の室温から顕熱・潜熱を決めます。24 ℃固定の比較には `**house.internal_gains(fixed=True)` を使います。[入力例と物理式](engine/docs/occupant_heat.md)を参照してください。

@@ -132,6 +132,8 @@ def _validate_sections_core(
         "ventilation_branches": ventilation_config,
         "thermal_branches": thermal_config,
     }
+    if config.get("occupants"):
+        output_json["occupants"] = config["occupants"]
     return convert_to_json_compatible(output_json), all_warnings, all_warning_details
 
 

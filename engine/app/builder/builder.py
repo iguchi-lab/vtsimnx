@@ -10,7 +10,7 @@ from .logger import get_logger
 from .parsers import parse_all
 from .utils import fast_deepcopy
 from .surfaces import process_surfaces
-from .heat_sources import build_heat_generation_branches
+from .heat_sources import build_heat_generation_branches, build_occupants
 from .moisture import build_humidity_generation_vents
 from .aircon import process_aircons
 from .heat_recovery_vent import parse_heat_recovery_vents, process_heat_recovery_vents
@@ -128,6 +128,8 @@ def _build_output_json(raw: dict[str, Any], *, options: BuildOptions) -> dict[st
     else:
         logger.info("湿気容量の処理をスキップします。")
 
+    occupants = build_occupants(raw, node_config, surface_config if options.add_surface else [],
+                                int(sim_config["index"]["length"]))
     logger.info("計算フラグの自動設定を開始します")
     for flag in ("p", "t", "x", "c"):
         has_flag = any(
@@ -143,6 +145,7 @@ def _build_output_json(raw: dict[str, Any], *, options: BuildOptions) -> dict[st
         "thermal_branches": thermal_config,
         "aircon": aircon_config,
         "heat_recovery_vent": hrv_config,
+        "occupants": occupants,
     }
 
 

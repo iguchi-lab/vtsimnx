@@ -1,3 +1,4 @@
+#include "core/people.h"
 #pragma once
 
 #include "core/thermal/thermal_direct_internal.h"
@@ -55,7 +56,7 @@ struct CoupledAssembly {
     // Reduced PTX only. Wall rows hold conduction alone, so their matrix and
     // factor survive while every heat edge is unchanged. Rows touching air
     // carry the current humidity and are assembled on each trial.
-    std::shared_ptr<CoupledWallCache> wetWalls;
+    std::shared_ptr<CoupledWallCache> wallFactor;
 
     void indexTemperatureRows(const Graph& tg, const Graph& vg, const std::vector<bool>& touchesVent) {
         row.assign(tg.vertexCount(), -1);

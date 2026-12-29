@@ -124,6 +124,7 @@ inline Vertex balanceVertex(const Graph& graph, const TopologyCache& topo, Verte
 // これらの行の係数は枝の enable だけで決まるので、enable が同じ間は A をそのまま残し、
 // 右辺だけを通常の組立と同じ順序で計算し直す（結果はビット単位で一致する）。
 struct ConstantRowPlan {
+    std::vector<double> sourceBase;
     ThermalRhsPlan rhs;
     bool valid = false;
     std::uint64_t enableSig = 0;

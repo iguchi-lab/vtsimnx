@@ -22,7 +22,7 @@ struct WallReduction {
     Vec load;
     std::shared_ptr<ThermalSolverLinearDirect::detail::CoupledWallCache> cache;
 
-    bool eliminateWalls(ThermalNetwork& net, Assembly& plan, bool wet, Result& result) {
+    bool eliminateWalls(ThermalNetwork& net, Assembly& plan, Result& result) {
         auto& full = plan.full;
         const int nt = plan.nt;
         if (plan.wallCount() == 0) {
@@ -36,7 +36,10 @@ struct WallReduction {
         auto& saved = net.directTContext().dryWallCache;
         // Check both W and B exactly. Changes to sources and fixed temperatures
         // affect only the RHS, which reduce() reads on every prediction.
-        if (saved && wet && result.reusedAssembly && plan.wetWalls == saved) {
+        // A verified assembly hit retains W. Occupancy changes only the
+        // room columns of B, refreshed by ThermalSchur::reduce.
+        if (saved && result.reusedAssembly && plan.wallFactor == saved &&
+            saved->revision == net.getTopologyRevision()) {
             result.reusedWallFactor = true;
         } else if (saved && saved->rooms == nt && saved->revision == net.getTopologyRevision() &&
             std::equal(full.A.begin()+nt, full.A.end(), saved->values.begin(), saved->values.end()) &&
@@ -46,6 +49,7 @@ struct WallReduction {
         } else {
             auto fresh = std::make_shared<ThermalSolverLinearDirect::detail::CoupledWallCache>();
             if (!fresh->schur.prepare(full, [&](int i) { return i >= nt; })) return false;
+            fresh->schur.bindSources(plan.row,1.);
             fresh->rooms = nt;
             fresh->revision = net.getTopologyRevision();
             fresh->values.assign(full.A.begin()+nt,full.A.end());
@@ -53,7 +57,7 @@ struct WallReduction {
             saved = std::move(fresh);
         }
         cache = saved;
-        if (wet) plan.wetWalls = saved;
+        plan.wallFactor = saved;
         return cache->schur.reduce(full,&conductance,load);
     }
 

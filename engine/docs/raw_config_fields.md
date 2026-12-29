@@ -20,6 +20,7 @@
 | `surfaces` | [surfaces[]](#surfacemodel)[] |  |  |  |  | 壁・床・天井・ガラス等。builder が層ノードと熱枝へ展開 |
 | `aircon` | [aircon[]](#airconmodel)[] |  |  |  |  | 空調設定。builder が空調ノードと吸込・吹出枝へ展開 |
 | `heat_recovery_vent` | [heat_recovery_vent[]](#heatrecoveryventmodel)[] |  |  |  |  | 熱交換換気。builder が4ポートの枝へ展開 |
+| `occupants` | [OccupantModel](#occupantmodel)[] |  |  |  |  |  |
 | `heat_source` | [heat_source[]](#heatsourcemodel)[] |  |  |  |  | 発熱（人体・機器等の顕熱）。builder が thermal_branches の heat_generation に変換。heat_sources も可 |
 | `humidity_source` | [humidity_source[]](#humiditysourcemodel)[] |  |  |  |  | 発湿源。builder が ventilation_branches の humidity_generation に変換。humidity_sources も可 |
 | `series` | object |  |  |  |  | 名前を付けて共有する時系列。時系列を書ける場所に `{"$series": "名前"}` と書くと、その配列に置き換える |
@@ -258,6 +259,22 @@
 | `k_total` | number |  |  |  |  |  |
 | `supply` | [heat_recovery_vent[].supply / exhaust](#heatrecoveryfanmodel) |  |  |  |  |  |
 | `exhaust` | [heat_recovery_vent[].supply / exhaust](#heatrecoveryfanmodel) |  |  |  |  |  |
+
+<a id="occupantmodel"></a>
+
+## OccupantModel
+
+Temperature-dependent human heat source. Count includes fractional occupancy.
+
+| キー | 型 | 必須 | 既定 | 制約 | 単位 | 説明 |
+|---|---|---|---|---|---|---|
+| `room` | string | ✓ |  |  |  |  |
+| `count` | number \| number[] | ✓ |  |  |  |  |
+| `total_W` | number |  | `106.0` | ≥ 0 |  |  |
+| `sensible_W` | number |  | `62.0` | ≥ 0 |  |  |
+| `reference_C` | number |  | `24.0` |  |  |  |
+| `slope_W_K` | number |  | `3.6` | ≥ 0 |  |  |
+| `radiation` | number |  | `0.5` | ≥ 0, ≤ 1 |  |  |
 
 <a id="heatsourcemodel"></a>
 

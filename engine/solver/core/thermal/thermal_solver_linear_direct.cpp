@@ -662,6 +662,7 @@ void prepareWallFactor(const Graph& graph, DirectTSolverContext& ctx) {
             return ctx.system.constantRows.isConstant[i] &&
                    graph[v].getTypeCode() == VertexProperties::TypeCode::Layer;
         });
+        ctx.schur->bindSources(ctx.topology.vertexToParameterIndex,-1.);
     }
 }
 

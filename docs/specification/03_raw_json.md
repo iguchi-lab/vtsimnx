@@ -19,6 +19,7 @@
 | aircon | array | 未指定は空調機の展開なし |
 | heat_recovery_vent | 設備入力 | 専用パーサで読み込む |
 | heat_source / heat_sources | 発熱源入力 | 前者を優先して読む |
+| occupants | [人体発熱](../../engine/docs/occupant_heat.md) | 室ごとに room、人数 count（スカラー又は時系列）、任意の放射率 radiation 等を指定する。固定熱源・発湿源との重複を避ける |
 | humidity_source / humidity_sources | 発湿源入力 | 前者を優先して読む |
 | builder | object | 展開オプション。第四章参照 |
 | series | object | 名前を付けて共有する時系列（§6.1） |

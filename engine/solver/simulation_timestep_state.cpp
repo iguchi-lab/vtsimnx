@@ -1,3 +1,7 @@
+#include "core/humidity/humidity_coupling.h"
+#include "network/humidity_network.h"
+#include <ctime>
+#include "core/people.h"
 #include "core/coupling_options.h"
 #include "simulation_data_profile.h"
 #include "simulation_timestep_state.h"
@@ -230,6 +234,7 @@ void advanceTimestep(TimestepStateUpdater& state,
         TimestepSolveMetrics stepMetrics;
         Context ctx{ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
                     airconController, constants, logs, timings, stepMeta, &stepMetrics, timestepIndex};
+        const people::StepScope sources(thermalNetwork.getGraph(), timestepIndex);
         const auto selection = selectAutomaticTrial(ctx, state.selector);
         try {
             detail::solveIntoScratch(ctx, state.resultScratch);

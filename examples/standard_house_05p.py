@@ -127,8 +127,7 @@ def build_input_data(weather_file: Path, *, gap_scale=1) -> dict:
             "log": {"verbosity": 0},
         },
         "nodes": nodes, "surfaces": surfaces,
-        "heat_source": house.heat_source["default"],
-        "humidity_source": house.humidity_source["default"],
+        **house.internal_gains(),
         "aircon": house.central_aircon(),
         "ventilation_branches": branches, "heat_recovery_vent": units,
     })

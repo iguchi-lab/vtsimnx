@@ -12,6 +12,7 @@
 | パス | 内容・単位 | 初期化上の役割 |
 |---|---|---|
 | simulation.index | start、end、timestep [s]、length | 計算期間 |
+| occupants[] | room、count 配列、total_W、sensible_W、reference_C、slope_W_K、weights | 受熱先の重みは室を含み総和 1。室温に対する係数を時刻ごとに初期化する |
 | simulation.tolerance | ventilation、thermal、convergence、用途別値 | 停止及び物理収支の判定 |
 | simulation.calc_flag | p、t、x、c | 物理分野の実行選択 |
 | nodes | 展開済みノード | 固定状態・未知状態・機器状態 |

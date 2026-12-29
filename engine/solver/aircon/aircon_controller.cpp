@@ -344,6 +344,19 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
 }
 
 namespace {
+// Latent removal can mask reversed sensible duty in the enthalpy balance.
+// Re-solve OFF subject to the ordinary duration and restart guards.
+void guardDirectCoolingDirection(const VertexProperties& unit, double roomT,
+                                 bool moist, AirconControlResult& result) {
+    if (moist && result.on && unit.on && unit.current_mode == AirconRequestedMode::Cooling &&
+        aircon::capacity::directRoomTemperatureControl(unit) &&
+        unit.current_t > roomT + aircon::tol::kTempBandK) {
+        result.on = false;
+        result.stateChanged = true;
+        result.logMessage += " (reverse sensible duty: trial OFF)";
+    }
+}
+
 // Duration is measured from the accepted start of the timestep. Neither a
 // provisional fan trial nor an intermediate on/off change restarts the clock.
 void guardDuration(const VertexProperties& unit, const aircon::onoff::OnOffTimingLimits& timing,
@@ -487,6 +500,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
                 applyHumidistatOnOffOverride(thermalNetwork, airconKey, nodeProps, result,
                                              currentTemp, targetTemp, configuredFloorK, flowRates, overcool, minimum);
             }
+            guardDirectCoolingDirection(nodeProps, currentTemp, moistEnthalpyEnabled_, result);
             guardDuration(nodeProps, onOffTiming, warm_, result);
         }
 

@@ -81,6 +81,20 @@ def audit(model, result):
             water[a] -= flux[key]
         if z in water:
             water[z] += flux[key] + np.asarray(b.get("humidity_generation", 0)) * b.get("enable", True)
+    if model.get("occupants"):
+        if __package__:
+            from .audit_standard_rooms import occupant_gains
+        else:
+            from audit_standard_rooms import occupant_gains
+        air = series("thermal.temperature")
+        moist = model["simulation"].get("coupling", {}).get("moist_enthalpy_enabled", False)
+        for person in model["occupants"]:
+            sensible, _, generation = occupant_gains(person, air, moist)
+            if person["room"] in water:
+                water[person["room"]] += generation
+            for surface, weight in person["weights"].items():
+                if surface in surface_heat:
+                    surface_heat[surface] += weight * sensible
     for a, balance in water.items():
         mass = nodes[a].get("moisture_capacity", 0) or 1.2 * nodes[a]["v"]
         balance[1:] -= mass * np.diff(x[a].astype(float)) / dt

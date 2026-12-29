@@ -1,3 +1,4 @@
+#include "core/people.h"
 #include "network/humidity_network.h"
 #include "hrv/hrv_controller.h"
 #include "network/ventilation_network.h"
@@ -129,6 +130,11 @@ void HumidityNetwork::buildStepTerms(ConstNodeStateView state, const Ventilation
     if (dryRecovery) hrv::addDryHumidityRows(state.graph, vent, nodeKeyToVertex, terms);
 }
 
+static void addOccupantWater(const Graph& tGraph,HumidityNetworkTerms& terms) {
+    for(const auto& a:people::state.occupants) if(a.n)
+        terms.genByVertex[a.room]+=people::water(a,tGraph[a.room].current_t);
+}
+
 void HumidityNetwork::collectGenerationAndRefreshNodes(const Graph& tGraph, const Graph& vGraph,
                                                        HumidityNetworkTerms& terms) const {
     const auto& tKeyToV = nodeKeyToVertex;
@@ -154,6 +160,7 @@ void HumidityNetwork::collectGenerationAndRefreshNodes(const Graph& tGraph, cons
         terms.genByVertex[itT->second] += g;
     }
 
+    addOccupantWater(tGraph,terms);
     if (rebuild) rebuildMoistureNodes(tGraph, vGraph);
 }
 

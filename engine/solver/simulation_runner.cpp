@@ -1,3 +1,4 @@
+#include "core/people.h"
 #include "core/coupling_options.h"
 #include "simulation_data_profile.h"
 #include "simulation_runner.h"
@@ -663,7 +664,7 @@ static AttemptResult solveSelectedModes(simulation::Context& ctx, TimestepResult
     });
     if (!ordinaryHeating && !canRetryOppositeOutlet) return run(std::nullopt);
 
-    if (bandControl.choices.empty()) start.capture(ctx);
+
     const auto& bands = aircon::onoff::kHeatingRestartBandsK;
     const auto bandCount = ordinaryHeating ? bands.size() : 1;
     simulation::TimestepDiagnostics retries;
@@ -762,23 +763,18 @@ static AttemptResult solveSelectedModes(simulation::Context& ctx, TimestepResult
     }
 }
 
-void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResult& timestepResultOut) {
-    const auto& constants = ctx.constants;
-    auto& thermalNetwork = ctx.thermal;
-    auto* metrics = ctx.metrics;
-    metrics->offOutletRetryAccepted = 0;
-    metrics->offOutletRetryRejected = 0;
-    TimestepAttemptStart start(ctx.aircon.attemptStateBuffer());
-    AutoBandControl band(ctx);
+static void solveWithBand(simulation::Context& ctx, TimestepResult& timestepResultOut,
+                          TimestepAttemptStart& start, AutoBandControl band) {
+    const auto& constants=ctx.constants;
+    auto& thermalNetwork=ctx.thermal;
+    auto* metrics=ctx.metrics;
     if (band.choices.empty()) {
-        solveSelectedModes(ctx, timestepResultOut, start, band);
+        solveSelectedModes(ctx,timestepResultOut,start,band);
         return;
     }
-
     // No mandatory all-OFF prediction. A converged first candidate is
     // directly committed. Rejected boundary choices restore the original
     // timestep state, never an already committed temperature or humidity.
-    start.capture(ctx);
     const auto selection = ctx.automatic;
     // AUTO retries discard the solver selection too. Within one selected
     // mode the heating restart bands retain failed solver history.
@@ -823,4 +819,27 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
     if (failedOn) throw *failedOn;
     throw simulation::Error(simulation::ErrorCode::AirconMaxIterations,
                             "AUTO temperature band did not converge");
+}
+
+void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResult& timestepResultOut) {
+    auto& thermalNetwork = ctx.thermal;
+    auto* metrics = ctx.metrics;
+    metrics->offOutletRetryAccepted = 0;
+    metrics->offOutletRetryRejected = 0;
+    TimestepAttemptStart start(ctx.aircon.attemptStateBuffer());
+    AutoBandControl band(ctx);
+    start.capture(ctx);
+    const auto selection=ctx.automatic;
+    auto& graph=thermalNetwork.getGraph();
+    for(int pass=0;pass<10;++pass) {
+        solveWithBand(ctx,timestepResultOut,start,band);
+        if (people::consistent(graph)) return;
+        const auto temperatures = people::roomTemperatures(graph);
+        start.restore(ctx,ThermalChange::AirconValues);
+        ctx.automatic=selection;
+        people::reselect(graph, temperatures);
+        // AUTO and equipment retries must restore the newly selected source branch.
+        start.capture(ctx);
+    }
+    throw std::runtime_error("occupant active set did not converge");
 }

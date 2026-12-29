@@ -1,3 +1,4 @@
+#include "core/people.h"
 #include "core/thermal/thermal_direct_internal.h"
 #include "core/thermal/thermal_edge_physics.h"
 
@@ -109,6 +110,7 @@ CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const
                 s.humidityXSig, thermal_edge_physics::humidityXnAt(topo.moist, graph, airV));
         }
     }
+    if(people::state.signature) s.flowSig=fnv1a64_update(s.flowSig,people::state.signature);
     return s;
 }
 

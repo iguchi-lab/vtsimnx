@@ -1,3 +1,4 @@
+#include "core/people.h"
 #pragma once
 
 #include "core/coupled_recovery.h"
@@ -14,6 +15,19 @@ using CoolingResponse = std::optional<core::humidity::ReducedFleetWater>;
 double transportHumidity(const MoistHeatRows& heat, const Evaluation& ev, Vertex v, double mass) {
     if (mass==0. && heat.water && heat.water->network.humiditySolverContext().isolated(v)) return 0.;
     return ev.humidityAt(heat.tg,v);
+}
+
+void addOccupantColumns(const RecoveryRows& recovery,const Vec& y,Mat& rhs) {
+    const auto& rows=recovery.flow;
+    const auto& plan=rows.plan;
+    const auto& tg=recovery.heat.tg;
+    const auto* water=rows.water;
+    // d(X generation)/dT, in the same row scaling as the transport system.
+    for(const auto& a:people::state.occupants) if(a.n){
+        int r=water->transportRow(a.room);
+        if(r>=0)rhs(r,rows.np+plan.row[a.room])+=people::waterDerivative(a,y[rows.np+plan.row[a.room]])*
+            core::humidity::waterRowScale(tg[a.room].effectiveMoistureCapacity(),water->dt);
+    }
 }
 
 bool waterResponse(const RecoveryRows& recovery, const Vec& y, const Evaluation& out,
@@ -54,6 +68,7 @@ bool waterResponse(const RecoveryRows& recovery, const Vec& y, const Evaluation&
         add(av,1.);
         add(bv,-1.);
     }
+    addOccupantColumns(recovery,y,rhs);
     if (!recovery.addRecoveryHumiditySensitivity(y,out,rhs)) return false;
     const double tol=core::humidity::linearTolerance(water->tolerance);
     // P and T are held fixed during the density iteration. Only F_X

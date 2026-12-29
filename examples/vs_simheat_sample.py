@@ -74,8 +74,7 @@ def build_input_data(weather_file: str | Path) -> dict[str, Any]:
         ],
         "ventilation_branches": h.ventilation["24h"],
         "surfaces": h.compose_surfaces(h.surface_rows["default"], surface),
-        "heat_source": h.heat_source["default"],
-        "humidity_source": h.humidity_source["default"],
+        **h.internal_gains(),
         "aircon": h.aircon["ac4"],
     }
 
