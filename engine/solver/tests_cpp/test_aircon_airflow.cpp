@@ -277,6 +277,12 @@ void testAirflowRestoresControlRegime(bool stopAllowed) {
     flows[{"ROOM", "AC"}] = 0.2;
     std::ostringstream logs;
     const aircon::onoff::OnOffTimingLimits timing{stopAllowed ? 0u : 2u, 0u, 0u, 0};
+    // A bootstrap ON node is already treated as having satisfied minimum
+    // duration. Commit an actual OFF->ON transition to test a held stop.
+    thermal.getNode("AC").on = false;
+    controller.beginOnOffDurationTimestep(thermal);
+    thermal.getNode("AC").on = true;
+    controller.endOnOffDurationTimestep(thermal);
     controller.beginOnOffDurationTimestep(thermal);
     bool changed = controller.advanceHumidityAirflowSearch(thermal, ventilation, flows, logs, timing);
     bool restored = false, stopped = false;
