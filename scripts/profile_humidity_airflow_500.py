@@ -40,6 +40,7 @@ for u in units:
     u.update(mode=[2]*n, pre_temp=[27.]*n, pre_rh=[60.]*n,
              control_mode=mode, max_overcooling=2.0)
     u["ac_spec"]["latent_method"] = method
+    if method=="coil_aoaf": u["ac_spec"]["Ao"]=2.0
 data = json.dumps(model, ensure_ascii=False, allow_nan=False).encode()
 raw = Path("summer-input.json")
 raw.write_bytes(data)
@@ -61,6 +62,9 @@ for label,exe in [("base",Path("binaries/base/vtsimnx_solver").resolve())]+([("h
             diagnostic = dict(meta)
             diagnostic.pop("metrics", None)
             print("FAIL META", json.dumps(diagnostic, default=str)[:3000])
+            partial = folder/meta.get("artifact_dir","missing")/"aircon.power.f32.bin"
+            written = partial.stat().st_size//4 if partial.exists() else None
+            print("ACCEPTED_STEPS",label,written)
             if not prof:
                 trace = folder/"trace.json"
                 trace_model = json.loads(data)
@@ -71,8 +75,9 @@ for label,exe in [("base",Path("binaries/base/vtsimnx_solver").resolve())]+([("h
                 for lp in [p for p in folder.rglob("*.log") if p.is_file()]:
                     lines=lp.read_text(errors="replace").splitlines()
                     print("TRACE",lp, "\n".join(lines[-35:])[-7000:])
-                    print("LAST CONTROL", "\n".join(l for l in lines if any(k in l for k in ("humidistat:", "humidity search:", "airflow candidate", "latent_boundary", "時刻", "ステップ")))[-14000:])
-            results.append({"label":label,"profile":prof,"error":meta.get("error"),"seconds":elapsed})
+                    print("LAST ONOFF", "\n".join(l for l in lines if "humidistat:" in l)[-10000:])
+                    print("LAST CONTROL", "\n".join(l for l in lines if any(k in l for k in ("humidity search:", "airflow candidate", "latent_boundary", "時刻", "ステップ")))[-10000:])
+            results.append({"label":label,"profile":prof,"error":meta.get("error"),"seconds":elapsed,"accepted_steps":written})
             Path("summary.json").write_text(json.dumps(results,indent=2))
             break
         m=meta["metrics"]; assert m["solve_timesteps"]==n
