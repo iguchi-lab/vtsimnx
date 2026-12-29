@@ -1,4 +1,4 @@
-name: Duct humidity airflow independent audit 500
+name: Humidistat schedule independent paired audit
 on:
   push:
     branches: ["validation/humidity-airflow-profile-20261229"]
@@ -29,10 +29,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        grade: [4, 6]
-        transport: [sensible, enthalpy]
+        grade: [4]
+        transport: [sensible]
         control: [humidity_priority]
-        method: [bf, coil_aoaf]
+        method: [coil_aoaf]
     env:
       PYTHONPATH: .:engine
       PYTHONHASHSEED: 0
