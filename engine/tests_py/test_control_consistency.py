@@ -214,3 +214,70 @@ def test_humidity_priority_can_meet_demand_by_dry_return_air_without_heating(ret
     assert max(s("aircon_latent_heat", "AC")) < 1.0
     assert max(s("aircon_reheat", "AC")) == 0
     assert min(s("aircon_power", "AC")) > 1.0  # Intentional fan-only operation.
+    assert max(s("aircon_cop", "AC")) == 0.0  # No compressor on the dry-mixing root.
+
+
+@pytest.mark.parametrize("moist", [False, True])
+@pytest.mark.parametrize("return_t,fan_only", [(24.8, True), (27.0, False)])
+def test_temperature_started_humidistat_resolves_cold_return_or_real_cooling(moist, return_t, fan_only):
+    # The off room is warmer than the target, but the duct's remote return
+    # can be colder than it. Neither an ON/OFF cycle nor fictitious coil
+    # heating is a valid solution. A warm return must still use the compressor.
+    raw = _remote_return_humidity_case([return_t] * 3, [0.009] * 3)
+    raw["nodes"][0].update(t=26.3, x=[0.009] * 3)
+    raw["nodes"][1]["x"] = 0.009
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = moist
+    s = run(raw)
+    assert min(s("thermal_temperature", "room")) >= 24.0 - 0.001
+    assert max(s("thermal_temperature", "room")) <= 26.001
+    assert max(s("aircon_room_rh", "AC")) < 60.0
+    # A dry coil has no water removal, including on the enthalpy basis.
+    assert max(abs(s("aircon_latent_heat", "AC"))) == 0.0
+    assert max(s("thermal_temperature", "AC")) <= return_t + 0.001
+    assert max(s("aircon_reheat", "AC")) == 0.0
+    assert min(s("aircon_power", "AC")) > 1.0
+    if fan_only:
+        assert max(s("aircon_sensible_heat", "AC")) < 1.0
+        assert max(s("aircon_cop", "AC")) == 0.0
+    else:
+        assert min(s("aircon_sensible_heat", "AC")) > 1.0
+        assert min(s("aircon_cop", "AC")) > 0.0
+
+
+@pytest.mark.parametrize("moist", [False, True])
+def test_humidity_airflow_warm_start_rechecks_capacity_and_coil_direction(moist):
+    # The first hour is capacity limited. The next hours have a colder return
+    # and a much smaller load: yesterday's unmet room temperature is not a
+    # capacity constraint and cannot authorize heating in cooling mode.
+    raw = _remote_return_humidity_case([27.0, 24.8, 24.8], [0.009] * 3)
+    raw["nodes"][0].update(t=[46.0, 26.3, 26.3], x=[0.009] * 3)
+    raw["nodes"][1]["x"] = 0.009
+    raw["aircon"][0]["ac_spec"]["Q"]["cooling"]["max"] = 0.5
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = moist
+    s = run(raw)
+    assert s("aircon_temperature_unmet", "AC")[0] > 0.1
+    active = s("aircon_operating_mode", "AC") == 2
+    assert np.all(s("thermal_temperature", "AC")[active] <=
+                  np.array([27.0, 24.8, 24.8])[active] + 0.001)
+    assert max(s("aircon_reheat", "AC")) == 0.0
+    assert max(s("aircon_sensible_heat", "AC") + s("aircon_latent_heat", "AC")) <= 500.01
+
+
+@pytest.mark.parametrize("method", ["bf", "coil_aoaf"])
+def test_humidity_priority_duct_wet_coil_conserves_exported_water_and_heat(method):
+    raw = _remote_return_humidity_case([27.0] * 3, [0.018] * 3)
+    raw["nodes"][-1].update(calc_x=True, v=30.0, x=0.018)
+    ac = raw["aircon"][0]
+    ac["ac_spec"]["V_inner"]["cooling"]["dsgn"] = 0.5
+    ac["ac_spec"]["latent_method"] = method
+    if method == "coil_aoaf":
+        ac["ac_spec"]["Ao"] = 2.0
+    s = run(raw)
+    mass = abs(s("vent_mass_flow_rate", "return->AC"))
+    x_in, x_out = s("humidity_x", "return"), s("humidity_x", "AC")
+    t_out = s("thermal_temperature", "AC")
+    latent = mass * np.maximum(0, x_in-x_out) * (2500800.0-2366.8*t_out)
+    actual = s("aircon_latent_heat", "AC")
+    active = s("aircon_operating_mode", "AC") == 2
+    assert max(actual) > 1.0
+    assert max(abs(latent[active]-actual[active])) <= 0.1

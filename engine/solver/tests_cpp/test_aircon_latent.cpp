@@ -744,15 +744,22 @@ void testMixedDischargeSaturationAcceptance() {
     FlowRateMap flows;
     flows[{"return", "AC"}] = 0.045;
     std::ostringstream logs;
-    expectTrue(!controller.invalidMixedSupplyOutlet(net).empty(),
+    expectTrue(!controller.invalidCoolingOutlet(net, flows).empty(),
                "a mixed supersaturated operating point is unavailable without plenum condensation");
     expectTrue(!controller.checkAcceptedState(net, flows, 1e-7, logs),
                "common acceptance includes the actual mixed outlet");
     expectNear(net.getNode("outlet").current_x, outlet.current_x, 0.0,
                "checking a mixed outlet must not silently delete water");
     net.getNode("outlet").current_x = aircon::latent::saturationHumidityUpperBound(outlet.current_t);
-    expectTrue(controller.invalidMixedSupplyOutlet(net).empty(),
+    expectTrue(controller.invalidCoolingOutlet(net, flows).empty(),
                "unsaturated reverse-flow mixing remains admissible");
+    auto& unit = net.getNode("AC");
+    unit.current_mode = AirconRequestedMode::Cooling;
+    unit.control_mode = AirconControlMode::HumidityPriority;
+    unit.current_pre_rh = 60.0;
+    unit.current_t = inlet.current_t + 5.0;
+    expectTrue(!controller.invalidCoolingOutlet(net, flows).empty(),
+               "a cooling-only humidistat cannot accept a heating coil");
 }
 
 void testSettledFanTrialAdvancesToDehumidification() {

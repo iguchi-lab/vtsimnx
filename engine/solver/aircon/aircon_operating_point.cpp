@@ -95,13 +95,19 @@ aircon::operating_point::CoolingRequest AirconController::coolingRequest(
     return request;
 }
 
-std::string AirconController::invalidMixedSupplyOutlet(ThermalNetwork& thermal) const {
+std::string AirconController::invalidCoolingOutlet(ThermalNetwork& thermal, const FlowRateMap& flows) const {
     for (const auto& key : getAirconKeys()) {
         const auto& node = thermal.getNode(key);
         if (!node.on) continue;
         const auto data = validateAirconData(key, thermal, node);
         if (resolveOperationModeForRuntime(node.current_mode, data.indoorTemp, data.airconTemp)
             != OperationMode::Cooling) continue;
+        // The reported cooling capacity is nonnegative by definition. Check
+        // the signed coil lift before ranking a humidity-priority point.
+        if (aircon::humidity_control::enabled(node) && !aircon::humidity_control::simultaneous(node) &&
+            data.airconTemp > data.indoorTemp + aircon::tol::kTempBandK &&
+            aircon::network_utils::processFlow(thermal, node.in_node, key, &flows).equivalent > aircon::tol::kHasFlowM3s)
+            return "Reverse coil duty without reheat: " + key;
         for (const auto& supply : aircon::network_utils::supplyOutlets(thermal, node)) {
             if (supply.supplyXUpperBound) continue;
             const auto& outlet = thermal.getGraph()[supply.vertex];
@@ -184,12 +190,12 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         // With no reheat, keep the achieved temperature. Resetting a cold room
         // straight to the request can force unrequested heating at lower flow.
         const bool hold = !aircon::humidity_control::simultaneous(node);
+        const double requested = node.current_requested_pre_temp;
         const double setpoint = hold
-            ? std::max(room.current_t, node.current_requested_pre_temp - node.max_overcooling)
-            : node.current_requested_pre_temp;
-        const auto next = search.nextPoint(score, solved,
-            {1., setpoint, true, hold, setpoint > node.current_requested_pre_temp + aircon::tol::kSetpointK},
-            solvedAlternative);
+            ? std::clamp(room.current_t, requested-node.max_overcooling, requested) : requested;
+        // Only a solved point may carry a capacity-limited state. A different
+        // flow has a different coil duty and must establish its own limit.
+        const auto next = search.nextPoint(score, solved, {1., setpoint, true, hold}, solvedAlternative);
         if (!next) {
             finishSelection();
             continue;

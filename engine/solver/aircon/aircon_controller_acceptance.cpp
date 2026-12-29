@@ -70,7 +70,8 @@ bool AirconController::checkAcceptedState(ThermalNetwork& thermalNetwork,
         const auto context = prepareRuntimeContext(key, thermalNetwork, node, flowRates);
         const auto loads = evaluateLoads(context, node);
         if (humidityAbsTol && context.operationMode == OperationMode::Cooling &&
-            !validCoolingHumidity(thermalNetwork, node, loads, *humidityAbsTol, logs)) return false;
+            !validCoolingHumidity(thermalNetwork, node, loads,
+                                  supplyBoundaryTolerance(node, *humidityAbsTol), logs)) return false;
         if (!capacityError.empty()) continue;
         const double total = aircon::latent::totalHeatCapacity(loads);
         const auto maximum = aircon::capacity::resolveMaxHeatCapacity(node, context.operationMode);

@@ -65,8 +65,13 @@ void AirconController::applyHumidistatOnOffOverride(
         configuredRestartFloorK);
     result.on = request.on();
     result.stateChanged = result.on != nodeProps.on;
+    // A duct started by temperature demand can also satisfy that demand by
+    // circulating colder return air. Resolve the same fan/coil trial before
+    // deciding to stop; the overcooling floor and physical acceptance remain.
+    const bool ductTrial = aircon::airflow::isDuctCentralModel(nodeProps) &&
+        ((!nodeProps.on && request.temperature) || heatingNeededW > aircon::tol::kCoilLimitW);
     overcool = result.on && !reheat &&
-        (request.humidity || request.numericalTrial);
+        (request.humidity || request.numericalTrial || ductTrial);
     // The minimum-process diagnostic uses the whole cooling request;
     // it must not drop a latent-only request just because Qs is small.
     std::optional<double> minProcessKW;
@@ -78,6 +83,17 @@ void AirconController::applyHumidistatOnOffOverride(
     minimum = result.on && coolingPlan.hold;
     result.logMessage = nodeProps.key + (result.on ? " humidistat: ON" : " humidistat: OFF") +
         (request.blocked ? " (overcooling floor requires heating)" : "");
+    if (logVerbosity_ >= 2) {
+        std::ostringstream detail;
+        detail << std::setprecision(10)
+            << " was_on=" << nodeProps.on << " T_room=" << currentTemp
+            << " T_floor=" << floor << " T_eff=" << nodeProps.current_pre_temp
+            << " Qreq=" << nodeProps.required_heat_w << " Q_heating=" << heatingNeededW
+            << " T_request=" << request.temperature << " X_request=" << request.humidity
+            << " humidity_hold=" << humidityTrial << " may_cool=" << mayCool
+            << " reheat=" << request.reheat << " blocked=" << request.blocked;
+        result.logMessage += detail.str();
+    }
 }
 
 void AirconController::finalizeOrdinaryMinProcess(
@@ -146,8 +162,14 @@ void AirconController::applyOnOffControlResult(
     } else if (nodeProps.aircon_control_state != AirconControlState::CapacityLimited) {
         nodeProps.aircon_control_state = AirconControlState::SetpointControlled;
         // 能力制限中でなければ実効設定=要求設定
-        if (!nodeProps.aircon_step.humidity_overcool_hold)
+        if (!nodeProps.aircon_step.humidity_overcool_hold) {
+            if (aircon::humidity_control::enabled(nodeProps) &&
+                std::abs(nodeProps.current_pre_temp-nodeProps.current_requested_pre_temp) > aircon::tol::kSetpointK) {
+                allControlled = false;
+                unitReasons |= AirconRecomputeReason::CapacitySetpointChanged;
+            }
             nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
+        }
     }
 
     if (outProposals) {

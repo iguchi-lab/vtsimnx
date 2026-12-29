@@ -3,6 +3,7 @@
 #include "aircon/aircon_controller.h"
 #include "aircon/aircon_onoff.h"
 #include "aircon/aircon_capacity.h"
+#include "aircon/aircon_airflow.h"
 #include "aircon/aircon_tolerances.h"
 #include "aircon/aircon_latent.h"
 #include "aircon/aircon_humidity_control.h"
@@ -162,6 +163,15 @@ bool AirconController::advanceHumidityOvercoolSearch(const std::string& airconKe
         return true;
     }
     return false;
+}
+
+double AirconController::supplyBoundaryTolerance(const VertexProperties& unit, double xTol,
+                                                   bool fixedDuct) {
+    // Humidistat airflow candidates also keep speed fixed during a coil solve.
+    // Use the existing precise boundary, not the looser outer humidity defect.
+    const bool fixedHumidistat = aircon::humidity_control::enabled(unit) &&
+        aircon::airflow::isDuctCentralModel(unit);
+    return fixedDuct || fixedHumidistat ? std::min(xTol, aircon::tol::kSupplyX) : xTol;
 }
 
 bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwork,

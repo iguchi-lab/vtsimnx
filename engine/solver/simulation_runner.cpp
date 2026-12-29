@@ -495,7 +495,7 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
             }
 
             const auto invalidOutlet = ctx.constants.humidityCalc
-                ? ctx.aircon.invalidMixedSupplyOutlet(ctx.thermal) : std::string{};
+                ? ctx.aircon.invalidCoolingOutlet(ctx.thermal, step.flowRates) : std::string{};
             if (!invalidOutlet.empty()) {
                 if (!rejectCandidate(invalidOutlet))
                     throw simulation::Error(simulation::ErrorCode::CapacityConstraintUnresolved, invalidOutlet);
@@ -515,6 +515,7 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
             if (ctx.constants.humidityCalc && ctx.constants.temperatureCalc &&
                 ctx.aircon.advanceHumidityAirflowSearch(ctx.thermal, ctx.ventilation, step.flowRates, ctx.logs)) {
                 control.requireNextCandidate();
+                innerCtx.changedBoundary = "humidity_search";
                 acceptedLatent = heatSources.humidityLatent;
                 recordPass("humidity_search");
                 continue;
