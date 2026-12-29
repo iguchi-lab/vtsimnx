@@ -212,7 +212,6 @@ def lint_raw_config(raw: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         room_node = node_by_key.get(room)
         if room_node is not None and not bool(room_node.get("calc_x")):
-            idx = node_index.get(room)
             issues.append(
                 _issue(
                     code="humidity_source_without_calc_x",
