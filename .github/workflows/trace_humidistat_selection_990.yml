@@ -1,4 +1,4 @@
-name: Fixed humidistat PTX v3 airflow decision audit
+name: Fixed humidistat PTX v4 airflow decision audit
 on:
   push:
     branches: ["validation/fixed-humidistat-ptx-20261229"]
@@ -15,9 +15,9 @@ jobs:
     steps:
       - run: |
           for i in $(seq 1 120); do
-            id=$(gh api repos/${{ github.repository }}/actions/runs/52435792528/artifacts --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .id')
+            id=$(gh api repos/${{ github.repository }}/actions/runs/52436226260/artifacts --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .id')
             if [ -n "$id" ]; then break; fi
-            status=$(gh api repos/${{ github.repository }}/actions/runs/52435792528 --jq .status)
+            status=$(gh api repos/${{ github.repository }}/actions/runs/52436226260 --jq .status)
             if [ "$status" = "completed" ]; then exit 1; fi
             sleep 10
           done
@@ -56,7 +56,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: solver-release
-          run-id: 52435792528
+          run-id: 52436226260
           github-token: ${{ github.token }}
           path: binaries/head
       - uses: actions/download-artifact@v4

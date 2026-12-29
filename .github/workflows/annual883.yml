@@ -1,4 +1,4 @@
-name: Tokyo 32 paired - fixed humidistat PTX 990 v3
+name: Tokyo 32 paired - fixed humidistat PTX 990 v4
 on:
   push:
     branches: ["validation/fixed-humidistat-ptx-20261229"]
@@ -14,7 +14,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - run: |
-          for run in 52427270546 52435792528; do
+          for run in 52427270546 52436226260; do
           for i in $(seq 1 120); do
             id=$(gh api repos/${{ github.repository }}/actions/runs/$run/artifacts --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .id')
             if [ -n "$id" ]; then echo "Verified solver artifact $id"; break; fi
@@ -76,7 +76,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: solver-release
-          run-id: 52435792528
+          run-id: 52436226260
           github-token: ${{ github.token }}
           path: binaries/head
       - uses: actions/download-artifact@v4
