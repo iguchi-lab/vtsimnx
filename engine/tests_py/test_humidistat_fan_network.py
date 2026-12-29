@@ -162,3 +162,22 @@ def test_wet_dry_crossing_at_same_flow():
     assert np.all(np.isfinite(latent))
     assert latent[6] > 0.
     assert latent[9] == 0.
+
+
+@pytest.mark.parametrize("method", ["bf", "coil_aoaf"])
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+@pytest.mark.parametrize("reference", [False, True])
+def test_isolated_return_preserves_vapour_inventory(method, balance, reference):
+    """Stopping circulation isolates a 20 m3 return with no dry heat capacity."""
+    raw = fan_case(method)
+    raw["nodes"][1]["calc_p"] = not reference
+    raw["simulation"]["ventilation_balance"] = balance
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = True
+    result = run(raw)
+    flow = result("vent_flow_rate", "return->AC")
+    stopped = [3, 4, 5, 9]
+    assert np.all(flow[stopped] == 0.)
+    assert np.all(flow[[2, 6, 8]] > 0.)
+    for field, atol in (("thermal_temperature", 2e-5), ("humidity_x", 1e-8)):
+        state = result(field, "return")
+        np.testing.assert_allclose(state[stopped], state[[2, 2, 2, 8]], rtol=0, atol=atol)
