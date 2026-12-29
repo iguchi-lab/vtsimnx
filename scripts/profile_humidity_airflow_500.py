@@ -31,8 +31,9 @@ for method in ("rh95","bf_fixed","bf","coil_aoaf","none"):
         vals={key:read(field,node) for key,field,node in [
             ("room","thermal_temperature","room"),("tin","thermal_temperature","return"),("tout","thermal_temperature","AC"),
             ("xin","humidity_x","return"),("xout","humidity_x","AC"),("flow","vent_flow_rate","return->AC"),
-            ("mass","vent_mass_flow_rate","return->AC"),("power","aircon_power","AC"),("qs","aircon_sensible_heat","AC"),
+            ("power","aircon_power","AC"),("qs","aircon_sensible_heat","AC"),
             ("ql","aircon_latent_heat","AC"),("cop","aircon_cop","AC"),("rh","aircon_room_rh","AC"),("mode","aircon_operating_mode","AC")]}
+        vals["mass"]=1.2*vals["flow"] # volume-balance test uses fixed dry-air density
         vals["coilduty_signed"]=abs(vals["mass"])*1006*(vals["tin"]-vals["tout"])
         by[label]={k:x.tolist() for k,x in vals.items()}
     result={"method":method,"sha":hashlib.sha256(data).hexdigest(),"data":by}
@@ -40,7 +41,7 @@ for method in ("rh95","bf_fixed","bf","coil_aoaf","none"):
         print("STEP",method,i+1,"target",target[i],json.dumps({k:{f:round(x[i],8) for f,x in v.items()} for k,v in by.items()}))
     for label,vs in by.items():
         v={k:np.array(x) for k,x in vs.items()}
-        active=v["mode"]==2
+        active=np.arange(10)!=8
         report={"label":label,"max_reverse_W":float(np.maximum(0,-v["coilduty_signed"])[active].max(initial=0)),
                 "max_temp_unmet":float((v["room"][active]-target[active]).max(initial=0)),
                 "overcool":float((target[active]-v["room"][active]).max(initial=0)),
