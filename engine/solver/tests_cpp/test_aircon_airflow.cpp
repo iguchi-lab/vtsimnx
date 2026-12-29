@@ -513,6 +513,17 @@ int main() {
         search.enqueue(0.0); search.enqueue(0.5); search.enqueue(0.8); search.enqueue(0.8);
         expectTrue(search.pending.size() == 1, "bounded candidate list excludes solved/duplicate points");
 
+        // At fixed duty the air temperature drop varies inversely with flow.
+        // Resolve equal relative changes, but never retry the solved endpoints.
+        AirflowSearch grid;
+        grid.minimumRatio = .1;
+        grid.tried = {.1, 1.};
+        const auto low = grid.nextPoint({0., 2.}, {1., 27.}, {}, true);
+        expectTrue(low && grid.pending.size() == 2, "three interior airflow candidates");
+        expectNear(low->ratio, std::pow(.1, .75), 1e-12, "first low-flow candidate");
+        expectNear(grid.pending[0], std::sqrt(.1), 1e-12, "geometric mean airflow");
+        expectNear(grid.pending[1] * low->ratio, .1, 1e-12, "equal relative spacing");
+
         // A cold start still visits the demand point. An inferior alternative
         // must restore the entire command, including a stopped fan.
         AirflowSearch cold;

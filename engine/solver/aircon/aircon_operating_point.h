@@ -98,7 +98,7 @@ struct AirflowSearch {
         if (pending.empty() && !expanded && !best.feasible()) {
             expanded = true;
             for (double fraction : {0., .25, .5, .75, 1.})
-                enqueue(minimumRatio + fraction * (1. - minimumRatio));
+                enqueue(std::pow(minimumRatio, 1. - fraction));
         }
         if (!pending.empty()) {
             proposal.ratio = pending.front();
