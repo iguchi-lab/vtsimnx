@@ -231,7 +231,8 @@ def test_temperature_started_humidistat_resolves_cold_return_or_real_cooling(moi
     assert min(s("thermal_temperature", "room")) >= 24.0 - 0.001
     assert max(s("thermal_temperature", "room")) <= 26.001
     assert max(s("aircon_room_rh", "AC")) < 60.0
-    assert max(s("aircon_latent_heat", "AC")) == 0.0
+    # Enthalpy subtraction can leave O(1e-14 W) float roundoff.
+    assert max(abs(s("aircon_latent_heat", "AC"))) <= 1e-9
     assert max(s("aircon_reheat", "AC")) == 0.0
     assert min(s("aircon_power", "AC")) > 1.0
     if fan_only:
