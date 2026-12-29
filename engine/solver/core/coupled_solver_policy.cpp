@@ -82,6 +82,14 @@ bool eligibleMoistState(const ThermalNetwork& thermal, bool refreshDuctLimit) {
     return true;
 }
 
+bool fixedHumidityDuct(const ThermalNetwork& thermal) {
+    const auto& aircons = thermal.nodeGroups().aircons;
+    if (aircons.size() != 1) return false;
+    const auto& unit = thermal.getGraph()[aircons.front()];
+    return aircon::airflow::isDuctCentralModel(unit) &&
+           unit.control_mode == AirconControlMode::HumidityPriority;
+}
+
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
                          const SimulationConstants& constants) {
     if (const char* mode = coupling_options::requestedMode()) return mode;
@@ -100,8 +108,8 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
     unsigned units = 0;
     for (auto v : thermal.nodeGroups().aircons) {
         const auto& ac = tg[v];
-        if (++units > 4 || ac.control_mode != AirconControlMode::TemperaturePriority)
-            return nullptr;
+        if (++units > 4 || (ac.control_mode != AirconControlMode::TemperaturePriority &&
+                            !fixedHumidityDuct(thermal))) return nullptr;
         if (!aircon::airflow::isDuctCentralModel(ac) && !aircon::capacity::directRoomUnit(ac))
             return nullptr;
     }

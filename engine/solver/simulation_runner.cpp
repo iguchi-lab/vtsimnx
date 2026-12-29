@@ -515,6 +515,7 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
             if (ctx.constants.humidityCalc && ctx.constants.temperatureCalc &&
                 ctx.aircon.advanceHumidityAirflowSearch(ctx.thermal, ctx.ventilation, step.flowRates, ctx.logs)) {
                 control.requireNextCandidate();
+                innerCtx.changedBoundary = "humidity_search";
                 acceptedLatent = heatSources.humidityLatent;
                 recordPass("humidity_search");
                 continue;
