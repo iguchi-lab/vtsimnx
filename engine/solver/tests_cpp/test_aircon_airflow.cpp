@@ -246,7 +246,7 @@ void testOppositeModeOutletAircon() {
     expectTrue(detect() == "AC", "an enabled supply branch is scanned again");
 }
 
-void testAirflowRestoresControlRegime() {
+void testAirflowRestoresControlRegime(bool stopAllowed) {
     ThermalNetwork thermal;
     VentilationNetwork ventilation;
     auto room = makeNode("ROOM", "normal", 26.0);
@@ -276,10 +276,19 @@ void testAirflowRestoresControlRegime() {
     FlowRateMap flows;
     flows[{"ROOM", "AC"}] = 0.2;
     std::ostringstream logs;
-    bool changed = controller.advanceHumidityAirflowSearch(thermal, ventilation, flows, logs);
-    bool restored = false;
+    const aircon::onoff::OnOffTimingLimits timing{stopAllowed ? 0u : 2u, 0u, 0u, 0};
+    controller.beginOnOffDurationTimestep(thermal);
+    bool changed = controller.advanceHumidityAirflowSearch(thermal, ventilation, flows, logs, timing);
+    bool restored = false, stopped = false;
     for (int trial = 0; changed && trial < 8; ++trial) {
         auto& node = thermal.getNode("AC");
+        if (!node.on) {
+            stopped = true;
+            thermal.getNode("ROOM").current_t = 27.0;
+            thermal.getNode("ROOM").current_x = archenv::absolute_humidity(27.0, 70.0);
+            changed = controller.advanceHumidityAirflowSearch(thermal, ventilation, flows, logs, timing);
+            continue;
+        }
         if (!node.aircon_step.humidity_overcool_hold) {
             restored = true;
             expectNear(node.current_pre_temp, 26.0, 0.0, "restore the selected effective temperature");
@@ -290,9 +299,10 @@ void testAirflowRestoresControlRegime() {
         thermal.getNode("ROOM").current_t = 25.0;
         thermal.getNode("ROOM").current_x = archenv::absolute_humidity(25.0, 70.0);
         node.current_pre_temp = 25.0;
-        changed = controller.advanceHumidityAirflowSearch(thermal, ventilation, flows, logs);
+        changed = controller.advanceHumidityAirflowSearch(thermal, ventilation, flows, logs, timing);
     }
     expectTrue(restored, "restoring a candidate preserves its humidity hold state");
+    expectTrue(stopped == stopAllowed, "minimum-on duration excludes the extra stopped trial");
 }
 
 } // namespace
@@ -451,7 +461,8 @@ int main() {
         search.beginIteration();
         expectTrue(!search.ownsSpeed(), "control regime change releases the rejected speed bound");
     }
-    testAirflowRestoresControlRegime();
+    testAirflowRestoresControlRegime(true);
+    testAirflowRestoresControlRegime(false);
     // A new requested temperature must not reuse the preceding overcooling
     // point's small fan speed before its first coupled solve.
     {
@@ -530,6 +541,29 @@ int main() {
         warm.enqueue(.6);
         expectTrue(!warm.nextPoint({0., 0.}, trial, trial, false) && !warm.expanded,
                    "feasible warm start needs no alternative");
+
+        // A dry cooling point can worsen RH at an otherwise acceptable
+        // temperature. Compare an independently solved OFF point once.
+        for (const bool stopBetter : {true, false}) {
+            AirflowSearch unmet;
+            unmet.expanded = true;
+            unmet.tried = {.2};
+            const AirflowPoint active{.2, 25., true, true, false, true};
+            const auto stop = unmet.nextPoint({0., 3.5}, active, active, true, 27.);
+            expectTrue(stop && !stop->on && stop->ratio == 0. && stop->setpoint == 27.,
+                       "unmet running candidates compare stop");
+            unmet.tried.push_back(0.);
+            const auto selected = unmet.nextPoint(
+                stopBetter ? Score{0., 2.7} : Score{2., 0.}, *stop, active, true, 27.);
+            expectTrue(stopBetter ? !selected : (selected && selected->on && selected->ratio == .2),
+                       "stop must improve the shared score, not just increase room temperature");
+        }
+        AirflowSearch forbidden;
+        forbidden.expanded = true;
+        forbidden.tried = {.2};
+        const AirflowPoint active{.2, 25., true, true, false, true};
+        expectTrue(!forbidden.nextPoint({0., 3.5}, active, active, true),
+                   "do not add OFF when control timing forbids it");
     }
     testOppositeModeOutletAircon();
     // 正味流量: 正方向と逆方向の両方があれば direct - reverse

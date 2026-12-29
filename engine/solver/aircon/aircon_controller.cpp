@@ -437,6 +437,15 @@ RequiredHeatPlan requiredHeatPlan(ThermalNetwork& thermalNetwork, const VertexPr
 }
 } // namespace
 
+std::optional<double> AirconController::humidityStopSetpoint(const VertexProperties& unit,
+        const aircon::onoff::OnOffTimingLimits& timing) {
+    if (unit.control_mode != AirconControlMode::HumidityPriority ||
+        aircon::onoff::shouldThrottleOnOffControl(timing)) return std::nullopt;
+    AirconControlResult stop{unit.on, false, {}};
+    guardDuration(unit, timing, warm_, stop);
+    return stop.on ? std::nullopt : std::optional<double>(unit.current_requested_pre_temp);
+}
+
 bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
                                          double tolerance,
                                          std::ostream& logFile,

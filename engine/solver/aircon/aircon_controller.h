@@ -68,6 +68,9 @@ private:
     // moist_enthalpy_enabled: 処理熱量を mDot*Δh で評価する
     bool moistEnthalpyEnabled_ = false;
 
+    std::optional<double> humidityStopSetpoint(const VertexProperties& unit,
+        const aircon::onoff::OnOffTimingLimits& timing);
+
     struct RuntimeContext {
         AirconValidationData validData;
         double heatCapacity = 0.0;
@@ -330,12 +333,14 @@ public:
     // Advance a finite airflow search only from a physically accepted state.
     // true requests a new complete coupled solve from the same timestep inventory.
     bool advanceHumidityAirflowSearch(ThermalNetwork& thermal, VentilationNetwork& ventilation,
-                                      const FlowRateMap& flows, std::ostream& logs);
+                                      const FlowRateMap& flows, std::ostream& logs,
+                                      const aircon::onoff::OnOffTimingLimits& timing = {});
     // Reject a domain-invalid or coupling-budget-exhausted speculative point.
     // Initial/final-point failures and individual solver errors remain errors;
     // a discarded trial is unavailable, not evidence of physical infeasibility.
     bool rejectHumidityAirflowCandidate(ThermalNetwork& thermal, VentilationNetwork& ventilation,
-                                        std::ostream& logs, const std::string& detail);
+                                        std::ostream& logs, const std::string& detail,
+                                        const aircon::onoff::OnOffTimingLimits& timing = {});
 
     // Mixing moist reverse flow into cold supply can require condensation in
     // a plenum. This model has no plenum condensate/latent-heat sink; reject

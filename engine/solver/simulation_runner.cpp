@@ -452,8 +452,11 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
     // The schedule changes only with condensation. Rejected airflow
     // candidates restore just the last accepted latent feedback.
     auto acceptedLatent = heatSources.humidityLatent;
+    const auto onOffTiming = aircon::onoff::OnOffTimingLimits::fromSimulation(
+        ctx.constants.airconMinOnTimesteps, ctx.constants.airconMinOffTimesteps,
+        ctx.constants.airconControlIntervalTimesteps, ctx.simulationTimestepIndex);
     const auto rejectCandidate = [&](const std::string& reason) {
-        return ctx.aircon.rejectHumidityAirflowCandidate(ctx.thermal, ctx.ventilation, ctx.logs, reason);
+        return ctx.aircon.rejectHumidityAirflowCandidate(ctx.thermal, ctx.ventilation, ctx.logs, reason, onOffTiming);
     };
     bool outerLoopConverged = false;
     unsigned consecutiveRejections = 0;
@@ -517,7 +520,7 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
             }
 
             if (ctx.constants.humidityCalc && ctx.constants.temperatureCalc &&
-                ctx.aircon.advanceHumidityAirflowSearch(ctx.thermal, ctx.ventilation, step.flowRates, ctx.logs)) {
+                ctx.aircon.advanceHumidityAirflowSearch(ctx.thermal, ctx.ventilation, step.flowRates, ctx.logs, onOffTiming)) {
                 control.requireNextCandidate();
                 innerCtx.changedBoundary = "humidity_search";
                 acceptedLatent = heatSources.humidityLatent;

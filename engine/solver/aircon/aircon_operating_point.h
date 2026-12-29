@@ -81,25 +81,41 @@ struct AirflowSearch {
         pending.push_back(r);
     }
 
-    // The demand point has priority. Only expand the bounded grid if none
-    // of the physically solved points meets both room requirements.
-    std::optional<AirflowPoint> nextPoint(Score score, const AirflowPoint& solved,
-                                           AirflowPoint proposal, bool alternative) {
+    void rememberPoint(Score score, const AirflowPoint& solved) {
+        // A command can resolve to OFF, even if it began with a nonzero ratio.
+        if (!solved.on && solved.ratio != 0.) tried.push_back(0.);
         if (!std::isfinite(best.temperatureExcess) || better(score, best)) {
             best = score;
             bestPoint = solved;
         }
+    }
+
+    void expandIfNeeded() {
+        if (!pending.empty() || expanded || best.feasible()) return;
+        expanded = true;
+        for (double fraction : {0., .25, .5, .75, 1.})
+            enqueue(minimumRatio + fraction * (1. - minimumRatio));
+    }
+
+    // The demand point has priority. Only expand the bounded grid if none
+    // of the physically solved points meets both room requirements.
+    std::optional<AirflowPoint> nextPoint(Score score, const AirflowPoint& solved,
+                                           AirflowPoint proposal, bool alternative,
+                                           std::optional<double> stopSetpoint = std::nullopt) {
+        rememberPoint(score, solved);
         if ((alternative || seededFromPrevious) && score.feasible()) return std::nullopt;
-        if (pending.empty() && !expanded && !best.feasible()) {
-            expanded = true;
-            for (double fraction : {0., .25, .5, .75, 1.})
-                enqueue(minimumRatio + fraction * (1. - minimumRatio));
-        }
+        expandIfNeeded();
         if (!pending.empty()) {
             proposal.ratio = pending.front();
             pending.erase(pending.begin());
             return proposal;
         }
+        // Cooling can increase RH if it cannot remove enough moisture.
+        // Compare OFF once when no running point met the requirements.
+        // Its eligibility comes from the ordinary on/off duration policy.
+        if (stopSetpoint && !best.feasible() &&
+            std::find(tried.begin(), tried.end(), 0.) == tried.end())
+            return AirflowPoint{0., *stopSetpoint, false, false};
         restoring = true;
         if (std::abs(bestPoint.ratio - solved.ratio) < 1e-6 && bestPoint.on == solved.on)
             return std::nullopt;

@@ -33,7 +33,8 @@ void AirconController::captureAirflowCandidate(ThermalNetwork& thermal,
 }
 
 bool AirconController::rejectHumidityAirflowCandidate(ThermalNetwork& thermal,
-        VentilationNetwork& ventilation, std::ostream& logs, const std::string& detail) {
+        VentilationNetwork& ventilation, std::ostream& logs, const std::string& detail,
+        const aircon::onoff::OnOffTimingLimits& timing) {
     if (!airflowCandidateSnapshot_) return false;
     for (auto v:thermal.getGraph().vertices())
         if (!std::isfinite(thermal.getGraph()[v].current_t)) return false;
@@ -59,7 +60,7 @@ bool AirconController::rejectHumidityAirflowCandidate(ThermalNetwork& thermal,
         return true;
     }
     timestep_.humidityAirflowSearch.at(snap.key).ratio=snap.ratio;
-    advanceHumidityAirflowSearch(thermal,ventilation,collectProcessFlows(thermal, ventilation),logs);
+    advanceHumidityAirflowSearch(thermal,ventilation,collectProcessFlows(thermal, ventilation),logs,timing);
     return true; // Always solve/validate again before exporting any restored state.
 }
 
@@ -119,7 +120,8 @@ std::string AirconController::invalidCoolingOutlet(ThermalNetwork& thermal, cons
 }
 
 bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
-        VentilationNetwork& ventilation, const FlowRateMap& flows, std::ostream& logs) {
+        VentilationNetwork& ventilation, const FlowRateMap& flows, std::ostream& logs,
+        const aircon::onoff::OnOffTimingLimits& timing) {
     // Called only after the complete coupled candidate passed physical checks.
     // Coordinate one equipment search at a time; other units retain their
     // airflow while their temperature/humidity/capacity controls are re-solved.
@@ -195,7 +197,8 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
             ? std::clamp(room.current_t, requested-node.max_overcooling, requested) : requested;
         // Only a solved point may carry a capacity-limited state. A different
         // flow has a different coil duty and must establish its own limit.
-        const auto next = search.nextPoint(score, solved, {1., setpoint, true, hold}, solvedAlternative);
+        const auto next = search.nextPoint(score, solved, {1., setpoint, true, hold}, solvedAlternative,
+            humidityStopSetpoint(node, timing));
         if (!next) {
             finishSelection();
             continue;
