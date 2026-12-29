@@ -80,6 +80,13 @@ bool settledDryFanTrial(const VertexProperties& unit, const AirconValidationData
         std::abs(data.indoorTemp - data.airconTemp) <= aircon::tol::kTempBandK;
 }
 
+bool compressorRequired(const VertexProperties& unit, const AirconValidationData& data,
+                        const aircon::latent::LatentProcessResult& loads,
+                        double totalHeatW, bool duct, bool fanTrialDone) {
+    return unit.on && totalHeatW > kCompressorNumericalZeroW &&
+        !(duct && settledDryFanTrial(unit, data, loads, fanTrialDone));
+}
+
 // A stopped duct may admit passive flow. Only a commanded fan consumes power.
 double fanOnlyPowerW(acmodel::DuctCentralModel* duct, const VertexProperties& unit,
                      const char* runningMode, double flow) {
@@ -176,9 +183,8 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
     const bool detailEnabled = logDetail && logVerbosity_ >= 1;
     // No compressor load: account only for intentional ventilation and reheat.
     const double totalHeatW = aircon::latent::totalHeatCapacity(loads);
-    const bool dryFanOnly = duct && settledDryFanTrial(nodeProps, context.validData, loads,
-        timestep_.humidityFanTrialDone.count(airconKey) != 0);
-    if (!nodeProps.on || !(totalHeatW > kCompressorNumericalZeroW) || dryFanOnly) {
+    if (!compressorRequired(nodeProps, context.validData, loads, totalHeatW,
+                            duct != nullptr, timestep_.humidityFanTrialDone.count(airconKey) != 0)) {
         const double fanPowerW = fanOnlyPowerW(duct, nodeProps, mk, context.airFlowRate);
         if (detailEnabled) {
             std::ostringstream detail;

@@ -65,8 +65,13 @@ void AirconController::applyHumidistatOnOffOverride(
         configuredRestartFloorK);
     result.on = request.on();
     result.stateChanged = result.on != nodeProps.on;
+    // A duct started by temperature demand can also satisfy that demand by
+    // circulating colder return air. Resolve the same fan/coil trial before
+    // deciding to stop; the overcooling floor and physical acceptance remain.
+    const bool ductStart = !nodeProps.on && request.temperature &&
+        aircon::airflow::isDuctCentralModel(nodeProps);
     overcool = result.on && !reheat &&
-        (request.humidity || request.numericalTrial);
+        (request.humidity || request.numericalTrial || ductStart);
     // The minimum-process diagnostic uses the whole cooling request;
     // it must not drop a latent-only request just because Qs is small.
     std::optional<double> minProcessKW;
