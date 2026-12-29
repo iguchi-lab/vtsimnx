@@ -1,5 +1,6 @@
 #include "core/coupling_options.h"
 #include "core/trial_mode.h"
+#include "core/coupled_solver.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "aircon/aircon_controller.h"
 #include "aircon/duct_operating_point.h"
@@ -279,6 +280,15 @@ struct AirconController::CapacityCandidate {
     RuntimeContext context;
     aircon::latent::LatentProcessResult loads;
 
+    // Without reheat, neither fan-only nor wet cooling can target a supply
+    // temperature below both the return and the minimum coil temperature.
+    bool belowHumiditySearchRange(const ThermalNetwork& thermal, const VertexProperties& unit,
+                                  bool moist) const {
+        const auto& data = context.validData;
+        return moist && data.airconTemp < std::min(data.indoorTemp, unit.min_coil_temperature) &&
+               needsHumiditySearch(unit, context.airFlowRate) && coupled_solver::fixedHumidityDuct(thermal);
+    }
+
     double totalW() const { return aircon::latent::totalHeatCapacity(loads); }
     double sensibleW() const { return std::max(0., loads.sensibleHeatCapacity); }
     double latentW() const { return std::max(0., loads.latentHeatCapacity); }
@@ -520,11 +530,16 @@ bool AirconController::checkAndAdjustCapacity(ThermalNetwork& thermalNetwork,
     const bool preciseBoundary = ductCapacityLimited || (point && point->ownsSpeed());
     for (const auto& candidate : candidates) {
         auto& unit = thermalNetwork.getNode(candidate.key);
+        // Move the existing overcool bracket before iterating an infeasible
+        // water boundary. Only a changed trial can skip to a fresh solve.
+        if (candidate.belowHumiditySearchRange(thermalNetwork, unit, moistEnthalpyEnabled_) &&
+            advanceHumidityOvercoolSearch(candidate.key, unit, candidate.context, logs, outProposals))
+            return false;
         const double boundaryTol = supplyBoundaryTolerance(unit, xTol, preciseBoundary);
-        if (applySupplyHumidityBoundary(thermalNetwork, candidate.key,
-                                        unit, candidate.context, candidate.loads, boundaryTol, logs,
-                                        supplyHumidityChanged, outProposals, ductCapacityLimited))
-            boundariesChanged = true;
+        // Visit every unit even if an earlier supply boundary changed.
+        boundariesChanged |= applySupplyHumidityBoundary(
+            thermalNetwork, candidate.key, unit, candidate.context, candidate.loads, boundaryTol,
+            logs, supplyHumidityChanged, outProposals, ductCapacityLimited);
     }
     if (boundariesChanged) return false;
     const auto* single = candidates.size() == 1 ? &candidates.front() : nullptr;

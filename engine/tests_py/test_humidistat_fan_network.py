@@ -181,3 +181,28 @@ def test_isolated_return_preserves_vapour_inventory(method, balance, reference):
     for field, atol in (("thermal_temperature", 2e-5), ("humidity_x", 1e-8)):
         state = result(field, "return")
         np.testing.assert_allclose(state[stopped], state[[2, 2, 2, 8]], rtol=0, atol=atol)
+
+
+@pytest.mark.parametrize("method", ["bf", "coil_aoaf"])
+@pytest.mark.parametrize("floor", [12., 18.])
+def test_moist_duct_room_target_respects_coil_floor(method, floor):
+    """A warmer minimum coil temperature can leave a real humidity deficit."""
+    raw = fan_case(method)
+    raw["nodes"][1]["calc_p"] = False
+    raw["nodes"][2]["v"] = 0.
+    raw["simulation"]["ventilation_balance"] = "mass"
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = True
+    raw["aircon"][0]["min_coil_temperature"] = floor
+    for branch in raw["ventilation_branches"][-2:]:
+        branch["area"] = 0.06
+    s = run(raw)
+    active = s("aircon_latent_heat", "AC") > 0.
+    assert active[0] and active[6] and not active[9]
+    assert np.min(s("thermal_temperature", "AC")[active]) >= floor - 0.001
+    assert np.min(s("thermal_temperature", "room")[active]) >= 25. - 0.001
+    rh = s("aircon_room_rh", "AC")[0]
+    if floor == 12.:
+        assert abs(rh - 60.) <= 0.15
+    else:
+        assert rh > 60.15
+    assert s("aircon_power", "AC")[9] == 0.
