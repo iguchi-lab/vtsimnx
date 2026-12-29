@@ -1,6 +1,8 @@
 """風向・風速から方位別風圧を算出する。"""
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -15,6 +17,23 @@ _WIND_DIRS = (
 )
 
 
+def _resolve_zero_wind_direction(
+    direction: pd.Series, speed: pd.Series, *, zero_is_north: bool
+) -> pd.Series:
+    """風向0・正の風速の矛盾を一度だけ通知し、明示時だけ北に変換する。"""
+    inconsistent = direction.eq(0) & speed.gt(0)
+    if not inconsistent.any():
+        return direction
+    treatment = "北（16）として扱います" if zero_is_north else "風向不明として方向別風圧を評価しません"
+    warnings.warn(
+        f"風向0・正の風速が {int(inconsistent.sum())} 件あります"
+        f"（最大風速 {speed[inconsistent].max():g} m/s）。{treatment}。",
+        RuntimeWarning,
+        stacklevel=3,
+    )
+    return direction.mask(inconsistent, 16) if zero_is_north else direction
+
+
 def make_wind(
     d: pd.Series,
     s: pd.Series,
@@ -23,6 +42,7 @@ def make_wind(
     c_horizontal: float = -0.90,
     *,
     air_density_kg_m3: float | None = None,
+    zero_is_north: bool = False,
 ) -> tuple[pd.DataFrame, dict[str, pd.Series]]:
     """風向・風速から各方位の風圧を算出する。
 
@@ -31,6 +51,8 @@ def make_wind(
       s: 風速 [m/s] Series
       c_in, c_out, c_horizontal: 風圧係数
       air_density_kg_m3: 空気密度 [kg/m3]。None なら 20degC 近似。
+      zero_is_north: 風速が正の風向0を北とする入力規約が確認できる場合のみ True。
+        いずれも警告し、既定では方向別風圧を0とする。Hは元の風速を使用する。
 
     戻り値:
       (DataFrame, dict[str, Series]) 中間列と方位別風圧（E/S/W/N/H）
@@ -53,6 +75,8 @@ def make_wind(
 
     d = d_num.astype("float64")
     s = s.astype("float64")
+    d = _resolve_zero_wind_direction(d, s, zero_is_north=zero_is_north)
+    directional_speed = s.where(d != 0, 0.0)
     rho = float(air_density(20.0) if air_density_kg_m3 is None else air_density_kg_m3)
     half_rho = rho / 2.0
 
@@ -63,10 +87,10 @@ def make_wind(
     df = pd.DataFrame(index=d.index)
     # E: +sin, S: -cos, W: -sin, N: +cos
     components = {
-        "E": sin_a * s,
-        "S": -cos_a * s,
-        "W": -sin_a * s,
-        "N": cos_a * s,
+        "E": sin_a * directional_speed,
+        "S": -cos_a * directional_speed,
+        "W": -sin_a * directional_speed,
+        "N": cos_a * directional_speed,
     }
     wind_pressure: dict[str, pd.Series] = {}
     for key, speed_col, press_col in _WIND_DIRS:
