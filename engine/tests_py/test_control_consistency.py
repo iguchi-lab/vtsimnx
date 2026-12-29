@@ -237,6 +237,9 @@ def test_temperature_started_humidistat_resolves_cold_return_or_real_cooling(moi
     assert max(s("aircon_reheat", "AC")) == 0.0
     assert min(s("aircon_power", "AC")) > 1.0
     if fan_only:
+        # A rejected OFF trial must preserve the lower current-load fan candidate.
+        design = raw["aircon"][0]["ac_spec"]["V_inner"]["cooling"]["dsgn"]
+        assert max(s("vent_flow_rate", "return->AC")) < design
         assert max(s("aircon_sensible_heat", "AC")) < 1.0
         assert max(s("aircon_cop", "AC")) == 0.0
     else:

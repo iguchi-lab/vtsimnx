@@ -98,7 +98,7 @@ struct AirflowSearch {
         }
         if (stopSetpoint) {
             stopTested = true;
-            pending.clear();
+            // If stopping fails, still try the current-load flow before restoring rated flow.
             return AirflowPoint{0., *stopSetpoint, false};
         }
         // Prefer a feasible demand point to the reference. A stop trial takes precedence.
