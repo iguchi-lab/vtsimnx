@@ -563,11 +563,12 @@ bool applySupplyHumidityToAirconNode(ThermalNetwork& thermalNetwork,
         // The coil target and the unrelaxed acceptance checks above still
         // enforce saturation at the recomputed state.
         if (coupledEnthalpy) {
-            // The simultaneous controller solves a water-balance request
-            // with a separate reheat coil. A quarter step can exhaust the
-            // boundary budget even for a steadily contracting residual.
+            // For a contracting residual at the same operating point, a
+            // humidistat can approach the coil target without crossing it.
+            // Reheat has a separate water-balance request and keeps its cap.
+            const double steadyCap = aircon::humidity_control::enabled(node) ? 1.0 : 0.5;
             const double cap = aircon::humidity_control::simultaneous(node) ? 0.75 :
-                               (contracting ? 0.5 : 0.25);
+                               (contracting ? steadyCap : 0.25);
             relaxation = std::min(relaxation, cap);
         }
         const double mixed = std::isfinite(node.current_x)
