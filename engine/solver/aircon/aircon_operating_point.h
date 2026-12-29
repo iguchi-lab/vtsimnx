@@ -59,7 +59,6 @@ struct AirflowPoint {
 };
 
 struct AirflowSearch {
-    bool seededFromPrevious = false;
     bool initialized = false;
     bool complete = false;
     bool restoring = false;
@@ -72,7 +71,6 @@ struct AirflowSearch {
     std::vector<double> tried;
     std::vector<double> pending;
 
-    bool started() const { return initialized || seededFromPrevious; }
 
     void enqueue(double value) {
         const double r = std::clamp(value, minimumRatio, 1.0);
@@ -94,7 +92,7 @@ struct AirflowSearch {
             pending.clear();
             return AirflowPoint{0., *stopSetpoint, false};
         }
-        if ((alternative || seededFromPrevious) && score.feasible()) return std::nullopt;
+        if (alternative && score.feasible()) return std::nullopt;
         if (pending.empty() && !expanded && !best.feasible()) {
             expanded = true;
             for (double fraction : {0., .25, .5, .75, 1.})

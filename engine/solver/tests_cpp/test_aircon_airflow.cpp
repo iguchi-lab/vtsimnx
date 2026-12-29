@@ -525,14 +525,8 @@ int main() {
         expectTrue(saved && cold.restoring && saved->ratio == first.ratio && !saved->on &&
                    saved->setpoint == 23. && saved->humidityHold && saved->capacityLimited &&
                    saved->fanTrialDone, "restore all stored airflow controls");
-        AirflowSearch warm;
-        warm.seededFromPrevious = true;
-        warm.enqueue(.6);
-        expectTrue(!warm.nextPoint({0., 0.}, trial, trial, false) && !warm.expanded,
-                   "feasible warm start needs no alternative");
         for (const bool meetsTarget : {false, true}) {
             AirflowSearch fan;
-            fan.seededFromPrevious = true;
             fan.enqueue(.6);
             const AirflowPoint mixing{.3, 25., true, true, false, true};
             const auto stop = fan.nextPoint({0., 0.}, mixing, trial, false, 26.);

@@ -315,11 +315,9 @@ void testAirconTimestepSearchInventory() {
     aircon::AirconTimestepSearches searches;
     searches.capacityFlowBoost.insert("AC");
     searches.humidityAirflowSearch["AC"].ratio = 0.4;
-    searches.disableHumidityWarmStart = true;
     aircon::AirconTrialState trial;
     searches.captureTrial(trial);
     searches.capacityFlowBoost.clear();
-    searches.disableHumidityWarmStart = false;
     auto& search = searches.humidityAirflowSearch["AC"];
     search.ratio = 0.9;
     search.tried.push_back(0.4);
@@ -327,7 +325,6 @@ void testAirconTimestepSearchInventory() {
     searches.humidityAirflowSearch["AC2"].ratio = 0.6;
     searches.restoreTrial(trial);
     expectTrue(searches.capacityFlowBoost.count("AC") == 1, "trial restore puts boost back");
-    expectTrue(searches.disableHumidityWarmStart, "trial restore puts the warm-start block back");
     expectTrue(searches.humidityAirflowSearch["AC"].ratio == 0.9,
                "humidity airflow search is not restored from the trial snapshot");
     const auto& retained = searches.humidityAirflowSearch.at("AC");
@@ -337,20 +334,9 @@ void testAirconTimestepSearchInventory() {
                "rollback keeps rejected ratios, pending trials and other units");
     searches.capacityFlowBoost.insert("after-restore");
     searches.humidityAirflowSearch["AC"].ratio = 0.3;
-    searches.disableHumidityWarmStart = true;
     searches.clearTimestep();
-    expectTrue(searches.capacityFlowBoost.empty() && searches.humidityAirflowSearch.empty() &&
-               !searches.disableHumidityWarmStart,
+    expectTrue(searches.capacityFlowBoost.empty() && searches.humidityAirflowSearch.empty(),
                "clearTimestep is default construction of the whole struct");
-
-    AirconController controller;
-    controller.restoreHumidityAirflowWarmRatios({{"warm-start", 0.2}});
-    aircon::AirconAttemptWarmState warm;
-    controller.captureAttemptWarmState(warm);
-    controller.restoreHumidityAirflowWarmRatios({{"warm-start", 0.9}});
-    controller.restoreAttemptWarmState(warm);
-    expectTrue(controller.humidityAirflowWarmRatios().at("warm-start") == 0.2,
-               "attempt restore puts humidity airflow warm ratios back");
 }
 
 void testSupplyHumidityStep() {

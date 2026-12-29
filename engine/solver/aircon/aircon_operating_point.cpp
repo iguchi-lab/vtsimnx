@@ -38,26 +38,14 @@ bool AirconController::rejectHumidityAirflowCandidate(ThermalNetwork& thermal,
     for (auto v:thermal.getGraph().vertices())
         if (!std::isfinite(thermal.getGraph()[v].current_t)) return false;
     auto& snap=*airflowCandidateSnapshot_;
-    if (!snap.initialWarmStart) {
-        auto& search=timestep_.humidityAirflowSearch.at(snap.key);
-        if (search.complete || search.restoring) return false;
-        writeDomainLog(logs,"空調運転点",snap.key+" rejected speculative airflow ratio="+
-            std::to_string(search.ratio)+": "+detail);
-        search.tried.push_back(search.ratio);
-    } else {
-        writeDomainLog(logs,"空調運転点","rejected initial humidity warm start: "+detail);
-    }
+    auto& search=timestep_.humidityAirflowSearch.at(snap.key);
+    if (search.complete || search.restoring) return false;
+    writeDomainLog(logs,"空調運転点",snap.key+" rejected speculative airflow ratio="+
+        std::to_string(search.ratio)+": "+detail);
+    search.tried.push_back(search.ratio);
     snap.network.restore(thermal.getGraph(), ventilation.getGraph());
     timestep_.restoreTrial(snap.trial);
     thermal.syncFlowRatesFromVentilationNetwork(ventilation);
-    if (snap.initialWarmStart) {
-        // Previous airflow is only an initial guess. Retry the canonical
-        // full-flow initial point once, from the unchanged timestep inventory.
-        timestep_.disableHumidityWarmStart=true;
-        timestep_.humidityAirflowSearch.clear();
-        airflowCandidateSnapshot_.reset();
-        return true;
-    }
     timestep_.humidityAirflowSearch.at(snap.key).ratio=snap.ratio;
     advanceHumidityAirflowSearch(thermal,ventilation,collectProcessFlows(thermal, ventilation),logs);
     return true; // Always solve/validate again before exporting any restored state.
@@ -118,12 +106,12 @@ std::string AirconController::invalidCoolingOutlet(ThermalNetwork& thermal, cons
     return {};
 }
 
-// Only a warm start can carry an unneeded fan into a new hour. Compare
-// OFF once, after solving the dry fan point, using the same timestep inventory.
+// A dry initial solution can meet both targets even without circulation.
+// Test OFF once, after solving the dry fan point, using the same timestep inventory.
 std::optional<double> AirconController::dryFanStopTrial(
         ThermalNetwork& thermal, const VertexProperties& node, const FlowRateMap& flows,
         const aircon::operating_point::AirflowSearch& search, aircon::operating_point::Score score) const {
-    if (search.initialized || !search.seededFromPrevious || !score.feasible() ||
+    if (search.initialized || !score.feasible() ||
         !node.on || node.control_mode != AirconControlMode::HumidityPriority ||
         !timestep_.humidityFanTrialDone.count(node.key)) return {};
     const auto context = prepareRuntimeContext(node.key, thermal, node, flows);
@@ -154,8 +142,6 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         const double actualFlow = aircon::network_utils::processFlow(thermal, node.in_node, key, &flows).volume;
         auto finishSelection = [&]() {
             search.complete = true;
-            if (node.on) warm_.humidityAirflowWarmRatio[key] = search.ratio;
-            else warm_.humidityAirflowWarmRatio.erase(key);
             const auto power = estimatePowerAndCOPForAircon(key, thermal, node, flows, logs, false).first;
             std::ostringstream message;
             message << key << " selected airflow ratio=" << search.ratio

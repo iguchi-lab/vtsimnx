@@ -438,10 +438,6 @@ public:
         airflowCandidateSnapshot_.reset();
     }
 
-    const auto& humidityAirflowWarmRatios() const { return warm_.humidityAirflowWarmRatio; }
-    void restoreHumidityAirflowWarmRatios(std::unordered_map<std::string, double> ratios) {
-        warm_.humidityAirflowWarmRatio = std::move(ratios);
-    }
     void captureAttemptWarmState(aircon::AirconAttemptWarmState& out) const { out = warm_; }
     void restoreAttemptWarmState(aircon::AirconAttemptWarmState state) { warm_ = std::move(state); }
 

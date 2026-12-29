@@ -29,7 +29,6 @@ struct AirconTrialState {
     std::unordered_set<std::string> humiditySearchRebase;
     std::unordered_map<std::string, SupplyHumidityStep> boundaryIterations;
     std::unordered_map<std::string, airflow::FanSpeedFixedPoint> fanSpeedFixedPoint;
-    bool disableHumidityWarmStart = false;
 };
 
 // 風量探索は候補をまたぐ。試した比率と未試行の候補を保存・復元の対象から外す。
@@ -46,14 +45,12 @@ struct AirconAttemptWarmState {
     std::unordered_map<std::string, AirconRequestedMode> lastAppliedMode;
     // スケジュール起動の時刻を OFF から解き始めた機器。一度 ON になるか時刻が進むと外す。
     std::unordered_set<std::string> startedOff;
-    std::unordered_map<std::string, double> humidityAirflowWarmRatio;
     std::unordered_map<std::string, onoff::OnOffDurationState> onOffDuration;
     std::unordered_map<std::string, bool> onOffDurationBeganOn;
     std::optional<std::uint64_t> prevAirconStateSig;
 };
 
 struct HumidityCandidateSnapshot {
-    bool initialWarmStart = false;
     std::string key;
     double ratio = 0.0;
     simulation::detail::CoupledNetworkRuntimeState network;
