@@ -507,6 +507,23 @@ int main() {
         expectTrue(better({0, 0}, {0, 15}), "humidity feasibility is the airflow control objective");
         expectTrue(!better({0, 0}, {0, 0}), "equivalent feasible points retain the first solution");
         expectTrue(better({0, 5}, {2, 0}), "hot room cannot win through lower RH alone");
+        // Identical feasible set, different first candidate. A low-power
+        // infeasible trial must never displace a feasible operating point.
+        for (double firstSpeed : {1., .2, .5}) {
+            AirflowSearch reheat;
+            reheat.tried.push_back(firstSpeed);
+            for (double speed : {.2, .5, .7, 1.}) reheat.enqueue(speed);
+            AirflowPoint point{firstSpeed, 27.};
+            for (int i = 0; i < 4; ++i) {
+                const double watts = point.ratio == .2 ? 10. : point.ratio == 1. ? 900. : 300.;
+                const Score score{0., point.ratio == .2 ? .2 : 0., watts};
+                const auto next = reheat.nextPoint(score, point, {}, i > 0);
+                if (i < 3) expectTrue(next && !reheat.restoring, "all reheat candidates are evaluated");
+                if (next) point = *next;
+            }
+            expectNear(point.ratio, .5, 1e-12, "lowest feasible power, lower speed on tie");
+            expectNear(reheat.best.powerW.value(), 300., 1e-12, "order independent reheat power");
+        }
         AirflowSearch search;
         search.minimumRatio = 0.2;
         search.tried = {0.2, 0.5};
