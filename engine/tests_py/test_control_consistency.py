@@ -261,3 +261,23 @@ def test_humidity_airflow_warm_start_rechecks_capacity_and_coil_direction(moist)
                   np.array([27.0, 24.8, 24.8])[active] + 0.001)
     assert max(s("aircon_reheat", "AC")) == 0.0
     assert max(s("aircon_sensible_heat", "AC") + s("aircon_latent_heat", "AC")) <= 500.01
+
+
+@pytest.mark.parametrize("method", ["bf", "coil_aoaf"])
+def test_humidity_priority_duct_wet_coil_conserves_exported_water_and_heat(method):
+    raw = _remote_return_humidity_case([27.0] * 3, [0.018] * 3)
+    raw["nodes"][-1].update(calc_x=True, v=30.0, x=0.018)
+    ac = raw["aircon"][0]
+    ac["ac_spec"]["V_inner"]["cooling"]["dsgn"] = 0.5
+    ac["ac_spec"]["latent_method"] = method
+    if method == "coil_aoaf":
+        ac["ac_spec"]["Ao"] = 2.0
+    s = run(raw)
+    mass = abs(s("vent_mass_flow_rate", "return->AC"))
+    x_in, x_out = s("humidity_x", "return"), s("humidity_x", "AC")
+    t_out = s("thermal_temperature", "AC")
+    latent = mass * np.maximum(0, x_in-x_out) * (2500800.0-2366.8*t_out)
+    actual = s("aircon_latent_heat", "AC")
+    active = s("aircon_operating_mode", "AC") == 2
+    assert max(actual) > 1.0
+    assert max(abs(latent[active]-actual[active])) <= 0.1

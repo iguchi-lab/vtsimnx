@@ -170,6 +170,10 @@ private:
                                                            bool logDetail,
                                                            double* ratedCopEstimateW = nullptr) const;
 
+    // 同じ固定風量のコイル境界精度を能力探索と最終受理に使用する。
+    static double supplyBoundaryTolerance(const VertexProperties& unit, double xTol,
+                                          bool fixedDuct = false);
+
     // 吹出湿度の固定境界。割線加速と緩和は現状維持。境界が動いたら true。
     bool applySupplyHumidityBoundary(ThermalNetwork& thermalNetwork,
                                      const std::string& airconKey,
