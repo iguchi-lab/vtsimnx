@@ -15,9 +15,9 @@ jobs:
     steps:
       - run: |
           for i in $(seq 1 120); do
-            id=$(gh api repos/${{ github.repository }}/actions/runs/52420983086/artifacts --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .id')
+            id=$(gh api repos/${{ github.repository }}/actions/runs/52424413868/artifacts --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .id')
             if [ -n "$id" ]; then break; fi
-            status=$(gh api repos/${{ github.repository }}/actions/runs/52420983086 --jq .status)
+            status=$(gh api repos/${{ github.repository }}/actions/runs/52424413868 --jq .status)
             if [ "$status" = "completed" ]; then exit 1; fi
             sleep 10
           done
@@ -29,9 +29,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {grade: 4, transport: sensible, control: humidity_priority, method: bf}
-          - {grade: 6, transport: sensible, control: humidity_priority, method: coil_aoaf}
+        grade: [4, 6]
+        transport: [sensible, enthalpy]
+        control: [humidity_priority]
+        method: [bf, coil_aoaf]
     env:
       PYTHONPATH: .:engine
       PYTHONHASHSEED: 0
@@ -55,7 +56,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: solver-release
-          run-id: 52420983086
+          run-id: 52424413868
           github-token: ${{ github.token }}
           path: binaries/head
       - uses: actions/download-artifact@v4
@@ -73,4 +74,5 @@ jobs:
         with:
           name: profile-${{ matrix.grade }}-${{ matrix.transport }}-${{ matrix.control }}-${{ matrix.method }}
           path: |
-            trace.log
+            summary.json
+            paired.json
