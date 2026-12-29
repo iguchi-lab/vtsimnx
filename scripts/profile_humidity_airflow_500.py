@@ -1,0 +1,92 @@
+"""Validation only: 500 summer hours from pinned Tokyo 2025, grade 4/6 05P."""
+import collections
+from datetime import datetime, timedelta
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+import numpy as np
+from scripts.paired_tokyo import verify_weather
+from scripts.verify_tokyo_matrix import prepare, tokyo_annual
+
+verify_weather()
+grade = int(os.environ.get("GRADE", "6"))
+model = prepare(tokyo_annual.weather(), "05p", grade, 1)
+index = model["simulation"]["index"]
+length = index["length"]
+assert length == 9168, index
+start = 408 + (datetime(2025, 7, 1)-datetime(2025, 1, 1)).days*24
+n = 500
+def slice_hours(v):
+    if isinstance(v, dict):
+        return {k:slice_hours(x) for k,x in v.items()}
+    if isinstance(v, list):
+        if len(v)==length and all(not isinstance(x,(dict,list)) for x in v):
+            return v[start:start+n]
+        return [slice_hours(x) for x in v]
+    return v
+model = slice_hours(model)
+model["simulation"]["index"].update(start="2025-07-01T00:00:00", end=(datetime(2025,7,1)+timedelta(hours=n-1)).isoformat(), length=n)
+model["simulation"].pop("warmup", None)
+model["simulation"].setdefault("coupling", {})["moist_enthalpy_enabled"] = os.environ.get("TRANSPORT")=="enthalpy"
+mode = os.environ["CONTROL"]
+method = os.environ["METHOD"]
+model["simulation"].setdefault("log", {})["verbosity"] = 0
+units = [u for u in model["nodes"] if u.get("type")=="aircon"]
+assert len(units)==1
+for u in units:
+    u.update(mode=[2]*n, pre_temp=[27.]*n, pre_rh=[60.]*n,
+             control_mode=mode, max_overcooling=2.0)
+    u["ac_spec"]["latent_method"] = method
+data = json.dumps(model, ensure_ascii=False, allow_nan=False).encode()
+raw = Path("summer-input.json")
+raw.write_bytes(data)
+results=[]
+for label,exe in [("base",Path("binaries/base/vtsimnx_solver").resolve())]+([("head",Path("binaries/head/vtsimnx_solver").resolve())] if Path("binaries/head/vtsimnx_solver").exists() else []):
+    for prof in (False,True):
+        folder=Path(f"run-{label}-{int(prof)}")
+        folder.mkdir()
+        (folder/"input.json").write_bytes(data)
+        env={k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
+        if prof: env["VTSIMNX_AIRCON_PROFILE"]="2"
+        start_time=time.monotonic()
+        p=subprocess.run([str(exe),"input.json","out.json"],cwd=folder,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=900)
+        elapsed=time.monotonic()-start_time
+        meta=json.loads((folder/"out.json").read_text())
+        if p.returncode or meta.get("status")!="ok":
+            print("FAIL",label,meta.get("error"),p.stderr[-2000:])
+            raise RuntimeError("solver failed")
+        m=meta["metrics"]; assert m["solve_timesteps"]==n
+        art=folder/meta["artifact_dir"]
+        schema=json.loads((art/"schema.json").read_text())["series"]
+        def read(field):
+            files=field.replace("_", ".", 1)
+            return np.memmap(art/(files+".f32.bin"),"<f4","r").reshape(n,-1).astype(float)
+        fields={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in art.glob("*.f32.bin")}
+        row={"label":label,"profile":prof,"seconds":elapsed,"input_sha256":hashlib.sha256(data).hexdigest(),"series":fields,
+             "metrics":{k:v for k,v in m.items() if k in ("solve_timesteps","coupled_iterations","outer_iterations","pressure_solve_calls","aircon_recalc_total","humidity_factorizes","pressure_ms","thermal_ms","humidity_ms","aircon_ms","hvac_final")},
+             "max_temperature_unmet":float(read("aircon_temperature_unmet").max()),
+             "max_RH":float(read("aircon_room_rh").max()),
+             "mean_RH":float(read("aircon_room_rh").mean()),
+             "electricity_kWh":float(read("aircon_power").sum()/1000)}
+        if prof:
+            profile=m["aircon_profile"]
+            assert not profile["omitted"]
+            count=collections.Counter()
+            cost=collections.defaultdict(float)
+            step_trials=collections.Counter()
+            prev={}
+            for vals in profile["rows"]:
+                rec=dict(zip(profile["columns"],vals))
+                step=rec["step_1based"]
+                why=prev.get(step,"initial")
+                count[why]+=1
+                cost[why]+=rec["pass_ms"]
+                if rec["exit"]=="humidity_search": step_trials[step]+=1
+                prev[step]=rec["exit"]
+            row.update(counts=dict(count),cost_ms=dict(cost),candidate_histogram=dict(collections.Counter(step_trials.get(i,0) for i in range(1,n+1))))
+        results.append(row)
+        Path("summary.json").write_text(json.dumps(results,indent=2))
+        print(json.dumps(row),flush=True)
