@@ -76,7 +76,7 @@
 
 `nocturnal_gain_by_angles` の入力と出力は、放射損失を正とした W/m² である。積算放射量 [Wh/m²] を使う場合は区間長 [h] で除してから渡す。符号と推算式は [機能ガイド](archenv_comfort_nocturnal_wind_usage.md)を参照する。
 
-`moisture_capacity` は raw builder と直接 solver 入力で意味が異なる。builder は元の室に容量を残さず、追加節点と `k=C/Δt` の伝達枝を生成する。時間刻み変更時には伝達係数も変わるため、物性を固定した時間離散化誤差の検証と区別する。
+`moisture_capacity` は raw builder と直接 solver 入力で意味が異なる。builder は元の室に容量を残さず、追加節点と `k=C/τ` の伝達枝を生成する。τ は `moisture_time_constant_s`（秒）。省略時は従来どおり計算刻みを使う。刻みを変えて応答を比較する場合は同じ時定数を明示する。
 
 ## 主な成果物 series
 

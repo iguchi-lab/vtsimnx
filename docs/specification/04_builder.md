@@ -66,7 +66,7 @@ C_T は thermal_mass [J/K]、V は m³。C_a>C_T+10^-9 の場合は ValueError�
 
 入力容量及び Δt は有限で正とする。key_mx（calc_x=True、calc_t=False、type=capacity、subtype=moisture、ref_node=key）を追加し、moisture_capacity=C_x とする。初期 x は元ノードの x、省略時0を用いる。
 
-key_mx→key の熱枝を type=conductance、conductance=0、moisture_conductance=C_x/Δt として追加する。元ノードの容量・単位項目を削除する。これは熱容量の「旧温度境界」と同じ処理ではなく、材料側湿度も未知数とする二ノードの湿気結合である。
+key_mx→key の熱枝を type=conductance、conductance=0、moisture_conductance=C_x/τ として追加する。τ は moisture_time_constant_s（正の有限値、秒）で、省略時は従来どおり Δt。元ノードの容量・単位・時定数を削除する。これは熱容量の「旧温度境界」と同じ処理ではなく、材料側湿度も未知数とする二ノードの湿気結合である。
 
 add_moisture_capacity=False は容量を削除して無効化する。ソルバへ容量を直渡しする指定ではない。
 

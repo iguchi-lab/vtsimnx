@@ -8,6 +8,7 @@ logger = get_logger(__name__)
 
 # [J/kg] 蒸発潜熱（簡易一定値）
 _LATENT_HEAT_J_PER_KG = 2_500_000.0
+_CAPACITY_FIELDS = ("moisture_capacity", "moisture_capacity_unit", "moisture_time_constant_s")
 
 
 def _require_positive_finite(value: float, *, name: str, context: str) -> float:
@@ -63,7 +64,7 @@ def add_moisture_capacity(node: dict, time_step: float) -> tuple[list, list]:
     """
     材料側の湿気容量ノードと湿気伝達ブランチを追加する。
     - ノード: <key>_mx（calc_x=true）
-    - ブランチ: <key>_mx-><key>（moisture_conductance = moisture_capacity / dt）
+    - ブランチ: <key>_mx-><key>（moisture_conductance = moisture_capacity / 応答時定数、省略時は dt）
     """
     nodes: list = []
     thermal_branches: list = []
@@ -76,6 +77,13 @@ def add_moisture_capacity(node: dict, time_step: float) -> tuple[list, list]:
     _require_positive_finite(dt, name="timestep", context="moisture_capacity expansion")
 
     cap = _normalize_moisture_capacity(node)
+    # Exchange with a fixed air humidity gives C dx/dt = (C/tau) (x_air - x).
+    try:
+        tau = float(node.get("moisture_time_constant_s", dt))
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"node {key}: invalid moisture_time_constant_s") from exc
+    _require_positive_finite(tau, name="moisture_time_constant_s", context=f"node {key}")
+    transfer = _require_positive_finite(cap / tau, name="moisture_conductance", context=f"node {key}")
     init_x = node.get("x", 0.0)
 
     logger.info("　湿気容量ノード【%s_mx】を追加します。", key)
@@ -101,7 +109,7 @@ def add_moisture_capacity(node: dict, time_step: float) -> tuple[list, list]:
             "type": "conductance",
             "subtype": "moisture_capacity",
             "conductance": 0.0,
-            "moisture_conductance": cap / dt,
+            "moisture_conductance": transfer,
         }
     )
     return nodes, thermal_branches
@@ -123,19 +131,19 @@ def strip_moisture_capacity_fields(node_config: list) -> None:
     add_moisture_capacity=False のとき、solver へ直接渡さないよう moisture_capacity を除去する。
 
     False は「材料側ノードへ展開しない別モデル」ではなく「湿気容量を無効」と解釈する。
-    moisture_capacity / moisture_capacity_unit のどちらか一方でもあれば両方除去する。
+    容量、入力単位、応答時定数をすべて除去する。
     """
     for node in node_config:
         if not isinstance(node, dict):
             continue
-        if "moisture_capacity" not in node and "moisture_capacity_unit" not in node:
+        if not any(k in node for k in _CAPACITY_FIELDS):
             continue
+        for field in _CAPACITY_FIELDS:
+            node.pop(field, None)
         logger.info(
             "　湿気容量を無効化します（add_moisture_capacity=False）: key=%s",
             node.get("key", "?"),
         )
-        node.pop("moisture_capacity", None)
-        node.pop("moisture_capacity_unit", None)
 
 
 def process_moisture_capacities(node_config: list, time_step: float) -> tuple[list, list]:
@@ -150,17 +158,15 @@ def process_moisture_capacities(node_config: list, time_step: float) -> tuple[li
         if not isinstance(node, dict):
             continue
         has_cap = "moisture_capacity" in node
-        has_unit = "moisture_capacity_unit" in node
-        if has_unit and not has_cap:
-            raise ValueError(
-                f"node {node.get('key', '?')}: moisture_capacity_unit without moisture_capacity"
-            )
+        for field in _CAPACITY_FIELDS[1:]:
+            if field in node and not has_cap:
+                raise ValueError(f"node {node.get('key', '?')}: {field} without moisture_capacity")
         if has_cap:
             node["calc_x"] = True
             add_nodes, add_tb = add_moisture_capacity(node, time_step)
             add_nodes_all.extend(add_nodes)
             add_tb_all.extend(add_tb)
-            node.pop("moisture_capacity", None)
-            node.pop("moisture_capacity_unit", None)
+            for field in _CAPACITY_FIELDS:
+                node.pop(field, None)
     logger.info("湿気容量の追加が完了しました。")
     return add_nodes_all, add_tb_all

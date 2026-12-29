@@ -335,6 +335,7 @@ class NodeModel(_UnitTiming):
         json_schema_extra=field_extra(THERMAL_MASS_J_K),
     )
     moisture_capacity: float | None = Field(default=None, description="builder が材料側の追加節点へ展開する付加湿気容量。単位は moisture_capacity_unit")
+    moisture_time_constant_s: float | None = Field(default=None, gt=0, allow_inf_nan=False, description="空気湿度固定時の材料応答時定数 [s]。省略時は計算刻み")
     moisture_capacity_unit: str | None = Field(default=None, description="湿気容量の入力単位。\"J/(kg/kg')\"（既定）または \"kg/(kg/kg)\"")
     w: ScalarOrSeries | None = Field(default=None, description="材料状態。calc_x=true では初期値（一定の配列は初期値に畳み、変化する配列は拒否）。湿気求解後は current_x に追従")
     ref_node: str | None = Field(default=None, description="参照ノード（nodes[].key）")

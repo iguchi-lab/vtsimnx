@@ -24,7 +24,9 @@ moisture_conductance は表記方向によらず双方向結合である。
 
 ### 2.1 材料の湿気容量の展開
 
-add_moisture_capacity（既定 true）の場合、ビルダーは moisture_capacity を持つノード key ごとに、材料ノード `key_mx`（type=capacity、subtype=moisture、calc_x=true、calc_t=false、ref_node=key、初期 x は key の x、既定0）と、湿気伝達枝 `key_mx->key`（conductance=0、moisture_conductance=C_m/Δt）を加え、元ノードの moisture_capacity を除いて calc_x=true とする。C_m は内部単位 kg/(kg/kg) の容量で、moisture_capacity_unit が "J/(kg/kg')"（既定）なら moisture_capacity/2.5×10⁶、"kg/(kg/kg)" ならそのままとする。moisture_capacity は有限かつ正でなければ入力エラーとする。add_moisture_capacity=false の場合は moisture_capacity と moisture_capacity_unit を除き、材料ノードを作らず calc_x も変えない。
+add_moisture_capacity（既定 true）の場合、ビルダーは moisture_capacity を持つノード key ごとに、材料ノード `key_mx`（type=capacity、subtype=moisture、calc_x=true、calc_t=false、ref_node=key、初期 x は key の x、既定0）と、湿気伝達枝 `key_mx->key`（conductance=0、moisture_conductance=C_m/τ）を加え、元ノードの moisture_capacity を除いて calc_x=true とする。C_m は内部単位 kg/(kg/kg) の容量で、moisture_capacity_unit が "J/(kg/kg')"（既定）なら moisture_capacity/2.5×10⁶、"kg/(kg/kg)" ならそのままとする。moisture_capacity は有限かつ正でなければ入力エラーとする。add_moisture_capacity=false の場合は 容量・単位・時定数を除き、材料ノードを作らず calc_x も変えない。
+
+τ は空気湿度を一定に保ったときの材料応答時定数 moisture_time_constant_s（正の有限値、秒）。省略時は Δt。標準住宅の room_nodes は τ=3600 s を明示し、時間刻み変更時も伝達係数を維持する。材料の時間積分には実際の Δt を用いる。
 
 発湿源は指定された枝の target に加える。湿気移流は、換気計算で受理した質量流量 M を使う。既定の質量流量収支では風上の温度による密度 ρ(T) が反映され、`ventilation_density="moist"` では湿度も反映される。湿気計算の中で密度を評価し直さない。貯湿の ρ₀V は固定の密度を使う。
 
