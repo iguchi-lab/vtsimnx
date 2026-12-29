@@ -146,3 +146,19 @@ def test_moist_humidistat_fixed_fan(method, tmp_path):
     latent = np.asarray(read_series(art, out, "aircon_latent_heat", "AC"))
     assert np.all(latent[[0, 1, 2, 6, 7, 8]] > 1)
     assert latent[5] == latent[9] == 0
+
+
+def test_wet_dry_crossing_at_same_flow():
+    """A dry mixing solve used to jump straight back to a wet boundary."""
+    raw = fan_case("coil_aoaf")
+    raw["nodes"][1]["calc_p"] = False
+    raw["nodes"][2]["v"] = 0.
+    raw["aircon"][0]["ac_spec"]["min_process"] = {"cooling": 2.7, "heating": 2.7}
+    raw["heat_source"] = [{"room": "room", "generation_rate": [62.] * 10,
+                           "convection": 1., "radiation": 0.}]
+    raw["humidity_source"] = [{"room": "room", "generation_rate": [44 / 2550000] * 10}]
+    result = run(raw)
+    latent = result("aircon_latent_heat", "AC")
+    assert np.all(np.isfinite(latent))
+    assert latent[6] > 0.
+    assert latent[9] == 0.

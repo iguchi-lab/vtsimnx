@@ -354,6 +354,14 @@ void testSupplyHumidityStep() {
         history.afterFanUpdate();
         expectTrue(!history.contracting(-.0008, 26., .1, regime), "fan update invalidates history");
     }
+    aircon::SupplyHumidityStep crossing;
+    crossing.relaxation(.013, .0001, 25., .1, "dry", true);
+    auto moved = crossing;
+    moved.afterFanUpdate();
+    expectNear(crossing.relaxation(.014, -.002, 25., .1, "wet", true), .25, 1e-12,
+               "wet trial bisects the interval before returning to a dry solution");
+    expectNear(moved.relaxation(.014, -.002, 25., .1, "wet", true), 1., 1e-12,
+               "fan update invalidates the previous dry point");
     aircon::SupplyHumidityStep rh95, normal, otherRegime;
     expectTrue(rh95.relaxation(.012, -.001, 26., .1, "rh95", false, true) == 1.,
                "try wet RH95 target on first observation");
