@@ -91,18 +91,20 @@ struct AirflowSearch {
 
     std::optional<AirflowPoint> nextPoint(Score score, const AirflowPoint& solved,
                                            AirflowPoint proposal, bool alternative,
-                                           std::optional<double> stopSetpoint = std::nullopt) {
-        if (stopSetpoint || better(score, best)) {
+                                           std::optional<double> fanSetpoint = std::nullopt) {
+        if (fanSetpoint || better(score, best)) {
             best = score;
             bestPoint = solved;
         }
-        if (stopSetpoint) {
+        if (fanSetpoint && !stopTested) {
             stopTested = true;
             // If stopping fails, still try the current-load flow before restoring rated flow.
-            return AirflowPoint{0., *stopSetpoint, false};
+            return AirflowPoint{0., *fanSetpoint, false};
         }
-        // Prefer a feasible demand point to the reference. A stop trial takes precedence.
-        if (alternative && score.feasible()) return std::nullopt;
+        // After a feasible dry fan point, accept OFF or another dry fan point.
+        // Reducing flow alone is no reason to start the compressor.
+        const bool startsCompressor = stopTested && solved.on && !fanSetpoint;
+        if (alternative && score.feasible() && !startsCompressor) return std::nullopt;
         if (!pending.empty()) {
             proposal.ratio = pending.front();
             pending.erase(pending.begin());

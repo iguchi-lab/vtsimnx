@@ -126,9 +126,9 @@ private:
     aircon::latent::LatentProcessResult evaluateLoads(const RuntimeContext& context,
                                                       const VertexProperties& unit) const;
 
-    std::optional<double> dryFanStopTrial(
+    std::optional<double> dryFanSetpoint(
         ThermalNetwork& thermal, const VertexProperties& node, const FlowRateMap& flows,
-        const aircon::operating_point::AirflowSearch& search, aircon::operating_point::Score score) const;
+        aircon::operating_point::Score score) const;
 
     struct CapacityCandidate;
     std::vector<CapacityCandidate> collectCapacityCandidates(

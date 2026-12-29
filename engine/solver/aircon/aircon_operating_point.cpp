@@ -109,10 +109,10 @@ std::string AirconController::invalidCoolingOutlet(ThermalNetwork& thermal, cons
 
 // A dry solution can meet both targets even without circulation.
 // Test OFF once, after solving the dry fan point, using the same timestep inventory.
-std::optional<double> AirconController::dryFanStopTrial(
+std::optional<double> AirconController::dryFanSetpoint(
         ThermalNetwork& thermal, const VertexProperties& node, const FlowRateMap& flows,
-        const aircon::operating_point::AirflowSearch& search, aircon::operating_point::Score score) const {
-    if (search.stopTested || !score.feasible() ||
+        aircon::operating_point::Score score) const {
+    if (!score.feasible() ||
         !node.on || node.control_mode != AirconControlMode::HumidityPriority ||
         !timestep_.humidityFanTrialDone.count(node.key)) return {};
     const auto context = prepareRuntimeContext(node.key, thermal, node, flows);
@@ -196,7 +196,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
             finishSelection();
             continue;
         }
-        const auto stop = dryFanStopTrial(thermal, node, flows, search, score);
+        const auto fanSetpoint = dryFanSetpoint(thermal, node, flows, score);
         const bool solvedAlternative = search.initialized;
         std::optional<double> demandFlow;
         if (!solvedAlternative) {
@@ -239,7 +239,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         updateGrid(search, node, score, room.current_t, moistEnthalpyEnabled_, [&] {
             return prepareRuntimeContext(key, thermal, node, flows);
         });
-        const auto next = search.nextPoint(score, solved, {1., setpoint, true, hold}, solvedAlternative, stop);
+        const auto next = search.nextPoint(score, solved, {1., setpoint, true, hold}, solvedAlternative, fanSetpoint);
         if (!next) {
             finishSelection();
             continue;

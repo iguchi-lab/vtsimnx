@@ -548,6 +548,19 @@ int main() {
         expectTrue(saved && cold.restoring && saved->ratio == first.ratio && !saved->on &&
                    saved->setpoint == 23. && saved->humidityHold && saved->capacityLimited &&
                    saved->fanTrialDone, "restore all stored airflow controls");
+        for (const bool dry : {false, true}) {
+            AirflowSearch fan;
+            fan.enqueue(.3);
+            const AirflowPoint rated{1., 25., true, true, false, true};
+            const auto off = fan.nextPoint({0., 0.}, rated, trial, false, 26.);
+            expectTrue(off && !off->on, "test OFF before reducing fan flow");
+            const auto reduced = fan.nextPoint({0., 2.}, *off, trial, true);
+            expectTrue(reduced && reduced->on && reduced->ratio == .3, "retain demand flow after OFF");
+            const auto restore = fan.nextPoint({0., 0.}, *reduced, trial, true,
+                                                dry ? std::optional<double>(26.) : std::nullopt);
+            expectTrue(dry ? !restore : (restore && restore->on && restore->ratio == 1.),
+                       "reduce fan flow only when it does not start the compressor");
+        }
         for (const bool meetsTarget : {false, true}) {
             AirflowSearch fan;
             fan.enqueue(.3);
