@@ -393,9 +393,14 @@ struct AttemptControl {
     }
 };
 
-bool canRejectAirflowTrial(const simulation::Error& error) {
+bool canRejectAirflowTrial(const simulation::Error& error, const simulation::AirconIterationBudget& budget) {
+    // Exhausting a speculative operating point's supply-boundary budget
+    // is the same kind of unavailable point as exhausting its PTX budget.
+    // Other water solver errors (and initial/final points) still propagate.
     return dynamic_cast<const simulation::ThermalDomainError*>(&error) != nullptr ||
-           error.code() == simulation::ErrorCode::CouplingMaxIterations;
+           error.code() == simulation::ErrorCode::CouplingMaxIterations ||
+           (error.code() == simulation::ErrorCode::HumidityNotConverged &&
+            budget.supplyBoundaryExhausted());
 }
 } // namespace
 
@@ -467,25 +472,24 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
             ctx.aircon.syncHumidityBoundariesBeforeSolve(ctx.thermal);
             ctx.aircon.prepareAirflowForSolve(ctx.thermal, ctx.ventilation);
             const bool wetDuct = control.prepareDuctTrial(iteration);
+            simulation::AirconIterationAction airconAction;
             try {
                 setTrialRelaxation(ctx, innerCtx, budget, wetDuct, dampDuctRetry, previousRejections);
                 runInnerCoupling(innerCtx, logEnabled, iteration, initial, step, totalIterations,
                                  heatSources, forceMinTwo && iteration == 0);
+                runDecoupledHumidityStep(innerCtx, initial, iteration);
+                ensureControlFlows(ctx, step);
+                band.selectBoundaries(ctx, iteration);
+                airconAction = control.advance(step.flowRates, heatingRestartBandK, loopIndex1Based);
             } catch (const simulation::OppositeModeOutletTemperatureError&) {
                 throw; // The mode retry owns this failure.
             } catch (const simulation::Error& error) {
-                if (!canRejectAirflowTrial(error) || !rejectCandidate(error.what()) ||
+                if (!canRejectAirflowTrial(error, budget) || !rejectCandidate(error.what()) ||
                     !budget.startNextCandidate()) throw;
                 recordPass("trial_rejected");
                 heatSources.humidityLatent = acceptedLatent;
                 continue;
             }
-
-            runDecoupledHumidityStep(innerCtx, initial, iteration);
-
-            ensureControlFlows(ctx, step);
-            band.selectBoundaries(ctx, iteration);
-            const auto airconAction = control.advance(step.flowRates, heatingRestartBandK, loopIndex1Based);
             if (airconAction != simulation::AirconIterationAction::Accept) {
                 const auto reason = simulation::airconPassName(airconAction);
                 innerCtx.changedBoundary = reason;

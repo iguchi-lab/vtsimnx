@@ -36,11 +36,14 @@ struct AirconIterationBudget {
         return true;
     }
 
+    bool supplyBoundaryExhausted() const { return boundary >= maxBoundary; }
+
     // 吹出湿度の反復だけ別枠で数える。false は湿度境界の上限到達。
     bool count(AirconIterationAction action, bool& refreshDuctLimit) {
         if (action == AirconIterationAction::RecomputeForSupplyHumidity) {
             if (boundary >= maxBoundary / 2) refreshDuctLimit = false;
-            return ++boundary < maxBoundary;
+            ++boundary;
+            return !supplyBoundaryExhausted();
         }
         refreshDuctLimit = false;
         boundary = 0;

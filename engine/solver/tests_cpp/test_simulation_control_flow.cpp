@@ -1046,11 +1046,12 @@ void testAirconIterationBudget() {
     for (int pass = 1; pass <= 4; ++pass) {
         const bool allowed = budget.count(Action::RecomputeForSupplyHumidity, refresh);
         expectTrue(allowed == (pass < 4), "boundary limit checked after increment");
+        expectTrue(budget.supplyBoundaryExhausted() == !allowed, "only exhausted boundary can reject a point");
         expectTrue(refresh == (pass <= 2), "ordinary fallback starts after half the budget");
         expectTrue(budget.control == 0, "humidity preserves control iterations");
     }
     expectTrue(budget.count(Action::RecomputeForFlow, refresh) && budget.control == 1 &&
-               budget.boundary == 0, "flow consumes control and resets boundary");
+               budget.boundary == 0 && !budget.supplyBoundaryExhausted(), "flow consumes control and resets boundary");
     expectTrue(budget.startNextCandidate() && budget.control == 0 && budget.boundary == 0,
                "new airflow candidate gets a fresh budget");
     for (auto action : {Action::RecomputeForControl, Action::RecomputeForCapacity, Action::Accept}) {
