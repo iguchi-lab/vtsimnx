@@ -63,6 +63,12 @@ void reopenInterval(HumiditySearchBracket& b, double floor, double requested,
          error > 0.0 ? old : std::min(requested, old + width)};
 }
 
+// Near fan-only operation a small room setpoint step can still move
+// the supply temperature by more than the fan acceptance band.
+double humidityStepTolerance(bool dryTarget) {
+    return dryTarget ? aircon::tol::kBracketSpanK : aircon::tol::kSetpointK;
+}
+
 double nextHumiditySetpoint(HumiditySearchBracket& b, double floor, double requested,
                             double old, double error, bool rebase, bool dryFanTrial, bool dryTarget, bool fanDone) {
     using namespace aircon::tol;
@@ -103,10 +109,13 @@ double nextHumiditySetpoint(HumiditySearchBracket& b, double floor, double reque
     // A return-air change can move the zero-duty root outside the old
     // interval. Resolve it to the same tolerance used for fan power.
     const double residualTol = dryTarget ? kTempBandK : kTempSearchK;
-    if (std::abs(next - old) <= kSetpointK && std::abs(error) > residualTol &&
+    if (std::abs(next - old) <= humidityStepTolerance(dryTarget) && std::abs(error) > residualTol &&
         ((error > 0.0 && old > floor + kTempBandK) ||
          (error < 0.0 && old < requested - kTempBandK))) {
         reopenInterval(b, floor, requested, old, error);
+        // A provisional supply temperature may have excluded the root.
+        // Rebuild this interval only from settled humidity boundaries.
+        b.settleSupply = true;
         next = 0.5 * (b.low + b.high);
     }
     return next;
@@ -160,7 +169,7 @@ bool AirconController::advanceHumidityOvercoolSearch(const std::string& airconKe
             << ", bracket=[" << bracket.low << "," << bracket.high << "]";
         writeDomainLog(logs, "空調", searchLog.str());
     }
-    if (std::abs(next - old) > aircon::tol::kSetpointK) {
+    if (std::abs(next - old) > humidityStepTolerance(dryTarget)) {
         nodeProps.current_pre_temp = next;
         if (outProposals) {
             auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
