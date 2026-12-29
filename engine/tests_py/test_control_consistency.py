@@ -214,3 +214,4 @@ def test_humidity_priority_can_meet_demand_by_dry_return_air_without_heating(ret
     assert max(s("aircon_latent_heat", "AC")) < 1.0
     assert max(s("aircon_reheat", "AC")) == 0
     assert min(s("aircon_power", "AC")) > 1.0  # Intentional fan-only operation.
+    assert max(s("aircon_cop", "AC")) == 0.0  # No compressor on the dry-mixing root.

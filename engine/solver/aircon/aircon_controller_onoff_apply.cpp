@@ -78,6 +78,17 @@ void AirconController::applyHumidistatOnOffOverride(
     minimum = result.on && coolingPlan.hold;
     result.logMessage = nodeProps.key + (result.on ? " humidistat: ON" : " humidistat: OFF") +
         (request.blocked ? " (overcooling floor requires heating)" : "");
+    if (logVerbosity_ >= 2) {
+        std::ostringstream detail;
+        detail << std::setprecision(10)
+            << " was_on=" << nodeProps.on << " T_room=" << currentTemp
+            << " T_floor=" << floor << " T_eff=" << nodeProps.current_pre_temp
+            << " Qreq=" << nodeProps.required_heat_w << " Q_heating=" << heatingNeededW
+            << " T_request=" << request.temperature << " X_request=" << request.humidity
+            << " humidity_hold=" << humidityTrial << " may_cool=" << mayCool
+            << " reheat=" << request.reheat << " blocked=" << request.blocked;
+        result.logMessage += detail.str();
+    }
 }
 
 void AirconController::finalizeOrdinaryMinProcess(
