@@ -51,7 +51,8 @@ bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bo
     // A duct needs an established fan setting. A direct unit has fixed flow.
     if (duct)
         return node.calc_p && node.in_node != node.set_node &&
-               (!node.on || fixedFan || refresh || node.current_pre_temp == node.current_requested_pre_temp);
+               (!node.on || refresh || node.current_pre_temp == node.current_requested_pre_temp ||
+                (fixedFan && node.aircon_step.humidity_overcool_hold));
     return !node.calc_p && aircon::capacity::directRoomUnit(node);
 }
 
