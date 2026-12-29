@@ -30,15 +30,17 @@ struct CoolingRequest {
 struct Score {
     double temperatureExcess = 0.0;
     double humidityExcess = 0.0;
+    std::optional<double> powerW = std::nullopt;
     bool feasible() const { return temperatureExcess <= 0.1 && humidityExcess <= 0.1; }
+    bool acceptFirst() const { return feasible() && !powerW; }
 };
 
 // The requested cooling temperature is an upper constraint. Within that
-// envelope, reduce RH shortfall. Equivalent points retain the first solution;
-// electricity is an output, not a control objective. Never reward RH that
+// envelope, reduce RH shortfall. Only simultaneous control ranks feasible points by power. Never reward RH that
 // fell only because an underpowered candidate let the room overheat.
 inline bool better(const Score& a, const Score& b) {
     if (a.feasible() != b.feasible()) return a.feasible();
+    if (a.feasible()) return a.powerW < b.powerW;
     const double at = std::max(0.0, a.temperatureExcess - 0.1);
     const double bt = std::max(0.0, b.temperatureExcess - 0.1);
     if (std::abs(at - bt) > 0.01) return at < bt;
@@ -89,10 +91,16 @@ struct AirflowSearch {
         }
     }
 
+    bool prefer(const Score& score, double speed) const {
+        if (score.powerW && score.feasible() && best.feasible() && score.powerW == best.powerW)
+            return speed < bestPoint.ratio;
+        return better(score, best);
+    }
+
     std::optional<AirflowPoint> nextPoint(Score score, const AirflowPoint& solved,
                                            AirflowPoint proposal, bool alternative,
                                            std::optional<double> fanSetpoint = std::nullopt) {
-        if (fanSetpoint || better(score, best)) {
+        if (fanSetpoint || prefer(score, solved.ratio)) {
             best = score;
             bestPoint = solved;
         }
@@ -104,7 +112,7 @@ struct AirflowSearch {
         // After a feasible dry fan point, accept OFF or another dry fan point.
         // Reducing flow alone is no reason to start the compressor.
         const bool startsCompressor = stopTested && solved.on && !fanSetpoint;
-        if (alternative && score.feasible() && !startsCompressor) return std::nullopt;
+        if (alternative && score.acceptFirst() && !startsCompressor) return std::nullopt;
         if (!pending.empty()) {
             proposal.ratio = pending.front();
             pending.erase(pending.begin());
