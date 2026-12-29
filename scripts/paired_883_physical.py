@@ -212,7 +212,9 @@ def series_diffs(path_a,path_b):
         diff=bb[mask].astype(float)-aa[mask].astype(float)
         d=dict(max_abs=float(np.max(np.abs(diff))) if diff.size else 0.,
                rms=float(np.sqrt(np.mean(diff**2))) if diff.size else 0.,
-               changed=int(np.count_nonzero(diff)),finite_mask_mismatch=int((finite_a!=finite_b).sum()))
+               changed=int(np.count_nonzero(diff)),finite_mask_mismatch=int((finite_a!=finite_b).sum()),
+               changed_to_exact_zero=int(np.count_nonzero((aa[mask]>0)&(bb[mask]==0))),
+               other_changed=int(np.count_nonzero((diff!=0)&~((aa[mask]>0)&(bb[mask]==0)))))
         if file.name in ("aircon.power.f32.bin","aircon.sensible_heat.f32.bin",
                          "aircon.latent_heat.f32.bin","aircon.reheat.f32.bin"):
             d.update(base_positive_kWh=float(np.maximum(aa[finite_a],0).sum(dtype=np.float64)/1000),

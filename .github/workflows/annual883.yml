@@ -14,7 +14,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - run: |
-          for run in 52419228077 52424413868; do
+          for run in 52419228077 52425552701; do
           for i in $(seq 1 120); do
             id=$(gh api repos/${{ github.repository }}/actions/runs/$run/artifacts --jq '.artifacts[] | select(.name=="solver-release" and .expired==false) | .id')
             if [ -n "$id" ]; then echo "Verified solver artifact $id"; break; fi
@@ -76,7 +76,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: solver-release
-          run-id: 52424413868
+          run-id: 52425552701
           github-token: ${{ github.token }}
           path: binaries/head
       - uses: actions/download-artifact@v4
@@ -88,11 +88,13 @@ jobs:
       - run: |
           chmod +x binaries/{base,head}/vtsimnx_solver
           python -m pip install '.[dev,engine]'
+          failed=0
           for op in fixed auto; do
-            OPERATION=$op python -m "scripts.paired_883_$SUITE"
-            mv results.json results-$op.json
-            mv pair-audits.json audits-$op.json
+            OPERATION=$op python -m "scripts.paired_883_$SUITE" || failed=1
+            if [ -f results.json ]; then mv results.json results-$op.json; fi
+            if [ -f pair-audits.json ]; then mv pair-audits.json audits-$op.json; fi
           done
+          exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -101,6 +103,7 @@ jobs:
             results-*.json
             audits-*.json
   summary:
+    if: always()
     needs: annual
     runs-on: ubuntu-24.04
     steps:
@@ -111,8 +114,18 @@ jobs:
       - run: |
           python - <<'PY'
           import json, pathlib, statistics
-          rows=[json.loads(p.read_text())["results"] for p in pathlib.Path("reports").glob("*/results-*.json")]
-          assert len(rows)==32
+          reports=[json.loads(p.read_text()) for p in pathlib.Path("reports").glob("*/results-*.json")]
+          assert len(reports)==32,len(reports)
+          rows=[p["results"] for p in reports]
+          assert all(r[k]["physical"] and r[k]["completed"] for r in rows for k in ("base","head"))
+          for p in reports:
+              changed={k:v for k,v in p["series_diff"].items() if v["changed"] or v["finite_mask_mismatch"]}
+              print("EXACT_DIFF",p["grade"],p["system"],p["method"],p["operation"],json.dumps(changed,sort_keys=True))
+          print("DIFF_SERIES_COUNTS",sorted({k for p in reports for k,v in p["series_diff"].items() if v["changed"]}))
+          print("TOTAL_WATER_ZEROED",sum(v.get("changed_to_exact_zero",0) for p in reports for k,v in p["series_diff"].items() if k=="aircon.latent_heat.f32.bin"))
+          print("MAX_LATENT_DIFFERENCE_W",max(p["series_diff"]["aircon.latent_heat.f32.bin"]["max_abs"] for p in reports))
+          print("MAX_ELECTRICITY_DIFFERENCE_KWH",max(abs(r["base"]["power_kWh"]-r["head"]["power_kWh"]) for r in rows))
+          print("HEAD_BALANCES", [max(v) for v in zip(*(r["head"]["balances"] for r in rows))], max(r["head"]["coil_W"] for r in rows))
           for i,label in enumerate(["wall","cpu","loop"]):
               def times(k):
                   return [statistics.mean(t[i] for t in r[k]["paired_times"]) for r in rows]

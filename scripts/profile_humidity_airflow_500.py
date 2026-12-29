@@ -45,7 +45,7 @@ data = json.dumps(model, ensure_ascii=False, allow_nan=False).encode()
 raw = Path("summer-input.json")
 raw.write_bytes(data)
 results=[]
-for label,exe in [("head",Path("binaries/head/vtsimnx_solver").resolve())]:
+for label,exe in [("base",Path("binaries/base/vtsimnx_solver").resolve())]+([("head",Path("binaries/head/vtsimnx_solver").resolve())] if Path("binaries/head/vtsimnx_solver").exists() else []):
     for prof in (False,):
         folder=Path(f"run-{label}-{int(prof)}")
         folder.mkdir()
@@ -135,6 +135,8 @@ for label,exe in [("head",Path("binaries/head/vtsimnx_solver").resolve())]:
                  "reverse_sensible_W": float(np.maximum(0,-sensible_signed)[active].max(initial=0)),
                  "reverse_enthalpy_W": float(np.maximum(0,-enthalpy_signed)[active].max(initial=0)),
                  "reverse_sensible_h": int((active & (sensible_signed< -0.01)).sum()),
+                 "reverse_temperature_K": float(np.maximum(0,tout-tin)[active].max(initial=0)),
+                 "reverse_temperature_above_existing_band_h": int((active & (tout-tin > 1e-4+2*np.spacing(np.float32(np.max(abs(tout)))))).sum()),
                  "above_max_1mW": int((q>q_max+0.001).sum()),
                  "air_above_max_30mW": int((active & (coil>q_max+0.03)).sum()),
                  "off_load_W": float(q[op==0].max(initial=0)),
@@ -151,20 +153,6 @@ for label,exe in [("head",Path("binaries/head/vtsimnx_solver").resolve())]:
         for i in np.argsort(np.where(active,np.maximum(0,-sensible_signed),0))[-3:][::-1]:
             if sensible_signed[i] >= -0.01: continue
             print("REVERSE_DUTY",label,json.dumps({"step":int(i+1),"T_in":float(tin[i]),"T_out":float(tout[i]),"x_in":float(xin[i]),"x_out":float(xout[i]),"mass":float(mass[i]),"Qs":float(q_s[i]),"Ql":float(q_l[i]),"power":float(power[i]),"cop":float(cop[i]),"room":float(room_t[i]),"mode":float(op[i])}),flush=True)
-        i = int(np.argmax(np.where(active,abs(coil-q),0)))
-        print("MAX_COIL_ERROR",json.dumps({"step":i+1,"mass":mass[i],"Tin":tin[i],"Tout":tout[i],"Xin":xin[i],"Xout":xout[i],"Qs":q_s[i],"Ql":q_l[i],"independent_Qs":sensible_signed[i],"independent_Ql":abs(mass[i])*max(0,xin[i]-xout[i])*(2500800-2366.8*tout[i]),"error":coil[i]-q[i]}),flush=True)
-        from pathlib import Path
-        trace_model = json.loads(data)
-        trace_model["simulation"]["log"]["verbosity"] = 2
-        (folder/"trace.json").write_text(json.dumps(trace_model, ensure_ascii=False))
-        with (folder/"trace.log").open("wb") as log:
-            subprocess.run([str(exe),"trace.json","trace-out.json"],cwd=folder,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=900)
-        trace_meta=json.loads((folder/"trace-out.json").read_text())
-        lines=(folder/trace_meta["artifact_dir"]/"solver.log").read_text(errors="replace").splitlines()
-        start=next(j for j,l in enumerate(lines) if f"タイムステップ {i+1} を実行中" in l)
-        end=next((j for j in range(start+1,len(lines)) if f"タイムステップ {i+2} を実行中" in lines[j]),len(lines))
-        selected=[l for l in lines[start:end] if any(k in l for k in ("latent_boundary","humidity search","humidistat:","selected airflow","airflow candidate","最終状態整合"))]
-        print("MAX_COIL_TRACE", "\n".join(selected[-50:]),flush=True)
         row["physical_check"] = check
         print("PHYSICAL_CHECK",label,json.dumps(check),flush=True)
         from scripts.audit_standard_rooms import audit
@@ -217,3 +205,12 @@ if "series" in a and "series" in b:
     report={"series_count":len(diffs),"diffs":diffs,"base_seconds":a["seconds"],"head_seconds":b["seconds"]}
     print("PAIRED",json.dumps(report))
     Path("paired.json").write_text(json.dumps(report,indent=2))
+
+# Independent physical acceptance; retain original baseline errors and every measured residual.
+assert "series" in b, ("head failed",b)
+check=b["physical_check"]
+assert check["coil_balance_W"] <= 0.1, check
+assert check["reverse_temperature_above_existing_band_h"] == 0, check
+assert check["above_max_1mW"] == 0 and check["floor_violation_h"] == 0, check
+assert check["reheat_W"] == 0 and check["off_load_W"] == 0, check
+assert all(v <= limit for v,limit in zip(b["room_balances"],(.01,1e-8,1e-6))),b["room_balances"]
