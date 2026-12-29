@@ -58,11 +58,19 @@ print("TRACE_RESULT",p.returncode,meta.get("status"),meta.get("error"),flush=Tru
 patterns=("latent_boundary","humidity search:","airflow candidate","humidistat:","beta-coupling","供給湿度","境界","未収束","タイムステップ","ステップ","humidity_not_converged")
 logs=collections.deque(maxlen=240)
 tail=collections.deque(maxlen=50)
-with (folder/meta.get("log_file","solver.log")).open(errors="replace") as f:
-    for line in f:
-        tail.append(line)
-        if any(k in line for k in patterns):
-            logs.append(line)
+for lp in folder.rglob("*.log"):
+    print("LOGFILE",lp,lp.stat().st_size,flush=True)
+    with lp.open(errors="replace") as f:
+        for line in f:
+            tail.append(line)
+            if any(k in line for k in patterns):
+                logs.append(line)
+if not logs:
+    with (folder/"console.txt").open(errors="replace") as f:
+        for line in f:
+            tail.append(line)
+            if any(k in line for k in patterns):
+                logs.append(line)
 out="".join(logs)+"\n--- LAST LINES ---\n"+"".join(tail)
 Path("trace-summary.txt").write_text(out)
 print(out[-65000:],flush=True)
