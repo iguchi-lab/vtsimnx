@@ -1,4 +1,4 @@
-name: Duct humidity airflow profile 500
+name: Duct humidity airflow independent audit 500
 on:
   push:
     branches: ["validation/humidity-airflow-profile-20261229"]

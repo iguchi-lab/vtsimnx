@@ -46,7 +46,7 @@ raw = Path("summer-input.json")
 raw.write_bytes(data)
 results=[]
 for label,exe in [("base",Path("binaries/base/vtsimnx_solver").resolve())]+([("head",Path("binaries/head/vtsimnx_solver").resolve())] if Path("binaries/head/vtsimnx_solver").exists() else []):
-    for prof in (False,True):
+    for prof in (False,):
         folder=Path(f"run-{label}-{int(prof)}")
         folder.mkdir()
         (folder/"input.json").write_bytes(data)
@@ -65,7 +65,7 @@ for label,exe in [("base",Path("binaries/base/vtsimnx_solver").resolve())]+([("h
             partial = folder/meta.get("artifact_dir","missing")/"aircon.power.f32.bin"
             written = partial.stat().st_size//4 if partial.exists() else None
             print("ACCEPTED_STEPS",label,written)
-            if not prof:
+            if prof:
                 trace = folder/"trace.json"
                 trace_model = json.loads(data)
                 trace_model["simulation"]["log"]["verbosity"] = 2
@@ -93,6 +93,47 @@ for label,exe in [("base",Path("binaries/base/vtsimnx_solver").resolve())]+([("h
              "max_RH":float(read("aircon_room_rh").max()),
              "mean_RH":float(read("aircon_room_rh").mean()),
              "electricity_kWh":float(read("aircon_power").sum()/1000)}
+        # Independent coil energy balance, equipment limit, fan-only
+        # operating point and overcooling floor from exported time series.
+        unit, = units
+        key = unit["key"]
+        def column(field, node):
+            return read(field)[:,schema[field]["keys"].index(node)]
+        edge, = [e for e in schema["vent_mass_flow_rate"]["keys"] if e.endswith("->"+key)]
+        inlet = edge.split("->")[0]
+        def h(node):
+            t = column("thermal_temperature", node)
+            return 1006*t + (2500800+1846*t)*column("humidity_x", node)
+        q_s = column("aircon_sensible_heat", key)
+        q_l = column("aircon_latent_heat", key)
+        q_r = column("aircon_reheat", key)
+        flow = column("vent_flow_rate", edge)
+        mass = column("vent_mass_flow_rate", edge)
+        q = q_s + q_l
+        coil = abs(mass) * abs(h(key)-h(inlet))
+        op = column("aircon_operating_mode", key)
+        power = column("aircon_power", key)
+        cop = column("aircon_cop", key)
+        room_t = column("thermal_temperature", unit.get("set_node", "LD"))
+        cooling = unit["ac_spec"]["Q"]["cooling"]
+        q_max = 1000*next(cooling[k] for k in ("max","rtd","mid") if k in cooling)
+        fan_power = 1000*unit["ac_spec"]["P_fan"]["cooling"]["rtd"]*abs(flow)/unit["ac_spec"]["V_inner"]["cooling"]["dsgn"]
+        fan_only = (op==2)&(cop==0)&(power>0)
+        active = op==2
+        check = {"coil_balance_W": float(abs(coil-q)[q>0].max(initial=0)),
+                 "above_max_1mW": int((q>q_max+0.001).sum()),
+                 "air_above_max_30mW": int((active & (coil>q_max+0.03)).sum()),
+                 "off_load_W": float(q[op==0].max(initial=0)),
+                 "reheat_W": float(q_r.max(initial=0)),
+                 "floor_violation_h": int((active & (room_t<25-0.001)).sum()),
+                 "min_room_on_C": float(room_t[active].min(initial=27)),
+                 "fan_only_h": int(fan_only.sum()),
+                 "fan_only_max_q_W": float(q[fan_only].max(initial=0)),
+                 "fan_only_max_latent_W": float(q_l[fan_only].max(initial=0)),
+                 "fan_only_max_dT_K": float(abs(column("thermal_temperature",key)-column("thermal_temperature",inlet))[fan_only].max(initial=0)),
+                 "fan_only_power_error_W": float(abs(power-fan_power)[fan_only].max(initial=0))}
+        row["physical_check"] = check
+        print("PHYSICAL_CHECK",label,json.dumps(check),flush=True)
         from scripts.audit_standard_rooms import audit
         row["room_balances"] = np.max([np.abs(b).max(axis=1) for _, b in audit(model,folder/"out.json",start=1)],axis=0).tolist()
         if prof:
