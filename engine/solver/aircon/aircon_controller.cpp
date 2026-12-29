@@ -316,44 +316,13 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
         if (!aircon::airflow::isDuctCentralModel(node)) continue;
         if (!flows) flows = collectProcessFlows(thermalNetwork, ventNetwork);
         const bool humidistat = aircon::humidity_control::enabled(node);
-        if (!humidistat) warm_.humidityAirflowWarmRatio.erase(key);
         const double current = aircon::network_utils::getAirconProcessFlowRate(*flows, node.in_node, key);
         const auto coolingDesign = humidistat
             ? aircon::airflow::designFlowM3s(node, OperationMode::Cooling) : std::nullopt;
-        if (coolingDesign && node.on && !timestep_.disableHumidityWarmStart &&
-            warm_.humidityAirflowWarmRatio.count(key)) {
-            auto& search = timestep_.humidityAirflowSearch[key];
-            if (!search.started()) {
-                if (!airflowCandidateSnapshot_) {
-                    captureAirflowCandidate(thermalNetwork, ventNetwork, key, 1.0);
-                    airflowCandidateSnapshot_->initialWarmStart = true;
-                }
-                search.seededFromPrevious = true;
-                search.ratio = warm_.humidityAirflowWarmRatio.at(key);
-                const double roomT = aircon::network_utils::getControlledRoomTemperature(thermalNetwork, node);
-                const double requested = node.current_requested_pre_temp;
-                node.current_pre_temp = aircon::humidity_control::simultaneous(node)
-                    ? requested : std::clamp(roomT, requested-node.max_overcooling, requested);
-                // A previous operating point is only a numerical initial guess.
-                // Today's humidity request must establish its own on/hold state;
-                // otherwise a dry hour would keep yesterday's fan trial alive.
-                node.aircon_step.humidity_overcool_hold = false;
-                // A previous room temperature does not establish today's capacity limit.
-                node.aircon_control_state = AirconControlState::SetpointControlled;
-                const double target = search.ratio * *coolingDesign;
-                aircon::airflow::applyDuctCentralTargetFlow(
-                    ventNetwork, node, OperationMode::Cooling, target,
-                    aircon::airflow::DuctCentralFlowWrite::humidityCandidate());
-                continue;
-            }
-        }
         const auto trial = timestep_.humidityAirflowSearch.find(key);
-        const bool initialHumidityPoint = humidistat &&
-            (trial == timestep_.humidityAirflowSearch.end() ||
-             !trial->second.started());
-        // Without a validated preceding point, use canonical full flow.
-        // A warm start pairs its flow with the previous room temperature,
-        // never the warmer reset requested setpoint that can imply heating.
+        const bool searching = trial != timestep_.humidityAirflowSearch.end() && trial->second.initialized;
+        const bool initialHumidityPoint = humidistat && !searching;
+        // Start each humidity search at rated flow, then evaluate current demand.
         if (node.on && std::abs(current) > aircon::airflow::kExistingFlowSkipM3s && !initialHumidityPoint) continue;
         const auto mode = aircon::network_utils::fanMode(node);
         double target = std::max(node.vol_zero, node.aircon_step.duct_fan_only_m3s);
@@ -363,12 +332,14 @@ void AirconController::prepareAirflowForSolve(ThermalNetwork& thermalNetwork,
             const auto flow = aircon::airflow::computeTargetFlowFromProcessedHeat(node, mode, *qmax, target, 0.0);
             if (!flow) continue;
             target = *flow;
-            if (coolingDesign && trial != timestep_.humidityAirflowSearch.end() &&
-                trial->second.started())
+            if (coolingDesign && searching)
                 target = trial->second.ratio * *coolingDesign;
         }
-        aircon::airflow::applyDuctCentralTargetFlow(ventNetwork, node, mode, target,
-            {aircon::airflow::kFanTrialRatioTol, aircon::airflow::kCircuitFlowTolM3s});
+        // Initial commands must not retain a nearby previous speed within the iteration band.
+        using aircon::airflow::DuctCentralFlowWrite;
+        const auto write = initialHumidityPoint ? DuctCentralFlowWrite{0., 0.}
+            : DuctCentralFlowWrite{aircon::airflow::kFanTrialRatioTol, aircon::airflow::kCircuitFlowTolM3s};
+        aircon::airflow::applyDuctCentralTargetFlow(ventNetwork, node, mode, target, write);
     }
 }
 
@@ -713,7 +684,6 @@ std::vector<double> AirconController::collectAirconDataValues(
 }
 
 void AirconController::clearCouplingWarmStart() {
-    warm_.humidityAirflowWarmRatio.clear();
     warm_.prevAirconStateSig.reset();
 }
 

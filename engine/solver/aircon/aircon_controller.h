@@ -126,9 +126,9 @@ private:
     aircon::latent::LatentProcessResult evaluateLoads(const RuntimeContext& context,
                                                       const VertexProperties& unit) const;
 
-    std::optional<double> dryFanStopTrial(
+    std::optional<double> dryFanSetpoint(
         ThermalNetwork& thermal, const VertexProperties& node, const FlowRateMap& flows,
-        const aircon::operating_point::AirflowSearch& search, aircon::operating_point::Score score) const;
+        aircon::operating_point::Score score) const;
 
     struct CapacityCandidate;
     std::vector<CapacityCandidate> collectCapacityCandidates(
@@ -438,10 +438,6 @@ public:
         airflowCandidateSnapshot_.reset();
     }
 
-    const auto& humidityAirflowWarmRatios() const { return warm_.humidityAirflowWarmRatio; }
-    void restoreHumidityAirflowWarmRatios(std::unordered_map<std::string, double> ratios) {
-        warm_.humidityAirflowWarmRatio = std::move(ratios);
-    }
     void captureAttemptWarmState(aircon::AirconAttemptWarmState& out) const { out = warm_; }
     void restoreAttemptWarmState(aircon::AirconAttemptWarmState state) { warm_ = std::move(state); }
 

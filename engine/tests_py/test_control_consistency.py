@@ -237,6 +237,9 @@ def test_temperature_started_humidistat_resolves_cold_return_or_real_cooling(moi
     assert max(s("aircon_reheat", "AC")) == 0.0
     assert min(s("aircon_power", "AC")) > 1.0
     if fan_only:
+        # A rejected OFF trial must preserve the lower current-load fan candidate.
+        design = raw["aircon"][0]["ac_spec"]["V_inner"]["cooling"]["dsgn"]
+        assert max(s("vent_flow_rate", "return->AC")) < design
         assert max(s("aircon_sensible_heat", "AC")) < 1.0
         assert max(s("aircon_cop", "AC")) == 0.0
     else:
@@ -245,7 +248,7 @@ def test_temperature_started_humidistat_resolves_cold_return_or_real_cooling(moi
 
 
 @pytest.mark.parametrize("moist", [False, True])
-def test_humidity_airflow_warm_start_rechecks_capacity_and_coil_direction(moist):
+def test_humidity_airflow_rechecks_capacity_and_coil_direction(moist):
     # The first hour is capacity limited. The next hours have a colder return
     # and a much smaller load: yesterday's unmet room temperature is not a
     # capacity constraint and cannot authorize heating in cooling mode.
@@ -301,3 +304,21 @@ def test_dry_mixing_keeps_only_necessary_fan_hours(moist):
     assert np.all(s("aircon_reheat", "AC") == 0)
     assert np.max(s("aircon_room_rh", "AC")) <= 60.1
     np.testing.assert_allclose(s("thermal_temperature", "AC")[fan], 24.8, atol=1e-4, rtol=0)
+
+
+@pytest.mark.parametrize("moist", [False, True])
+def test_humidity_airflow_uses_current_load_independently_of_previous_speed(moist):
+    # Fixed return and no storage isolate the fan command from the building history.
+    points = []
+    for first_outdoor in (27., 30., 46.):
+        raw = _remote_return_humidity_case([27.] * 2, [0.009] * 2)
+        raw["nodes"][0].update(t=[first_outdoor, 30.], x=[0.009] * 2)
+        raw["nodes"][1].update(x=0.009, v=0.)
+        raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = moist
+        s = run(raw)
+        points.append([s("vent_flow_rate", "return->AC"), s("aircon_power", "AC"),
+                       s("thermal_temperature", "room"), s("humidity_x", "room")])
+    points = np.asarray(points)
+    assert np.all(np.diff(points[:, 0, 0]) > 0)
+    for point in points[1:]:
+        np.testing.assert_allclose(point[:, 1], points[0, :, 1], rtol=1e-6, atol=1e-8)

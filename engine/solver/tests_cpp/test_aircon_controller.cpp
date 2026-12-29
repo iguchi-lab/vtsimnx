@@ -315,11 +315,9 @@ void testAirconTimestepSearchInventory() {
     aircon::AirconTimestepSearches searches;
     searches.capacityFlowBoost.insert("AC");
     searches.humidityAirflowSearch["AC"].ratio = 0.4;
-    searches.disableHumidityWarmStart = true;
     aircon::AirconTrialState trial;
     searches.captureTrial(trial);
     searches.capacityFlowBoost.clear();
-    searches.disableHumidityWarmStart = false;
     auto& search = searches.humidityAirflowSearch["AC"];
     search.ratio = 0.9;
     search.tried.push_back(0.4);
@@ -327,7 +325,6 @@ void testAirconTimestepSearchInventory() {
     searches.humidityAirflowSearch["AC2"].ratio = 0.6;
     searches.restoreTrial(trial);
     expectTrue(searches.capacityFlowBoost.count("AC") == 1, "trial restore puts boost back");
-    expectTrue(searches.disableHumidityWarmStart, "trial restore puts the warm-start block back");
     expectTrue(searches.humidityAirflowSearch["AC"].ratio == 0.9,
                "humidity airflow search is not restored from the trial snapshot");
     const auto& retained = searches.humidityAirflowSearch.at("AC");
@@ -337,20 +334,9 @@ void testAirconTimestepSearchInventory() {
                "rollback keeps rejected ratios, pending trials and other units");
     searches.capacityFlowBoost.insert("after-restore");
     searches.humidityAirflowSearch["AC"].ratio = 0.3;
-    searches.disableHumidityWarmStart = true;
     searches.clearTimestep();
-    expectTrue(searches.capacityFlowBoost.empty() && searches.humidityAirflowSearch.empty() &&
-               !searches.disableHumidityWarmStart,
+    expectTrue(searches.capacityFlowBoost.empty() && searches.humidityAirflowSearch.empty(),
                "clearTimestep is default construction of the whole struct");
-
-    AirconController controller;
-    controller.restoreHumidityAirflowWarmRatios({{"warm-start", 0.2}});
-    aircon::AirconAttemptWarmState warm;
-    controller.captureAttemptWarmState(warm);
-    controller.restoreHumidityAirflowWarmRatios({{"warm-start", 0.9}});
-    controller.restoreAttemptWarmState(warm);
-    expectTrue(controller.humidityAirflowWarmRatios().at("warm-start") == 0.2,
-               "attempt restore puts humidity airflow warm ratios back");
 }
 
 void testSupplyHumidityStep() {
@@ -368,6 +354,14 @@ void testSupplyHumidityStep() {
         history.afterFanUpdate();
         expectTrue(!history.contracting(-.0008, 26., .1, regime), "fan update invalidates history");
     }
+    aircon::SupplyHumidityStep crossing;
+    crossing.relaxation(.013, .0001, 25., .1, "dry", true);
+    auto moved = crossing;
+    moved.afterFanUpdate();
+    expectNear(crossing.relaxation(.014, -.002, 25., .1, "wet", true), .25, 1e-12,
+               "wet trial bisects the interval before returning to a dry solution");
+    expectNear(moved.relaxation(.014, -.002, 25., .1, "wet", true), 1., 1e-12,
+               "fan update invalidates the previous dry point");
     aircon::SupplyHumidityStep rh95, normal, otherRegime;
     expectTrue(rh95.relaxation(.012, -.001, 26., .1, "rh95", false, true) == 1.,
                "try wet RH95 target on first observation");

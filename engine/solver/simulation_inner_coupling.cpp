@@ -1,6 +1,7 @@
 #include "simulation_inner_coupling.h"
 #include "simulation_inner_state.h"
 #include "core/coupled_solver.h"
+#include "core/thermal/thermal_direct_internal.h"
 #include "core/ventilation/pressure_flow_eval.h"
 #include "core/ventilation/flow_curve_runtime.h"
 #include "hrv/hrv_controller.h"
@@ -578,6 +579,17 @@ bool finishCouplingTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& 
     return false;
 }
 
+// After a fan stops a volume may have only vapour storage left in its
+// heat equation. Start X at the same time level as the stored enthalpy:
+// an old trial's latent change otherwise acts on vapour heat capacity alone.
+void restartVapourStorage(InnerCouplingContext& ctx, const detail::TimestepInitialState& initial) {
+    if (ctx.changedBoundary != "onoff" || !ctx.constants.moistEnthalpyEnabled ||
+        !ctx.constants.humidityCouplingActive()) return;
+    auto& graph = ctx.thermal.getGraph();
+    for (Vertex v : ctx.thermal.directTContext().topology.vapourOnlyVertices)
+        if (humiditySolveNode(graph[v])) ctx.ventilation.syncHumidity(graph[v], initial.humidityX.at(v));
+}
+
 bool capacityDependsOnHumidity(InnerCouplingContext& ctx) {
     if (!ctx.constants.humidityCalc || !aircon::capacity::directCapacityEnabled()) return false;
     const auto& g = ctx.thermal.getGraph();
@@ -791,6 +803,8 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     state.heatSpeed.startup = ctx.startedOff && outerIteration == 1;
     const FanRetryPolicy fanPolicy(ctx);
     detail::CouplingObserver observer(metrics, ctx.constants.pressureCalc);
+
+    restartVapourStorage(ctx, initial);
 
     // Only a supply humidity update can reopen our own active cooling
     // constraint. Never override a controller bracket or a rejected state.

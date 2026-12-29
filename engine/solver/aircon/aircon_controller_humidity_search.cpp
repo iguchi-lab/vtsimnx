@@ -205,7 +205,7 @@ bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwor
     // new control request. Keep secant history across moisture updates.
     const double request = ductCapacityLimited ? nodeProps.current_requested_pre_temp : nodeProps.current_pre_temp;
     auto& history = timestep_.boundaryIterations[airconKey];
-    const bool contracting = wet && history.contracting(residual, request, context.airFlowRate, loads.regime);
+    const bool contracting = (wet || humidityPriority) && history.contracting(residual, request, context.airFlowRate, loads.regime);
     const double relaxation = history.relaxation(
         oldSupplyX, residual, request, context.airFlowRate, loads.regime,
         humidityPriority || reheat || ductCapacityLimited, wet);

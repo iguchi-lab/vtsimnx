@@ -19,7 +19,7 @@ public:
     // Check the unrelaxed coil defect at an unchanged operating point.
     // Never accelerate the first observation, an oscillation, or a fan change.
     bool contracting(double residual, double setpoint, double flow, std::string_view regime) const {
-        return !fanChanged_ && !capped_ && samePoint(setpoint, flow, regime) &&
+        return !fanChanged_ && !capped_ && regime == regime_ && samePoint(setpoint, flow) &&
             residual * residual_ > 0. && std::abs(residual) < std::abs(residual_);
     }
 
@@ -27,7 +27,8 @@ public:
     // residual: コイル計算の吹出湿度 − x。direct: 履歴がないときに残差の幅だけ進む（湿度優先）。
     double relaxation(double x, double residual, double setpoint, double flow,
                       const std::string& regime, bool direct, bool firstWetRh95 = false) {
-        const bool sameCandidate = samePoint(setpoint, flow, regime);
+        const bool same = samePoint(setpoint, flow);
+        const bool sameCandidate = same && regime == regime_;
         if (overRelaxed_ && (regime_ != regime || std::abs(residual) > std::abs(residual_))) capped_ = true;
         // At a fixed outlet temperature the wet RH95 target is independent
         // of the old supply humidity. Try it once, then resume regular steps.
@@ -38,7 +39,6 @@ public:
             regime_ == "rh95" && regime == "rh95" &&
             std::abs(setpoint_ - setpoint) < tol::kHistorySetpointK &&
             std::abs(flow_ - flow) >= tol::kHistoryFlowM3s;
-        fanChanged_ = false;
         if (refresh) refreshed_ = true;
         double step = (direct || first || refresh) ? 1.0 : 0.5;
         const double change = residual - residual_;
@@ -48,6 +48,8 @@ public:
             if (std::isfinite(secant) && secant > 0.0)
                 step = std::clamp(secant, 0.1, capped_ ? 1.0 : kMaxStep);
         }
+        step = safeguardCrossing(x, residual, step, same, regime);
+        fanChanged_ = false;
         x_ = x;
         residual_ = residual;
         setpoint_ = setpoint;
@@ -58,14 +60,26 @@ public:
     }
 
 private:
-    bool samePoint(double setpoint, double flow, std::string_view regime) const {
-        return regime == regime_ && std::abs(setpoint_ - setpoint) < tol::kHistorySetpointK &&
+    // Dry mixing can send the next wet trial back below a point with
+    // positive residual. Bisect on each attempted crossing.
+    double safeguardCrossing(double x, double residual, double step, bool same,
+                             std::string_view regime) {
+        if (!same || fanChanged_) lowerX_ = 0.;
+        else if (regime != regime_ && residual_ > 0. && residual < 0.) lowerX_ = x_;
+        if (lowerX_ > 0. && residual < 0. && x > lowerX_ && x + step * residual <= lowerX_)
+            return .5 * (lowerX_ - x) / residual;
+        return step;
+    }
+
+    bool samePoint(double setpoint, double flow) const {
+        return std::abs(setpoint_ - setpoint) < tol::kHistorySetpointK &&
             std::abs(flow_ - flow) < tol::kHistoryFlowM3s;
     }
 
     bool fanChanged_ = false;
     bool refreshed_ = false;
     static constexpr double kMaxStep = 5.0;
+    double lowerX_ = 0.;
     double x_ = 0.0;
     double residual_ = 0.0;
     double setpoint_ = std::numeric_limits<double>::quiet_NaN();

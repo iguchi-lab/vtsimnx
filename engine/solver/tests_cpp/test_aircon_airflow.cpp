@@ -513,6 +513,29 @@ int main() {
         search.enqueue(0.0); search.enqueue(0.5); search.enqueue(0.8); search.enqueue(0.8);
         expectTrue(search.pending.size() == 1, "bounded candidate list excludes solved/duplicate points");
 
+        // At fixed duty the air temperature drop varies inversely with flow.
+        // Resolve equal relative changes, but never retry the solved endpoints.
+        AirflowSearch grid;
+        grid.minimumRatio = .1;
+        grid.tried = {.1, 1.};
+        grid.expand([](double) { return true; });
+        const auto low = grid.nextPoint({0., 2.}, {1., 27.}, {}, true);
+        expectTrue(low && grid.pending.size() == 2, "three interior airflow candidates");
+        expectNear(low->ratio, std::pow(.1, .75), 1e-12, "first low-flow candidate");
+        expectNear(grid.pending[0], std::sqrt(.1), 1e-12, "geometric mean airflow");
+        expectNear(grid.pending[1] * low->ratio, .1, 1e-12, "equal relative spacing");
+
+        AirflowSearch screened;
+        screened.minimumRatio = .1;
+        screened.expand([](double speed) { return speed > .3 && speed < .4; });
+        expectTrue(screened.pending.size() == 2 && screened.pending.front() == .1,
+                   "keep minimum and only potentially wet interior speed");
+        AirflowSearch tie;
+        tie.enqueue(.6);
+        const auto load = tie.nextPoint({0., 0.}, {1., 25.}, {}, false);
+        expectTrue(load && !tie.nextPoint({0., .05}, *load, {}, true) && !tie.restoring,
+                   "feasible demand command takes precedence over reference");
+
         // A cold start still visits the demand point. An inferior alternative
         // must restore the entire command, including a stopped fan.
         AirflowSearch cold;
@@ -525,18 +548,26 @@ int main() {
         expectTrue(saved && cold.restoring && saved->ratio == first.ratio && !saved->on &&
                    saved->setpoint == 23. && saved->humidityHold && saved->capacityLimited &&
                    saved->fanTrialDone, "restore all stored airflow controls");
-        AirflowSearch warm;
-        warm.seededFromPrevious = true;
-        warm.enqueue(.6);
-        expectTrue(!warm.nextPoint({0., 0.}, trial, trial, false) && !warm.expanded,
-                   "feasible warm start needs no alternative");
+        for (const bool dry : {false, true}) {
+            AirflowSearch fan;
+            fan.enqueue(.3);
+            const AirflowPoint rated{1., 25., true, true, false, true};
+            const auto off = fan.nextPoint({0., 0.}, rated, trial, false, 26.);
+            expectTrue(off && !off->on, "test OFF before reducing fan flow");
+            const auto reduced = fan.nextPoint({0., 2.}, *off, trial, true);
+            expectTrue(reduced && reduced->on && reduced->ratio == .3, "retain demand flow after OFF");
+            const auto restore = fan.nextPoint({0., 0.}, *reduced, trial, true,
+                                                dry ? std::optional<double>(26.) : std::nullopt);
+            expectTrue(dry ? !restore : (restore && restore->on && restore->ratio == 1.),
+                       "reduce fan flow only when it does not start the compressor");
+        }
         for (const bool meetsTarget : {false, true}) {
             AirflowSearch fan;
-            fan.seededFromPrevious = true;
-            fan.enqueue(.6);
+            fan.enqueue(.3);
+            fan.nextPoint({0., 0.}, trial, trial, false);
             const AirflowPoint mixing{.3, 25., true, true, false, true};
-            const auto stop = fan.nextPoint({0., 0.}, mixing, trial, false, 26.);
-            expectTrue(stop && !stop->on && stop->ratio == 0. && stop->setpoint == 26.,
+            const auto stop = fan.nextPoint({0., 0.}, mixing, trial, true, 26.);
+            expectTrue(fan.stopTested && stop && !stop->on && stop->ratio == 0. && stop->setpoint == 26.,
                        "compare an actual stopped point at the requested temperature");
             const auto next = fan.nextPoint({0., meetsTarget ? 0. : 2.}, *stop, trial, true);
             if (meetsTarget)

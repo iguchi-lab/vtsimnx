@@ -84,8 +84,6 @@ std::optional<simulation::AirconIterationAction> heatingRetryTrial(simulation::A
                branch.q_max == 0.3 && branch.current_vol == 0.0,
                "heating retry restores pressure and air-path settings");
     expectTrue(!unit.on, "heating retry restores the equipment state");
-    expectTrue(ctx.aircon.humidityAirflowWarmRatios().at("warm-start") == 0.2,
-               "heating retry restores the prior accepted humidity airflow");
     if (triedHeatingBands.size() <= rejectedHeatingAttempts) {
         room.current_t = 29.0;
         room.current_x = 0.02;
@@ -95,7 +93,6 @@ std::optional<simulation::AirconIterationAction> heatingRetryTrial(simulation::A
         branch.current_vol = 0.05;
         unit.on = true;
         unit.required_heat_w = 900.0;
-        ctx.aircon.restoreHumidityAirflowWarmRatios({{"warm-start", 0.9}});
         return simulation::AirconIterationAction::RecomputeForControl;
     }
     return simulation::AirconIterationAction::Accept;
@@ -277,7 +274,6 @@ void testHeatingRestartRetry(SimulationConstants constants) {
     ventilation.buildFromData({room, unit}, {branch}, constants, logs);
     thermal.buildFromData({room, unit}, {}, {branch}, constants, logs);
     aircon.initializeModels(thermal, logs, 0);
-    aircon.restoreHumidityAirflowWarmRatios({{"warm-start", 0.2}});
     TimestepResult result;
     simulation::TimestepSolveMetrics metrics;
     const auto run = [&]() {

@@ -59,8 +59,8 @@ struct AirflowPoint {
 };
 
 struct AirflowSearch {
-    bool seededFromPrevious = false;
     bool initialized = false;
+    bool stopTested = false;
     bool complete = false;
     bool restoring = false;
     bool expanded = false;
@@ -72,8 +72,6 @@ struct AirflowSearch {
     std::vector<double> tried;
     std::vector<double> pending;
 
-    bool started() const { return initialized || seededFromPrevious; }
-
     void enqueue(double value) {
         const double r = std::clamp(value, minimumRatio, 1.0);
         for (double old : tried) if (std::abs(r-old) < 1e-3) return;
@@ -81,25 +79,32 @@ struct AirflowSearch {
         pending.push_back(r);
     }
 
-    // The demand point has priority. Only expand the bounded grid if none
-    // of the physically solved points meets both room requirements.
+    template<class MayRemoveWater>
+    void expand(MayRemoveWater mayRemoveWater) {
+        expanded = true;
+        enqueue(minimumRatio);
+        for (double fraction : {.75, .5, .25, 0.}) {
+            const double speed = std::pow(minimumRatio, fraction);
+            if (mayRemoveWater(speed)) enqueue(speed);
+        }
+    }
+
     std::optional<AirflowPoint> nextPoint(Score score, const AirflowPoint& solved,
                                            AirflowPoint proposal, bool alternative,
-                                           std::optional<double> stopSetpoint = std::nullopt) {
-        if (better(score, best)) {
+                                           std::optional<double> fanSetpoint = std::nullopt) {
+        if (fanSetpoint || better(score, best)) {
             best = score;
             bestPoint = solved;
         }
-        if (stopSetpoint) {
-            pending.clear();
-            return AirflowPoint{0., *stopSetpoint, false};
+        if (fanSetpoint && !stopTested) {
+            stopTested = true;
+            // If stopping fails, still try the current-load flow before restoring rated flow.
+            return AirflowPoint{0., *fanSetpoint, false};
         }
-        if ((alternative || seededFromPrevious) && score.feasible()) return std::nullopt;
-        if (pending.empty() && !expanded && !best.feasible()) {
-            expanded = true;
-            for (double fraction : {0., .25, .5, .75, 1.})
-                enqueue(minimumRatio + fraction * (1. - minimumRatio));
-        }
+        // After a feasible dry fan point, accept OFF or another dry fan point.
+        // Reducing flow alone is no reason to start the compressor.
+        const bool startsCompressor = stopTested && solved.on && !fanSetpoint;
+        if (alternative && score.feasible() && !startsCompressor) return std::nullopt;
         if (!pending.empty()) {
             proposal.ratio = pending.front();
             pending.erase(pending.begin());

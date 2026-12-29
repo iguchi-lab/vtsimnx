@@ -146,3 +146,63 @@ def test_moist_humidistat_fixed_fan(method, tmp_path):
     latent = np.asarray(read_series(art, out, "aircon_latent_heat", "AC"))
     assert np.all(latent[[0, 1, 2, 6, 7, 8]] > 1)
     assert latent[5] == latent[9] == 0
+
+
+def test_wet_dry_crossing_at_same_flow():
+    """A dry mixing solve used to jump straight back to a wet boundary."""
+    raw = fan_case("coil_aoaf")
+    raw["nodes"][1]["calc_p"] = False
+    raw["nodes"][2]["v"] = 0.
+    raw["aircon"][0]["ac_spec"]["min_process"] = {"cooling": 2.7, "heating": 2.7}
+    raw["heat_source"] = [{"room": "room", "generation_rate": [62.] * 10,
+                           "convection": 1., "radiation": 0.}]
+    raw["humidity_source"] = [{"room": "room", "generation_rate": [44 / 2550000] * 10}]
+    result = run(raw)
+    latent = result("aircon_latent_heat", "AC")
+    assert np.all(np.isfinite(latent))
+    assert latent[6] > 0.
+    assert latent[9] == 0.
+
+
+@pytest.mark.parametrize("method", ["bf", "coil_aoaf"])
+@pytest.mark.parametrize("balance", ["volume", "mass"])
+@pytest.mark.parametrize("reference", [False, True])
+def test_isolated_return_preserves_vapour_inventory(method, balance, reference):
+    """Stopping circulation isolates a 20 m3 return with no dry heat capacity."""
+    raw = fan_case(method)
+    raw["nodes"][1]["calc_p"] = not reference
+    raw["simulation"]["ventilation_balance"] = balance
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = True
+    result = run(raw)
+    flow = result("vent_flow_rate", "return->AC")
+    stopped = [3, 4, 5, 9]
+    assert np.all(flow[stopped] == 0.)
+    assert np.all(flow[[2, 6, 8]] > 0.)
+    for field, atol in (("thermal_temperature", 2e-5), ("humidity_x", 1e-8)):
+        state = result(field, "return")
+        np.testing.assert_allclose(state[stopped], state[[2, 2, 2, 8]], rtol=0, atol=atol)
+
+
+@pytest.mark.parametrize("method", ["bf", "coil_aoaf"])
+@pytest.mark.parametrize("floor", [12., 18.])
+def test_moist_duct_room_target_respects_coil_floor(method, floor):
+    """A warmer minimum coil temperature can leave a real humidity deficit."""
+    raw = fan_case(method)
+    raw["nodes"][1]["calc_p"] = False
+    raw["nodes"][2]["v"] = 0.
+    raw["simulation"]["ventilation_balance"] = "mass"
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = True
+    raw["aircon"][0]["min_coil_temperature"] = floor
+    for branch in raw["ventilation_branches"][-2:]:
+        branch["area"] = 0.06
+    s = run(raw)
+    active = s("aircon_latent_heat", "AC") > 0.
+    assert active[0] and active[6] and not active[9]
+    assert np.min(s("thermal_temperature", "AC")[active]) >= floor - 0.001
+    assert np.min(s("thermal_temperature", "room")[active]) >= 25. - 0.001
+    rh = s("aircon_room_rh", "AC")[0]
+    if floor == 12.:
+        assert abs(rh - 60.) <= 0.15
+    else:
+        assert rh > 60.15
+    assert s("aircon_power", "AC")[9] == 0.
