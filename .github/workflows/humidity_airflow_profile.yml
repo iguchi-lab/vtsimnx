@@ -29,10 +29,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        grade: [4, 6]
-        transport: [sensible, enthalpy]
-        control: [humidity_priority]
-        method: [bf, coil_aoaf]
+        include:
+          - {grade: 4, transport: sensible, control: humidity_priority, method: bf}
+          - {grade: 6, transport: sensible, control: humidity_priority, method: coil_aoaf}
     env:
       PYTHONPATH: .:engine
       PYTHONHASHSEED: 0
@@ -74,5 +73,4 @@ jobs:
         with:
           name: profile-${{ matrix.grade }}-${{ matrix.transport }}-${{ matrix.control }}-${{ matrix.method }}
           path: |
-            summary.json
-            paired.json
+            trace.log
