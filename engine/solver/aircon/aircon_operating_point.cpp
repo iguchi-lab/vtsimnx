@@ -106,12 +106,12 @@ std::string AirconController::invalidCoolingOutlet(ThermalNetwork& thermal, cons
     return {};
 }
 
-// A dry initial solution can meet both targets even without circulation.
+// A dry solution can meet both targets even without circulation.
 // Test OFF once, after solving the dry fan point, using the same timestep inventory.
 std::optional<double> AirconController::dryFanStopTrial(
         ThermalNetwork& thermal, const VertexProperties& node, const FlowRateMap& flows,
         const aircon::operating_point::AirflowSearch& search, aircon::operating_point::Score score) const {
-    if (search.initialized || !score.feasible() ||
+    if (search.stopTested || !score.feasible() ||
         !node.on || node.control_mode != AirconControlMode::HumidityPriority ||
         !timestep_.humidityFanTrialDone.count(node.key)) return {};
     const auto context = prepareRuntimeContext(node.key, thermal, node, flows);

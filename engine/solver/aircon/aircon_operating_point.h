@@ -60,6 +60,7 @@ struct AirflowPoint {
 
 struct AirflowSearch {
     bool initialized = false;
+    bool stopTested = false;
     bool complete = false;
     bool restoring = false;
     bool expanded = false;
@@ -84,11 +85,12 @@ struct AirflowSearch {
     std::optional<AirflowPoint> nextPoint(Score score, const AirflowPoint& solved,
                                            AirflowPoint proposal, bool alternative,
                                            std::optional<double> stopSetpoint = std::nullopt) {
-        if (better(score, best)) {
+        if (stopSetpoint || better(score, best)) {
             best = score;
             bestPoint = solved;
         }
         if (stopSetpoint) {
+            stopTested = true;
             pending.clear();
             return AirflowPoint{0., *stopSetpoint, false};
         }

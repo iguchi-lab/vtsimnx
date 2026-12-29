@@ -527,10 +527,11 @@ int main() {
                    saved->fanTrialDone, "restore all stored airflow controls");
         for (const bool meetsTarget : {false, true}) {
             AirflowSearch fan;
-            fan.enqueue(.6);
+            fan.enqueue(.3);
+            fan.nextPoint({0., 0.}, trial, trial, false);
             const AirflowPoint mixing{.3, 25., true, true, false, true};
-            const auto stop = fan.nextPoint({0., 0.}, mixing, trial, false, 26.);
-            expectTrue(stop && !stop->on && stop->ratio == 0. && stop->setpoint == 26.,
+            const auto stop = fan.nextPoint({0., 0.}, mixing, trial, true, 26.);
+            expectTrue(fan.stopTested && stop && !stop->on && stop->ratio == 0. && stop->setpoint == 26.,
                        "compare an actual stopped point at the requested temperature");
             const auto next = fan.nextPoint({0., meetsTarget ? 0. : 2.}, *stop, trial, true);
             if (meetsTarget)
