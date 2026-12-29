@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from typing import Any
 from pathlib import Path
 
+from app.schemas.request import builder_flags
 from app.settings import get_settings
 from app.simulation import SimulationResult, execute_simulation
 from app.solver_runner import terminate_solver
@@ -396,14 +397,7 @@ class RunManager:
                 run_id=run_id,
                 debug=bool(req.get("debug", False)),
                 debug_verbosity=int(req.get("debug_verbosity", 2)),
-                add_surface=req.get("add_surface"),
-                add_aircon=req.get("add_aircon"),
-                add_capacity=req.get("add_capacity"),
-                add_moisture_capacity=req.get("add_moisture_capacity"),
-                add_surface_solar=req.get("add_surface_solar"),
-                add_surface_nocturnal=req.get("add_surface_nocturnal"),
-                add_surface_radiation=req.get("add_surface_radiation"),
-                add_surface_radiation_exclude_glass=req.get("add_surface_radiation_exclude_glass"),
+                **builder_flags(req),
                 progress_cb=lambda stage, msg: self._set_progress(run_id, stage, msg),
                 cancel_event=cancel_event,
                 unknown_keys=str(req.get("unknown_keys") or "strip"),

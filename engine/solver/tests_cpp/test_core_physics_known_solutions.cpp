@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "core/humidity/humidity_solver.h"
+#include "core/people.h"
 #include "core/thermal/thermal_solver.h"
 #include "core/ventilation/pressure_solver.h"
 #include "network/humidity_network.h"
@@ -117,10 +118,58 @@ SimulationConstants makeConstants() {
     return c;
 }
 
+void checkOccupantState(bool wet) {
+    Graph graph(2);
+    graph[0].current_t = 27.;
+    graph[0].heat_source = 10.;
+    graph[1].heat_source = 20.;
+    const people::Person input{0, {2., 2., 0.}, {{0, .5}, {1, .5}}, 106., 24., 62., 3.6};
+    const people::RunScope run({input}, wet);
+    unsigned revision;
+    {
+        const people::StepScope step(graph, 0);
+        const auto& a = people::sources().at(0);
+        revision = people::slopeRevision();
+        expectNear(a.sensibleAt(27.), 102.4, 1e-12, "sensible W");
+        expectNear(people::water(a, 27.) * (wet ? 2500800. + 1846. * 27. : 2501100.),
+                   109.6, 1e-12, "latent W");
+        const double h = 1e-4;
+        const double numeric = (people::water(a, 27.+h) - people::water(a, 27.-h)) / (2.*h);
+        expectNear(people::waterDerivative(a, 27.), numeric, 1e-13, "water derivative");
+        expectNear(graph[0].heat_source - a.weights[0].second * a.slope * 27.,
+                   10. + (wet ? 160.8 : 51.2), 1e-11, "room source");
+        expectNear(graph[1].heat_source - a.weights[1].second * a.slope * 27.,
+                   20. + 51.2, 1e-11, "panel source");
+        try {
+            const people::RunScope nested({}, !wet);
+            expectTrue(people::sources().empty(), "nested run starts without occupants");
+            throw std::invalid_argument("abort nested run");
+        } catch (const std::invalid_argument&) {}
+        expectTrue(people::sources().size() == 1 && people::slopeRevision() == revision,
+                   "restore outer coefficients on exception");
+    }
+    {
+        const people::StepScope step(graph, 1);
+        expectTrue(people::slopeRevision() == revision, "same occupants preserve wall response");
+        graph[0].current_t = 45.;
+        expectTrue(!people::consistent(graph), "crossed lower sensible bound");
+        people::reselect(graph, people::roomTemperatures(graph));
+        expectTrue(people::consistent(graph) && people::slopeRevision() != revision,
+                   "reselect active bound and invalidate slope");
+        expectNear(people::sources()[0].slope, 0., 0., "clipped sensible slope");
+    }
+    const people::StepScope empty(graph, 2);
+    expectNear(graph[0].heat_source, 10., 1e-11, "restore room source");
+    expectNear(graph[1].heat_source, 20., 1e-11, "restore panel source");
+}
+
 } // namespace
 
 int main() {
     try {
+        checkOccupantState(false);
+        checkOccupantState(true);
+        expectTrue(people::sources().empty(), "no source leak after run");
         const auto constants = makeConstants();
         std::ostringstream logs;
 

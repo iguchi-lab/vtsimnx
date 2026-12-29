@@ -30,6 +30,18 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
     return hasHumidity ? TrialMode::hvacName : nullptr;
 }
 
+bool validMoistControlState(const VertexProperties& node, bool refresh, bool fixedFan) {
+    const bool cooling = node.current_mode == AirconRequestedMode::Cooling;
+    const bool requested = cooling || node.current_mode == AirconRequestedMode::Heating;
+    if (!node.on)
+        return node.aircon_control_state == AirconControlState::Off &&
+               (requested || node.current_mode == AirconRequestedMode::Off);
+    if (!requested) return false;
+    if (node.aircon_control_state == AirconControlState::CapacityLimited)
+        return refresh || (fixedFan && cooling);
+    return !refresh && node.aircon_control_state == AirconControlState::SetpointControlled;
+}
+
 // CoupledSystem checks circulation, independent setpoint rows and physical heat limits.
 bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bool fixedFan) {
     if (!node.calc_t || node.v != 0. || node.moisture_capacity != 0. ||
@@ -38,14 +50,7 @@ bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bo
     const bool duct = aircon::airflow::isDuctCentralModel(node);
     const bool refresh = duct && refreshDuctLimit && node.on;
     const bool cooling = node.current_mode == AirconRequestedMode::Cooling;
-    const bool requested = cooling || node.current_mode == AirconRequestedMode::Heating;
-    if (node.on) {
-        const auto expected = refresh ? AirconControlState::CapacityLimited
-                                      : AirconControlState::SetpointControlled;
-        if (!requested || (node.aircon_control_state != expected &&
-            !(fixedFan && cooling && node.aircon_control_state == AirconControlState::CapacityLimited))) return false;
-    } else if (node.aircon_control_state != AirconControlState::Off ||
-               (!requested && node.current_mode != AirconRequestedMode::Off)) return false;
+    if (!validMoistControlState(node, refresh, fixedFan)) return false;
     if (!(node.on && cooling) && node.aircon_moisture_removal_kg_s != 0.) return false;
 
     // A duct needs an established fan setting. A direct unit has fixed flow.

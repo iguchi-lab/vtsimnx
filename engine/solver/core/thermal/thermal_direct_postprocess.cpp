@@ -185,8 +185,11 @@ std::pair<double, double> summarizeBalances(const Graph& graph, const TopologyCa
 }
 
 void addOccupantSlopes(const Graph& graph, std::vector<double>& heatBalance) {
-    for(const auto& a:people::state.occupants) if(a.slope)
-        for(auto [v,w]:a.weights)heatBalance[v]-=w*a.slope*graph[a.room].current_t;
+    for (const auto& source : people::sources()) {
+        if (!source.slope) continue;
+        for (auto [receiver, weight] : source.weights)
+            heatBalance[receiver] -= weight * source.slope * graph[source.room].current_t;
+    }
 }
 
 } // namespace

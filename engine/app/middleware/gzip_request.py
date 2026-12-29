@@ -43,6 +43,18 @@ class _GzipBody:
         return bytes(self.output)
 
 
+def _body_headers(
+    headers: list[tuple[bytes, bytes]], is_gzip: bool, size: int
+) -> list[tuple[bytes, bytes]]:
+    """下流には展開後のボディに対応したヘッダーを渡す。"""
+    replace = {b"content-length"}
+    if is_gzip:
+        replace.add(b"content-encoding")
+    result = [(key, value) for key, value in headers if key not in replace]
+    result.append((b"content-length", str(size).encode("ascii")))
+    return result
+
+
 class GZipRequestMiddleware:
     """
     JSONを下流が読む前にサイズを検査し、gzip のときは展開する。
@@ -132,10 +144,5 @@ class GZipRequestMiddleware:
             sent = True
             return {"type": "http.request", "body": decompressed, "more_body": False}
 
-        new_headers = []
-        for k, v in (scope.get("headers") or []):
-            if k == b"content-length" or (is_gzip and k == b"content-encoding"):
-                continue
-            new_headers.append((k, v))
-        new_headers.append((b"content-length", str(len(decompressed)).encode("ascii")))
+        new_headers = _body_headers(scope.get("headers") or [], is_gzip, len(decompressed))
         return await self.app({**scope, "headers": new_headers}, receive2, send)

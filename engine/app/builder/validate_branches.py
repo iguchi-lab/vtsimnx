@@ -18,7 +18,7 @@ from .config_types import (
     VentilationBranchTypeEnum,
 )
 from .logger import get_logger
-from .physical_constants import DRY_AIR_RHO_CP as _DRY_AIR_RHO_CP
+from .physical_constants import dry_air_capacity
 from .utils import normalize_optional_series
 from .validate_common import (
     THERMAL_BRANCH_TYPES,
@@ -43,6 +43,18 @@ from .validate_common import (
 logger = get_logger(__name__)
 
 
+def _validate_endpoints(
+    branch: dict[str, Any], node_keys: frozenset[str], label: str, *, allow_void_source: bool,
+) -> ValidationResult:
+    key, source, target = branch["key"], branch["source"], branch["target"]
+    result = validate_node_chain(key, source, target, label)
+    if not result.is_valid:
+        return result
+    if not (allow_void_source and source == "void"):
+        result = validate_node_exists(source, node_keys, f"{label} {key} の'source'")
+        if not result.is_valid:
+            return result
+    return validate_node_exists(target, node_keys, f"{label} {key} の'target'")
 
 
 def validate_ventilation_config(
@@ -88,17 +100,7 @@ def validate_ventilation_config(
             continue
         branch["source"], branch["target"] = source, target
 
-        result = validate_node_chain(branch["key"], source, target, "換気ブランチ")
-        if not result.is_valid:
-            errors.extend(result.errors)
-            continue
-
-        result = validate_node_exists(source, node_keys, f"換気ブランチ {branch['key']} の'source'")
-        if not result.is_valid:
-            errors.extend(result.errors)
-            continue
-
-        result = validate_node_exists(target, node_keys, f"換気ブランチ {branch['key']} の'target'")
+        result = _validate_endpoints(branch, node_keys, "換気ブランチ", allow_void_source=False)
         if not result.is_valid:
             errors.extend(result.errors)
             continue
@@ -167,6 +169,46 @@ def validate_ventilation_config(
     )
 
 
+def _infer_thermal_type(branch: dict[str, Any]) -> bool:
+    if "conductance" in branch:
+        branch["type"] = ThermalBranchTypeEnum.CONDUCTANCE
+    elif "u_value" in branch and "area" in branch:
+        branch["type"] = ThermalBranchTypeEnum.CONDUCTANCE
+        branch["conductance"] = float(branch["u_value"]) * float(branch["area"])
+    elif "heat_generation" in branch:
+        branch["type"] = ThermalBranchTypeEnum.HEAT_GENERATION
+    else:
+        return False
+    return True
+
+
+def _check_air_capacity(
+    branch: dict[str, Any], nodes: dict[str, Any], sim: SimConfigType, errors: list[str],
+) -> None:
+    """湿り空気方式で体積から再計算しても顕熱容量が変わらないことを確認する。"""
+    key = branch["key"]
+    target = branch["target"]
+    node = nodes.get(target)
+    if node is None:
+        errors.append(f"熱ブランチ {key}: air_capacity の target ノードが見つかりません")
+        return
+    volume = float(node.get("v") or 0.0)
+    if volume <= 0.0:
+        errors.append(f"熱ブランチ {key}: air_capacity の対象ノード {target} に v>0 が必要です")
+        return
+    dt = float(sim.get("index", {}).get("timestep") or 0.0)
+    if dt <= 0.0 or "conductance" not in branch:
+        return
+    expected = dry_air_capacity(volume) / dt
+    cond = float(branch["conductance"])
+    if expected > 0.0 and abs(cond - expected) > max(1e-6, 1e-6 * expected):
+        errors.append(
+            f"熱ブランチ {key}: air_capacity の conductance ({cond:.6g}) が "
+            f"ρ·cp·V/Δt ({expected:.6g}) と一致しません。"
+            " moist_enthalpy ON 時は体積基準になるため揃えてください。"
+        )
+
+
 def validate_thermal_config(
     sim_config: SimConfigType,
     node_config: list[NodeType],
@@ -212,18 +254,7 @@ def validate_thermal_config(
             source = "void"
         branch["source"], branch["target"] = source, target
 
-        result = validate_node_chain(branch["key"], source, target, "熱ブランチ")
-        if not result.is_valid:
-            errors.extend(result.errors)
-            continue
-
-        if source != "void":
-            result = validate_node_exists(source, node_keys, f"熱ブランチ {branch['key']} の'source'")
-            if not result.is_valid:
-                errors.extend(result.errors)
-                continue
-
-        result = validate_node_exists(target, node_keys, f"熱ブランチ {branch['key']} の'target'")
+        result = _validate_endpoints(branch, node_keys, "熱ブランチ", allow_void_source=True)
         if not result.is_valid:
             errors.extend(result.errors)
             continue
@@ -232,20 +263,9 @@ def validate_thermal_config(
         sim_length = int(sim_config["index"]["length"])
         _normalize_branch_enable(branch, sim_length, errors, "熱ブランチ")
 
-        # 自動タイプ判定（u_value × area → conductance）
-        if "type" not in branch:
-            if "conductance" in branch:
-                branch["type"] = ThermalBranchTypeEnum.CONDUCTANCE
-            elif "u_value" in branch and "area" in branch:
-                branch["type"] = ThermalBranchTypeEnum.CONDUCTANCE
-                branch["conductance"] = float(branch["u_value"]) * float(branch["area"])
-            elif "heat_generation" in branch:
-                branch["type"] = ThermalBranchTypeEnum.HEAT_GENERATION
-            else:
-                errors.append(
-                    f"熱ブランチ {branch['key']} に'conductance'または'heat_generation'が指定されていません"
-                )
-                continue
+        if "type" not in branch and not _infer_thermal_type(branch):
+            errors.append(f"熱ブランチ {branch['key']} に'conductance'または'heat_generation'が指定されていません")
+            continue
 
         result = validate_branch_type(branch, THERMAL_BRANCH_TYPES, "熱ブランチ")
         if not result.is_valid:
@@ -283,31 +303,10 @@ def validate_thermal_config(
             except ValueError as e:
                 errors.append(f"熱ブランチ {branch['key']} の'heat_generation': {e}")
 
-        # air_capacity: conductance は ρ·cp·V/Δt と一致させる（moist_enthalpy ON 時は体積から再計算するため）
-        if str(branch.get("subtype") or "") == "air_capacity":
+        if branch.get("subtype") == "air_capacity":
             if node_by_key is None:
                 node_by_key = {str(n.get("key")): n for n in node_config if isinstance(n, dict)}
-            air_key = str(branch.get("target") or "")
-            air_node = node_by_key.get(air_key)
-            if air_node is None:
-                errors.append(f"熱ブランチ {branch['key']}: air_capacity の target ノードが見つかりません")
-            else:
-                volume = float(air_node.get("v") or 0.0)
-                if volume <= 0.0:
-                    errors.append(
-                        f"熱ブランチ {branch['key']}: air_capacity の対象ノード {air_key} に v>0 が必要です"
-                    )
-                elif "conductance" in branch:
-                    dt = float(sim_config.get("index", {}).get("timestep") or 0.0)
-                    if dt > 0.0:
-                        expected = _DRY_AIR_RHO_CP * volume / dt
-                        cond = float(branch["conductance"])
-                        if expected > 0.0 and abs(cond - expected) > max(1e-6, 1e-6 * expected):
-                            errors.append(
-                                f"熱ブランチ {branch['key']}: air_capacity の conductance ({cond:.6g}) が "
-                                f"ρ·cp·V/Δt ({expected:.6g}) と一致しません。"
-                                f" moist_enthalpy ON 時は体積基準になるため揃えてください。"
-                            )
+            _check_air_capacity(branch, node_by_key, sim_config, errors)
 
     logger.info("thermal_configのバリデーションが完了しました。")
     return cast(list[ThermalBranchType], thermal_config), ValidationResult(

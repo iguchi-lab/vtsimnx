@@ -116,3 +116,11 @@ def test_calc_flag_is_auto_set_from_node_calc_fields():
     assert flags["c"] is False
 
 
+
+
+def test_air_only_capacity_has_no_empty_furniture_branch():
+    from app.builder.thermal import add_capacity
+
+    nodes, branches = add_capacity({"key": "LD", "v": 10, "thermal_mass": 12072}, 60)
+    assert [n["key"] for n in nodes] == ["LD_air"]
+    assert branches == [{"key": "LD_air->LD", "conductance": 12072 / 60, "subtype": "air_capacity"}]

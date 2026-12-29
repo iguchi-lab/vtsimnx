@@ -123,3 +123,31 @@ def test_build_rejects_unknown_nested_key_when_error_mode():
     assert body["ok"] is False
     assert body["config"] is None
     assert any(i["code"] == "unknown_field" for i in body["issues"])
+
+
+@pytest.mark.parametrize("route", ["/validate", "/build"])
+def test_occupied_room_is_referenced_without_a_fixed_heat_source(route):
+    cfg = {**MIN_CFG, "occupants": [{"room": "N1", "count": 1, "radiation": 0}]}
+    with TestClient(app) as client:
+        body = client.post(route, json={"config": cfg}).json()
+    assert body["ok"], body
+    assert not any(issue["code"] == "isolated_node" for issue in body["issues"])
+
+
+def test_shared_builder_flags_and_resolution_order():
+    from app.builder.build_options import BuildOptions
+    from app.schemas.request import SimulationRequest, builder_flags
+
+    assert BuildOptions.resolve({}) == BuildOptions()
+    req = SimulationRequest(config=MIN_CFG, add_capacity=False)
+    flags = builder_flags(req)
+    assert flags == builder_flags({"add_capacity": False})
+    assert set(flags) == {k for k in SimulationRequest.model_fields if k.startswith("add_")}
+    raw = {
+        "add_surface": True,
+        "add_aircon": False,
+        "builder": {"add_surface": False, "add_capacity": True},
+    }
+    assert BuildOptions.resolve(raw, **flags) == BuildOptions(
+        add_surface=False, add_aircon=False, add_capacity=False
+    )

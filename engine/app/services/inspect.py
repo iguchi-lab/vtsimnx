@@ -6,7 +6,7 @@ from typing import Any
 from app.builder.intent_lint import lint_built_config, lint_raw_config
 from app.builder.validate import ConfigFileError, ValidationError
 from app.schemas.config import UnknownFieldError, prepare_raw_config
-from app.schemas.request import SimulationRequest
+from app.schemas.request import SimulationRequest, builder_flags
 from app.services import simulation as sim_svc
 
 
@@ -146,21 +146,6 @@ def issues_from_builder_warning_details(details: list[dict[str, Any]]) -> list[d
     return issues
 
 
-def _builder_kwargs(req: SimulationRequest) -> dict[str, Any]:
-    return {
-        "output_path": None,
-        "add_surface": req.add_surface,
-        "add_aircon": req.add_aircon,
-        "add_capacity": req.add_capacity,
-        "add_moisture_capacity": req.add_moisture_capacity,
-        "add_surface_solar": req.add_surface_solar,
-        "add_surface_nocturnal": req.add_surface_nocturnal,
-        "add_surface_radiation": req.add_surface_radiation,
-        "add_surface_radiation_exclude_glass": req.add_surface_radiation_exclude_glass,
-        "unknown_keys": req.unknown_keys,
-    }
-
-
 def _has_error(issues: list[dict[str, Any]]) -> bool:
     return any(i.get("severity") == "error" for i in issues)
 
@@ -185,7 +170,7 @@ def inspect_config(req: SimulationRequest) -> dict[str, Any]:
 
     try:
         built, _warnings, warning_details = sim_svc.build_config_with_warning_details(
-            prepared, **_builder_kwargs(req)
+            prepared, output_path=None, unknown_keys=req.unknown_keys, **builder_flags(req)
         )
     except UnknownFieldError as exc:
         issues.extend(issues_from_unknown_field_error(exc))

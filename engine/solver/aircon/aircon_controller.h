@@ -126,6 +126,10 @@ private:
     aircon::latent::LatentProcessResult evaluateLoads(const RuntimeContext& context,
                                                       const VertexProperties& unit) const;
 
+    bool startHumidityAirflowSearch(aircon::operating_point::AirflowSearch& search,
+        ThermalNetwork& thermal, const VentilationNetwork& ventilation, const VertexProperties& node,
+        const FlowRateMap& flows, double actualFlow, double design) const;
+
     std::optional<double> dryFanSetpoint(
         ThermalNetwork& thermal, const VertexProperties& node, const FlowRateMap& flows,
         aircon::operating_point::Score score) const;

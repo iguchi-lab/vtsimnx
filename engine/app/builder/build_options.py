@@ -6,21 +6,6 @@ from typing import Any
 from app.wall_model import check_wall_fields
 
 
-_BOOL_FLAGS_DEFAULT_TRUE = (
-    "add_surface",
-    "add_aircon",
-    "add_heat_recovery_vent",
-    "add_capacity",
-    "add_moisture_capacity",
-    "add_surface_solar",
-    "add_surface_nocturnal",
-    "add_surface_radiation",
-)
-
-_BOOL_FLAGS_DEFAULT_FALSE = (
-    "add_surface_radiation_exclude_glass",
-)
-
 _DEFAULT_SURFACE_LAYER_METHOD = "rc"
 
 
@@ -111,28 +96,21 @@ class BuildOptions:
             "add_surface_radiation_exclude_glass": add_surface_radiation_exclude_glass,
         }
 
-        builder_opt = raw.get("builder") if isinstance(raw.get("builder"), dict) else None
-
-        if builder_opt is not None:
-            for name in pending:
-                if pending[name] is None:
-                    pending[name] = _pick_bool(builder_opt, name)
-
-        for name in pending:
-            if pending[name] is None and isinstance(raw.get(name), bool):
-                pending[name] = raw.get(name)  # type: ignore[assignment]
-
+        builder = raw.get("builder")
+        builder_opt = builder if isinstance(builder, dict) else {}
+        # 未指定の項目はコンストラクタに渡さず、上記の既定値を使う。
         resolved_bools: dict[str, bool] = {}
-        for name in _BOOL_FLAGS_DEFAULT_TRUE:
-            v = pending[name]
-            resolved_bools[name] = True if v is None else bool(v)
-        for name in _BOOL_FLAGS_DEFAULT_FALSE:
-            v = pending[name]
-            resolved_bools[name] = False if v is None else bool(v)
+        for name, value in pending.items():
+            if value is None:
+                value = _pick_bool(builder_opt, name)
+            if value is None:
+                value = _pick_bool(raw, name)
+            if value is not None:
+                resolved_bools[name] = bool(value)
 
         resolved_layer = surface_layer_method
 
-        if resolved_layer is None and builder_opt is not None:
+        if resolved_layer is None:
             resolved_layer = _pick_str(builder_opt, "surface_layer_method")
         if resolved_layer is None:
             resolved_layer = _pick_str(raw, "surface_layer_method")

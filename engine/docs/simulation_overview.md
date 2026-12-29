@@ -15,7 +15,7 @@
 #### 1.1 入力JSONの2層
 
 - **raw_config（builder入力）**: `app/builder` が受け取る生JSON
-  - `surfaces` / `aircon` / `heat_source` / `humidity_source` など「書きやすい入力」を含む
+  - `surfaces` / `aircon` / `heat_source` / `humidity_source` / `occupants` など「書きやすい入力」を含む
 - **solver_config（solver入力）**: C++ solver が読む正規化済みJSON
   - 主要キーは `simulation` / `nodes` / `ventilation_branches` / `thermal_branches`
 
@@ -78,6 +78,9 @@ flowchart TB
 - 湿度はエアコン入力（`X_in/X_ex`）に関わるため **エアコン制御の前**に更新し、濃度はエアコン制御に影響しない想定のため **エアコン制御の後**に更新します。
 
 #### 3.2 詳細（タイムステップ内）
+
+**人体発熱の状態管理**　[people.h](../solver/core/people.h) の `RunScope` が計算ごとに人数系列・配分先・移流方式を保持します。`StepScope` は自動温度帯の試算前に当該時刻の熱源を加え、時刻を抜けるときに除きます。顕熱を「切片 − 係数 × 室温」で表し、人数や上下限の変化で係数が変わると `slopeRevision()` を更新します。切片だけの変更では縮約係数を更新する必要はありません。湿り空気方式では室に全熱を与え、表面に配分した顕熱を室側から差し引きます。
+
 
 1. **ネットワーク更新（時変プロパティ）**
    - ノード/ブランチの時系列（`t`, `x`, `c`, `beta`, `vol`, `humidity_generation`, `dust_generation` など）を当該ステップ値へ更新

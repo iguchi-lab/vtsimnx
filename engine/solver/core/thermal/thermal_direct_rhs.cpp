@@ -110,7 +110,7 @@ CoeffSignatureBreakdown computeCoeffSignatureBreakdown(const Graph& graph, const
                 s.humidityXSig, thermal_edge_physics::humidityXnAt(topo.moist, graph, airV));
         }
     }
-    if(people::state.signature) s.flowSig=fnv1a64_update(s.flowSig,people::state.signature);
+    if (const auto revision = people::slopeRevision()) s.flowSig = fnv1a64_update(s.flowSig, revision);
     return s;
 }
 

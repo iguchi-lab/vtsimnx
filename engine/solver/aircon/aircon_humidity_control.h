@@ -12,6 +12,12 @@
 
 namespace aircon::humidity_control {
 
+// No clipping: coil diagnostics must see an unbounded trial.
+inline double relativeHumidityPercent(double temperature, double x) {
+    const double vapor = archenv::STANDARD_ATMOSPHERIC_PRESSURE * x / (0.622 + x);
+    return 100.0 * vapor / archenv::saturation_vapor_pressure(temperature);
+}
+
 inline bool coupledEnabled() {
     return coupling_options::constraints().enabled();
 }

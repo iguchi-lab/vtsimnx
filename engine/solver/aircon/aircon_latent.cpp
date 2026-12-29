@@ -270,8 +270,7 @@ void setCoolingEnthalpyLoads(LatentProcessResult& result, double tIn, double tOu
 void finishCooling(LatentProcessResult& result, double tIn, double tOut, double xIn,
                    double airFlowRate, bool moistEnthalpyEnabled, CoilPartials* partials) {
     auto rhPercent = [&](double x) {
-        const double vaporPressure = archenv::STANDARD_ATMOSPHERIC_PRESSURE * x / (0.622 + x);
-        return 100.0 * vaporPressure / archenv::saturation_vapor_pressure(tOut);
+        return aircon::humidity_control::relativeHumidityPercent(tOut, x);
     };
     result.unboundedSupplyRhPercent = rhPercent(std::max(0.0, result.supplyX));
     result.saturationLimited = result.supplyX > result.supplyXUpperBound;

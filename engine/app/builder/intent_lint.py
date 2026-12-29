@@ -67,6 +67,13 @@ def _as_float(value: Any) -> float | None:
     return None
 
 
+def _humidity_room(src: Any) -> str | None:
+    if not isinstance(src, dict):
+        return None
+    room = src.get("room") or src.get("target_node") or src.get("set")
+    return room if isinstance(room, str) else None
+
+
 def _mentioned_nodes(raw: dict[str, Any]) -> set[str]:
     keys: set[str] = set()
     for section in ("ventilation_branches", "thermal_branches"):
@@ -80,40 +87,29 @@ def _mentioned_nodes(raw: dict[str, Any]) -> set[str]:
             continue
         for pair in _segments({"key": surface.get("key")}):
             keys.update(pair)
-    for ac in raw.get("aircon") or []:
-        if not isinstance(ac, dict):
-            continue
-        for field in ("set", "in", "out", "outside"):
-            val = ac.get(field)
-            if isinstance(val, str) and val:
-                keys.add(val)
-    for hrv in raw.get("heat_recovery_vent") or []:
-        if not isinstance(hrv, dict):
-            continue
-        for field in ("outdoor", "room", "set", "oa", "sa", "ra", "ea", "in", "out"):
-            val = hrv.get(field)
-            if isinstance(val, str) and val:
-                keys.add(val)
-    for src in raw.get("heat_source") or []:
-        if isinstance(src, dict):
-            room = src.get("room")
-            if isinstance(room, str) and room:
-                keys.add(room)
+    # 発熱・発湿源も参照として扱う。固定発熱と人体発熱で判定をそろえる。
+    references = {
+        "aircon": ("set", "in", "out", "outside"),
+        "heat_recovery_vent": ("outdoor", "room", "set", "oa", "sa", "ra", "ea", "in", "out"),
+        "heat_source": ("room",),
+        "occupants": ("room",),
+    }
+    for section, fields in references.items():
+        for item in raw.get(section) or []:
+            if isinstance(item, dict):
+                for field in fields:
+                    name = item.get(field)
+                    if isinstance(name, str) and name:
+                        keys.add(name)
     for src in raw.get("humidity_source") or []:
-        if isinstance(src, dict):
-            room = src.get("room") or src.get("target_node") or src.get("set")
-            if isinstance(room, str) and room:
-                keys.add(room)
+        room = _humidity_room(src)
+        if room:
+            keys.add(room)
     return keys
 
 
-def lint_raw_config(raw: dict[str, Any]) -> list[dict[str, Any]]:
-    """raw_config（prepare 後）を見て、意図のずれを警告する。エラーにはしない。"""
+def _flow_issues(raw: dict[str, Any], node_index: dict[str, int]) -> list[dict[str, Any]]:
     issues: list[dict[str, Any]] = []
-    nodes = _expanded_nodes(raw)
-    node_index = {key: i for i, key, _ in nodes}
-    node_by_key = {key: node for _, key, node in nodes}
-
     net_flow: dict[str, float] = {}
     for i, branch in enumerate(raw.get("ventilation_branches") or []):
         if not isinstance(branch, dict):
@@ -147,6 +143,42 @@ def lint_raw_config(raw: dict[str, Any]) -> list[dict[str, Any]]:
             )
         )
 
+    return issues
+
+
+def _aircon_issues(raw: dict[str, Any]) -> list[dict[str, Any]]:
+    issues: list[dict[str, Any]] = []
+    for i, ac in enumerate(raw.get("aircon") or []):
+        if not isinstance(ac, dict):
+            continue
+        for field, hint in (
+            ("set", "温度制御対象の室ノード"),
+            ("outside", "外気ノード"),
+            ("pre_temp", "設定温度"),
+            ("mode", "運転モード（HEATING/COOLING/OFF 等）"),
+        ):
+            if field == "pre_temp" and all(ac.get(k) is not None for k in ("heating_setpoint", "cooling_setpoint")):
+                continue
+            if ac.get(field) is None:
+                issues.append(
+                    _issue(
+                        code="aircon_missing_field",
+                        message=f"aircon[{i}] に '{field}' がありません。",
+                        path=["aircon", i, field],
+                        hint=hint,
+                    )
+                )
+
+    return issues
+
+
+def lint_raw_config(raw: dict[str, Any]) -> list[dict[str, Any]]:
+    """raw_config（prepare 後）を見て、意図のずれを警告する。エラーにはしない。"""
+    nodes = _expanded_nodes(raw)
+    node_index = {key: i for i, key, _ in nodes}
+    node_by_key = {key: node for _, key, node in nodes}
+
+    issues = _flow_issues(raw, node_index)
     mentioned = _mentioned_nodes(raw)
     for i, key, node in nodes:
         if not key or key in _SKIP_NODE_KEYS:
@@ -175,14 +207,11 @@ def lint_raw_config(raw: dict[str, Any]) -> list[dict[str, Any]]:
             )
 
     for i, src in enumerate(raw.get("humidity_source") or []):
-        if not isinstance(src, dict):
-            continue
-        room = src.get("room") or src.get("target_node") or src.get("set")
-        if not isinstance(room, str) or not room:
+        room = _humidity_room(src)
+        if not room:
             continue
         room_node = node_by_key.get(room)
         if room_node is not None and not bool(room_node.get("calc_x")):
-            idx = node_index.get(room)
             issues.append(
                 _issue(
                     code="humidity_source_without_calc_x",
@@ -192,27 +221,7 @@ def lint_raw_config(raw: dict[str, Any]) -> list[dict[str, Any]]:
                 )
             )
 
-    for i, ac in enumerate(raw.get("aircon") or []):
-        if not isinstance(ac, dict):
-            continue
-        for field, hint in (
-            ("set", "温度制御対象の室ノード"),
-            ("outside", "外気ノード"),
-            ("pre_temp", "設定温度"),
-            ("mode", "運転モード（HEATING/COOLING/OFF 等）"),
-        ):
-            if field == "pre_temp" and all(ac.get(k) is not None for k in ("heating_setpoint", "cooling_setpoint")):
-                continue
-            if ac.get(field) is None:
-                issues.append(
-                    _issue(
-                        code="aircon_missing_field",
-                        message=f"aircon[{i}] に '{field}' がありません。",
-                        path=["aircon", i, field],
-                        hint=hint,
-                    )
-                )
-
+    issues.extend(_aircon_issues(raw))
     return issues
 
 

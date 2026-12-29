@@ -26,6 +26,49 @@ from .warmup import apply_typical_year_warmup
 logger = get_logger(__name__)
 
 
+def _set_aircon_transport_flags(aircon_config: list, node_config: list) -> None:
+    # 濃度: set が calc_c なら aircon にも引き継ぐ（濃度ソルバの未知数）。
+    # 湿度: aircon は常に calc_x=false。吹出絶対湿度 supplyX（運転中）/
+    # 吸込パススルー（OFF）を固定境界として current_x に書くため。
+    # 以前の calc_x 伝播は湿度ソルバが supplyX を上書きし、外側ループが
+    # SupplyHumidityChanged で振動する原因になった。
+    calc_c_node_keys = {
+        str(node.get("key", ""))
+        for node in node_config
+        if isinstance(node, dict) and bool(node.get("calc_c", False))
+    }
+    for ac in aircon_config:
+        if not isinstance(ac, dict):
+            continue
+        set_node = ac.get("set", ac.get("in"))
+        key = str(set_node)
+        ac["calc_x"] = False
+        ac["calc_c"] = key in calc_c_node_keys
+
+
+def _add_internal_sources(
+    raw: dict[str, Any], surface_config: list, node_config: list,
+    thermal_config: list, ventilation_config: list,
+) -> None:
+    try:
+        thermal_config.extend(build_heat_generation_branches(raw_config=raw, surface_config=surface_config))
+    except Exception as e:
+        logger.exception("heat_source の処理に失敗しました: %s", e)
+        raise
+
+    try:
+        add_vents, rooms = build_humidity_generation_vents(raw_config=raw)
+        if add_vents:
+            ventilation_config.extend(add_vents)
+            room_set = set(str(r) for r in rooms)
+            for node in node_config:
+                if isinstance(node, dict) and str(node.get("key", "")) in room_set:
+                    node["calc_x"] = True
+    except Exception as e:
+        logger.exception("humidity_source の処理に失敗しました: %s", e)
+        raise
+
+
 def _build_output_json(raw: dict[str, Any], *, options: BuildOptions) -> dict[str, Any]:
     logger.info("設定データのパース開始: keys=%d", len(raw) if isinstance(raw, dict) else -1)
     apply_typical_year_warmup(raw)
@@ -57,23 +100,7 @@ def _build_output_json(raw: dict[str, Any], *, options: BuildOptions) -> dict[st
     elif surface_config:
         logger.info("表面の処理をスキップします。")
 
-    try:
-        thermal_config.extend(build_heat_generation_branches(raw_config=raw, surface_config=surface_config))
-    except Exception as e:
-        logger.exception("heat_source の処理に失敗しました: %s", e)
-        raise
-
-    try:
-        add_vents, rooms = build_humidity_generation_vents(raw_config=raw)
-        if add_vents:
-            ventilation_config.extend(add_vents)
-            room_set = set(str(r) for r in rooms)
-            for node in node_config:
-                if isinstance(node, dict) and str(node.get("key", "")) in room_set:
-                    node["calc_x"] = True
-    except Exception as e:
-        logger.exception("humidity_source の処理に失敗しました: %s", e)
-        raise
+    _add_internal_sources(raw, surface_config, node_config, thermal_config, ventilation_config)
 
     # 湿気容量: True なら展開前に calc_x を立てる。False ならフィールド除去（無効化）。
     if options.add_moisture_capacity:
@@ -82,24 +109,7 @@ def _build_output_json(raw: dict[str, Any], *, options: BuildOptions) -> dict[st
         strip_moisture_capacity_fields(node_config)
 
     if aircon_config and options.add_aircon:
-        # 濃度: set が calc_c なら aircon にも引き継ぐ（濃度ソルバの未知数）。
-        # 湿度: aircon は常に calc_x=false。吹出絶対湿度 supplyX（運転中）/
-        # 吸込パススルー（OFF）を固定境界として current_x に書くため。
-        # 以前の calc_x 伝播は湿度ソルバが supplyX を上書きし、外側ループが
-        # SupplyHumidityChanged で振動する原因になった。
-        calc_c_node_keys = {
-            str(node.get("key", ""))
-            for node in node_config
-            if isinstance(node, dict) and bool(node.get("calc_c", False))
-        }
-        for ac in aircon_config:
-            if not isinstance(ac, dict):
-                continue
-            set_node = ac.get("set", ac.get("in"))
-            key = str(set_node)
-            ac["calc_x"] = False
-            ac["calc_c"] = key in calc_c_node_keys
-
+        _set_aircon_transport_flags(aircon_config, node_config)
         add_nodes, add_ventilation_branches = process_aircons(aircon_config)
         node_config.extend(add_nodes)
         ventilation_config.extend(add_ventilation_branches)
@@ -161,56 +171,14 @@ def _write_output_json_if_needed(validated: dict[str, Any], output_path: str | N
     logger.info(f"設定データを {output_path} に出力しました")
 
 
-def _option_kwargs(
-    *,
-    add_surface: bool | None,
-    add_aircon: bool | None,
-    add_heat_recovery_vent: bool | None,
-    add_capacity: bool | None,
-    add_moisture_capacity: bool | None,
-    add_surface_solar: bool | None,
-    add_surface_nocturnal: bool | None,
-    add_surface_radiation: bool | None,
-    add_surface_radiation_exclude_glass: bool | None,
-    surface_layer_method: str | None,
-    response_method: str | None,
-    response_terms: int | None,
-) -> dict[str, Any]:
-    return {
-        "add_surface": add_surface,
-        "add_aircon": add_aircon,
-        "add_heat_recovery_vent": add_heat_recovery_vent,
-        "add_capacity": add_capacity,
-        "add_moisture_capacity": add_moisture_capacity,
-        "add_surface_solar": add_surface_solar,
-        "add_surface_nocturnal": add_surface_nocturnal,
-        "add_surface_radiation": add_surface_radiation,
-        "add_surface_radiation_exclude_glass": add_surface_radiation_exclude_glass,
-        "surface_layer_method": surface_layer_method,
-        "response_method": response_method,
-        "response_terms": response_terms,
-    }
-
-
 def _build_core(
     raw_config: dict[str, Any],
     *,
     output_path: str | None,
-    add_surface: bool | None,
-    add_aircon: bool | None,
-    add_heat_recovery_vent: bool | None,
-    add_capacity: bool | None,
-    add_moisture_capacity: bool | None,
-    add_surface_solar: bool | None,
-    add_surface_nocturnal: bool | None,
-    add_surface_radiation: bool | None,
-    add_surface_radiation_exclude_glass: bool | None,
-    surface_layer_method: str | None,
-    response_method: str | None,
-    response_terms: int | None,
     with_warning_details: bool,
     build_stats_out: list | None = None,
     unknown_keys: str = "strip",
+    **overrides: Any,
 ) -> tuple[dict[str, Any], list[str], list[Any] | None]:
     from .validate import use_unknown_keys_mode
 
@@ -218,24 +186,7 @@ def _build_core(
     build_counts: tuple[int, int, int] | None = None  # (nodes, thermal_branches, ventilation_branches)
     try:
         raw = fast_deepcopy(raw_config)
-        options = BuildOptions.resolve(
-            raw,
-            **_option_kwargs(
-                add_surface=add_surface,
-                add_aircon=add_aircon,
-                add_heat_recovery_vent=add_heat_recovery_vent,
-                add_capacity=add_capacity,
-                add_moisture_capacity=add_moisture_capacity,
-                add_surface_solar=add_surface_solar,
-                add_surface_nocturnal=add_surface_nocturnal,
-                add_surface_radiation=add_surface_radiation,
-                add_surface_radiation_exclude_glass=add_surface_radiation_exclude_glass,
-                surface_layer_method=surface_layer_method,
-                response_method=response_method,
-                response_terms=response_terms,
-            ),
-        )
-
+        options = BuildOptions.resolve(raw, **overrides)
         output_json = _build_output_json(raw, options=options)
         build_counts = (
             len(output_json.get("nodes") or []),
@@ -295,20 +246,18 @@ def build_config_with_warnings(
         validated, warnings, _details = _build_core(
             raw_config,
             output_path=output_path,
-            **_option_kwargs(
-                add_surface=add_surface,
-                add_aircon=add_aircon,
-                add_heat_recovery_vent=add_heat_recovery_vent,
-                add_capacity=add_capacity,
-                add_moisture_capacity=add_moisture_capacity,
-                add_surface_solar=add_surface_solar,
-                add_surface_nocturnal=add_surface_nocturnal,
-                add_surface_radiation=add_surface_radiation,
-                add_surface_radiation_exclude_glass=add_surface_radiation_exclude_glass,
-                surface_layer_method=surface_layer_method,
-                response_method=response_method,
-                response_terms=response_terms,
-            ),
+            add_surface=add_surface,
+            add_aircon=add_aircon,
+            add_heat_recovery_vent=add_heat_recovery_vent,
+            add_capacity=add_capacity,
+            add_moisture_capacity=add_moisture_capacity,
+            add_surface_solar=add_surface_solar,
+            add_surface_nocturnal=add_surface_nocturnal,
+            add_surface_radiation=add_surface_radiation,
+            add_surface_radiation_exclude_glass=add_surface_radiation_exclude_glass,
+            surface_layer_method=surface_layer_method,
+            response_method=response_method,
+            response_terms=response_terms,
             with_warning_details=False,
             build_stats_out=build_stats_out,
             unknown_keys=unknown_keys,
@@ -346,20 +295,18 @@ def build_config_with_warning_details(
     validated, warnings, warning_details = _build_core(
         raw_config,
         output_path=output_path,
-        **_option_kwargs(
-            add_surface=add_surface,
-            add_aircon=add_aircon,
-            add_heat_recovery_vent=add_heat_recovery_vent,
-            add_capacity=add_capacity,
-            add_moisture_capacity=add_moisture_capacity,
-            add_surface_solar=add_surface_solar,
-            add_surface_nocturnal=add_surface_nocturnal,
-            add_surface_radiation=add_surface_radiation,
-            add_surface_radiation_exclude_glass=add_surface_radiation_exclude_glass,
-            surface_layer_method=surface_layer_method,
-            response_method=response_method,
-            response_terms=response_terms,
-        ),
+        add_surface=add_surface,
+        add_aircon=add_aircon,
+        add_heat_recovery_vent=add_heat_recovery_vent,
+        add_capacity=add_capacity,
+        add_moisture_capacity=add_moisture_capacity,
+        add_surface_solar=add_surface_solar,
+        add_surface_nocturnal=add_surface_nocturnal,
+        add_surface_radiation=add_surface_radiation,
+        add_surface_radiation_exclude_glass=add_surface_radiation_exclude_glass,
+        surface_layer_method=surface_layer_method,
+        response_method=response_method,
+        response_terms=response_terms,
         with_warning_details=True,
         build_stats_out=build_stats_out,
         unknown_keys=unknown_keys,
@@ -396,19 +343,17 @@ def build_config(
     validated, _warnings = build_config_with_warnings(
         raw_config,
         output_path=output_path,
-        **_option_kwargs(
-            add_surface=add_surface,
-            add_aircon=add_aircon,
-            add_heat_recovery_vent=add_heat_recovery_vent,
-            add_capacity=add_capacity,
-            add_moisture_capacity=add_moisture_capacity,
-            add_surface_solar=add_surface_solar,
-            add_surface_nocturnal=add_surface_nocturnal,
-            add_surface_radiation=add_surface_radiation,
-            add_surface_radiation_exclude_glass=add_surface_radiation_exclude_glass,
-            surface_layer_method=surface_layer_method,
-            response_method=response_method,
-            response_terms=response_terms,
-        ),
+        add_surface=add_surface,
+        add_aircon=add_aircon,
+        add_heat_recovery_vent=add_heat_recovery_vent,
+        add_capacity=add_capacity,
+        add_moisture_capacity=add_moisture_capacity,
+        add_surface_solar=add_surface_solar,
+        add_surface_nocturnal=add_surface_nocturnal,
+        add_surface_radiation=add_surface_radiation,
+        add_surface_radiation_exclude_glass=add_surface_radiation_exclude_glass,
+        surface_layer_method=surface_layer_method,
+        response_method=response_method,
+        response_terms=response_terms,
     )
     return validated

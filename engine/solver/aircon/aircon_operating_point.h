@@ -28,26 +28,33 @@ struct CoolingRequest {
 };
 
 struct Score {
+    // Control targets, separate from equation convergence tolerances.
+    static constexpr double temperatureBandK = 0.1;
+    static constexpr double humidityBandPoints = 0.1;
     double temperatureExcess = 0.0;
     double humidityExcess = 0.0;
     std::optional<double> powerW = std::nullopt;
-    bool feasible() const { return temperatureExcess <= 0.1 && humidityExcess <= 0.1; }
+    bool feasible() const {
+        return temperatureExcess <= temperatureBandK && humidityExcess <= humidityBandPoints;
+    }
+    double temperatureShortfall() const { return std::max(0., temperatureExcess - temperatureBandK); }
+    double humidityShortfall() const { return std::max(0., humidityExcess - humidityBandPoints); }
     bool acceptFirst() const { return feasible() && !powerW; }
 };
 
-// The requested cooling temperature is an upper constraint. Within that
-// envelope, reduce RH shortfall. Only simultaneous control ranks feasible points by power. Never reward RH that
-// fell only because an underpowered candidate let the room overheat.
-inline bool better(const Score& a, const Score& b) {
+// Prefer feasible operation. For reheat, compare electrical power and
+// break exact ties by speed. A hot room must not win simply through lower RH.
+inline bool better(const Score& a, const Score& b, double speedA = 1., double speedB = 1.) {
     if (a.feasible() != b.feasible()) return a.feasible();
-    if (a.feasible()) return a.powerW < b.powerW;
-    const double at = std::max(0.0, a.temperatureExcess - 0.1);
-    const double bt = std::max(0.0, b.temperatureExcess - 0.1);
-    if (std::abs(at - bt) > 0.01) return at < bt;
-    const double ah = std::max(0.0, a.humidityExcess - 0.1);
-    const double bh = std::max(0.0, b.humidityExcess - 0.1);
-    if (std::abs(ah - bh) > 0.01) return ah < bh;
-    return false;
+    if (a.feasible()) {
+        if (!a.powerW || !b.powerW) return false;
+        if (*a.powerW == *b.powerW) return speedA < speedB;
+        return *a.powerW < *b.powerW;
+    }
+    const double dt = a.temperatureShortfall() - b.temperatureShortfall();
+    if (std::abs(dt) > 0.01) return dt < 0.;
+    const double dh = a.humidityShortfall() - b.humidityShortfall();
+    return dh < -0.01;
 }
 
 // Keep the command and its controller state together when restoring a solved point.
@@ -91,16 +98,10 @@ struct AirflowSearch {
         }
     }
 
-    bool prefer(const Score& score, double speed) const {
-        if (score.powerW && score.feasible() && best.feasible() && score.powerW == best.powerW)
-            return speed < bestPoint.ratio;
-        return better(score, best);
-    }
-
     std::optional<AirflowPoint> nextPoint(Score score, const AirflowPoint& solved,
                                            AirflowPoint proposal, bool alternative,
                                            std::optional<double> fanSetpoint = std::nullopt) {
-        if (fanSetpoint || prefer(score, solved.ratio)) {
+        if (fanSetpoint || better(score, best, solved.ratio, bestPoint.ratio)) {
             best = score;
             bestPoint = solved;
         }
