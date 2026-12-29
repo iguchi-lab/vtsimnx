@@ -1,6 +1,6 @@
 [project]
 name = "vtsimnx"
-version = "2.8.1"
+version = "2.8.2"
 description = "Network-based ventilation and thermal simulation tool"
 license = "MIT"
 authors = [
