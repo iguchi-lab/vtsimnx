@@ -1,5 +1,7 @@
 # ドキュメント案内
 
+[回路網の枝と縮約PTX・空調ヤコビアン](math/branch_ptx_jacobian.md) と [独立数値微分による検証記録](records/branch_ptx_audit.md)（v2.8.2）
+
 [**vtsimNX計算原理・全体解説**](principles/README.md)　全体図から物理モデル、連成求解、受理検査、年間検証へ順番に進めます。
 
 [ローカル実行と結果の読み出し](local_execution.md) ・ [AIへの依頼](ai_authoring.md) ・ [HTTPクライアント](builder_input_quickstart.md) ・ [物理モデルと数値解法の読み方](calculation_guide.md)
