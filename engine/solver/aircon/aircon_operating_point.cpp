@@ -118,6 +118,19 @@ std::string AirconController::invalidCoolingOutlet(ThermalNetwork& thermal, cons
     return {};
 }
 
+// Only a warm start can carry an unneeded fan into a new hour. Compare
+// OFF once, after solving the dry fan point, using the same timestep inventory.
+std::optional<double> AirconController::dryFanStopTrial(
+        ThermalNetwork& thermal, const VertexProperties& node, const FlowRateMap& flows,
+        const aircon::operating_point::AirflowSearch& search, aircon::operating_point::Score score) const {
+    if (search.initialized || !search.seededFromPrevious || !score.feasible() ||
+        !node.on || node.control_mode != AirconControlMode::HumidityPriority ||
+        !timestep_.humidityFanTrialDone.count(node.key)) return {};
+    const auto context = prepareRuntimeContext(node.key, thermal, node, flows);
+    if (!aircon::latent::settledDryFanTrial(node, context.validData, evaluateLoads(context, node), true)) return {};
+    return node.current_requested_pre_temp;
+}
+
 bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         VentilationNetwork& ventilation, const FlowRateMap& flows, std::ostream& logs) {
     // Called only after the complete coupled candidate passed physical checks.
@@ -156,6 +169,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
             finishSelection();
             continue;
         }
+        const auto stop = dryFanStopTrial(thermal, node, flows, search, score);
         const bool solvedAlternative = search.initialized;
         std::optional<double> demandRatio;
         if (!search.initialized) {
@@ -195,7 +209,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
             ? std::clamp(room.current_t, requested-node.max_overcooling, requested) : requested;
         // Only a solved point may carry a capacity-limited state. A different
         // flow has a different coil duty and must establish its own limit.
-        const auto next = search.nextPoint(score, solved, {1., setpoint, true, hold}, solvedAlternative);
+        const auto next = search.nextPoint(score, solved, {1., setpoint, true, hold}, solvedAlternative, stop);
         if (!next) {
             finishSelection();
             continue;
