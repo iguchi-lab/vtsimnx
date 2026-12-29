@@ -84,10 +84,15 @@ struct AirflowSearch {
     // The demand point has priority. Only expand the bounded grid if none
     // of the physically solved points meets both room requirements.
     std::optional<AirflowPoint> nextPoint(Score score, const AirflowPoint& solved,
-                                           AirflowPoint proposal, bool alternative) {
-        if (!std::isfinite(best.temperatureExcess) || better(score, best)) {
+                                           AirflowPoint proposal, bool alternative,
+                                           std::optional<double> stopSetpoint = std::nullopt) {
+        if (better(score, best)) {
             best = score;
             bestPoint = solved;
+        }
+        if (stopSetpoint) {
+            pending.clear();
+            return AirflowPoint{0., *stopSetpoint, false};
         }
         if ((alternative || seededFromPrevious) && score.feasible()) return std::nullopt;
         if (pending.empty() && !expanded && !best.feasible()) {

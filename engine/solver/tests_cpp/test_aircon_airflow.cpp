@@ -530,6 +530,22 @@ int main() {
         warm.enqueue(.6);
         expectTrue(!warm.nextPoint({0., 0.}, trial, trial, false) && !warm.expanded,
                    "feasible warm start needs no alternative");
+        for (const bool meetsTarget : {false, true}) {
+            AirflowSearch fan;
+            fan.seededFromPrevious = true;
+            fan.enqueue(.6);
+            const AirflowPoint mixing{.3, 25., true, true, false, true};
+            const auto stop = fan.nextPoint({0., 0.}, mixing, trial, false, 26.);
+            expectTrue(stop && !stop->on && stop->ratio == 0. && stop->setpoint == 26.,
+                       "compare an actual stopped point at the requested temperature");
+            const auto next = fan.nextPoint({0., meetsTarget ? 0. : 2.}, *stop, trial, true);
+            if (meetsTarget)
+                expectTrue(!next, "stop when the room needs no mixing");
+            else
+                expectTrue(next && fan.restoring && next->ratio == mixing.ratio &&
+                           next->on && next->fanTrialDone && next->humidityHold,
+                           "restore dry mixing when stopping reopens demand");
+        }
     }
     testOppositeModeOutletAircon();
     // 正味流量: 正方向と逆方向の両方があれば direct - reverse

@@ -281,3 +281,23 @@ def test_humidity_priority_duct_wet_coil_conserves_exported_water_and_heat(metho
     active = s("aircon_operating_mode", "AC") == 2
     assert max(actual) > 1.0
     assert max(abs(latent[active]-actual[active])) <= 0.1
+
+
+@pytest.mark.parametrize("moist", [False, True])
+def test_dry_mixing_keeps_only_necessary_fan_hours(moist):
+    # With humid outdoor air, the dry return alone meets the target.
+    # The same command becomes unnecessary when outdoor air dries out.
+    raw = _remote_return_humidity_case([24.8] * 6, [0.009] * 6)
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = moist
+    raw["nodes"][0].update(x=[0.018, 0.018, 0.007, 0.007, 0.018, 0.018],
+                           t=[26., 26., 25.5, 25.5, 26., 26.])
+    s = run(raw)
+    fan = np.array([True, True, False, False, True, True])
+    power = s("aircon_power", "AC")
+    assert np.all(power[fan] > 0)
+    assert np.all(power[~fan] == 0)
+    assert np.all(s("aircon_cop", "AC") == 0)
+    assert np.all(s("aircon_latent_heat", "AC") == 0)
+    assert np.all(s("aircon_reheat", "AC") == 0)
+    assert np.max(s("aircon_room_rh", "AC")) <= 60.1
+    np.testing.assert_allclose(s("thermal_temperature", "AC")[fan], 24.8, atol=1e-4, rtol=0)

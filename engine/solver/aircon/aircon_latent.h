@@ -34,6 +34,9 @@ double totalHeatCapacity(const LatentProcessResult& loads);
 bool usesPhysicalCoil(const VertexProperties& node);
 double effectiveBypassFactor(const VertexProperties& node, double actualFlowM3s);
 
+bool settledDryFanTrial(const VertexProperties& unit, const AirconValidationData& data,
+                        const LatentProcessResult& loads, bool fanTrialDone);
+
 double coolingCapacityAtFloor(const AirconValidationData& data,
     const VertexProperties& node, double flow, bool moist);
 double minimumCoolingOutletTemperature(const AirconValidationData& data,

@@ -589,3 +589,17 @@ bool applyPassthroughHumidityToAirconNode(ThermalNetwork& thermalNetwork,
 }
 
 } // namespace aircon::latent
+
+// The humidistat has solved a dry-return mixing trial with zero requested
+// coil duty. Its temperature root is accepted at kTempBandK, not at
+// floating-point roundoff. Do not enter the compressor model for that
+// residual; genuine sensible, latent and reheat requests retain their loads.
+bool aircon::latent::settledDryFanTrial(const VertexProperties& unit, const AirconValidationData& data,
+                        const aircon::latent::LatentProcessResult& loads, bool fanTrialDone) {
+    return fanTrialDone && unit.aircon_step.humidity_overcool_hold &&
+        aircon::humidity_control::enabled(unit) &&
+        !unit.aircon_step.humidity_demand &&
+        loads.latentHeatCapacity == 0. && loads.reheatCapacity == 0. &&
+        std::abs(data.indoorX - loads.supplyX) <= aircon::tol::kDryCoilX &&
+        std::abs(data.indoorTemp - data.airconTemp) <= aircon::tol::kTempBandK;
+}

@@ -64,7 +64,7 @@ void reopenInterval(HumiditySearchBracket& b, double floor, double requested,
 }
 
 double nextHumiditySetpoint(HumiditySearchBracket& b, double floor, double requested,
-                            double old, double error, bool rebase, bool dryFanTrial) {
+                            double old, double error, bool rebase, bool dryFanTrial, bool dryTarget) {
     using namespace aircon::tol;
     if (rebase) {
         const double span = b.high - b.low;
@@ -97,8 +97,10 @@ double nextHumiditySetpoint(HumiditySearchBracket& b, double floor, double reque
         next = b.low + fraction * (b.high - b.low);
     }
     if (error > 0.0 && old - floor < kTempBandK) next = floor;
-    // A small step with a large residual is not convergence.
-    if (std::abs(next - old) <= kSetpointK && std::abs(error) > kTempSearchK &&
+    // A return-air change can move the zero-duty root outside the old
+    // interval. Resolve it to the same tolerance used for fan power.
+    const double residualTol = dryTarget ? kTempBandK : kTempSearchK;
+    if (std::abs(next - old) <= kSetpointK && std::abs(error) > residualTol &&
         ((error > 0.0 && old > floor + kTempBandK) ||
          (error < 0.0 && old < requested - kTempBandK))) {
         reopenInterval(b, floor, requested, old, error);
@@ -130,6 +132,8 @@ bool AirconController::advanceHumidityOvercoolSearch(const std::string& airconKe
         (old >= requested - aircon::tol::kTempBandK && fanOnlyError < 0.0)))
         finishFan(old);
     // Mixing alone can satisfy RH. Without reheat the coil may not warm the return.
+    const bool dryTarget = fanDone && !step.humidity_demand &&
+        nodeProps.control_mode == AirconControlMode::HumidityPriority;
     const double desiredCoil = fanDone && step.humidity_demand
         ? aircon::latent::humidityRequestedOutletTemperature(
             context.validData, nodeProps, context.airFlowRate, moistEnthalpyEnabled_)
@@ -138,7 +142,7 @@ bool AirconController::advanceHumidityOvercoolSearch(const std::string& airconKe
     const bool dryFanTrial = !fanDone && aircon::humidity_control::coupledEnabled() &&
         getAirconKeys().size() == 1 && airconHumidityPassthrough(nodeProps);
     const double next = nextHumiditySetpoint(bracket, floor, requested, old, error,
-        timestep_.humiditySearchRebase.erase(airconKey) != 0, dryFanTrial);
+        timestep_.humiditySearchRebase.erase(airconKey) != 0, dryFanTrial, dryTarget);
     if (!fanDone && step.humidity_demand &&
         std::abs(next-old) <= aircon::tol::kSetpointK && std::abs(fanOnlyError) <= aircon::tol::kTempSearchK) {
         // Re-evaluate the same temperature with humidity demand before acceptance.
