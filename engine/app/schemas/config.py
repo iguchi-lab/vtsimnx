@@ -627,6 +627,25 @@ class AcSpecModel(_StrictExtraBase):
     )
 
 
+class OccupantModel(BaseModel):
+    """Temperature-dependent human heat source. Count includes fractional occupancy."""
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    room: str = Field(min_length=1)
+    count: float | list[float]
+    total_W: float = Field(106., ge=0)
+    sensible_W: float = Field(62., ge=0)
+    reference_C: float = 24.
+    slope_W_K: float = Field(3.6, ge=0)
+    radiation: float = Field(.5, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def check_model(self):
+        counts = self.count if isinstance(self.count, list) else [self.count]
+        if not counts or min(counts) < 0 or self.sensible_W > self.total_W:
+            raise ValueError("Invalid occupancy or sensible heat outside total")
+        return self
+
+
 class HeatSourceModel(_StrictExtraBase):
     key: str | None = Field(default=None, description="ログ用識別名")
     room: str = Field(description="対象室ノード（nodes[].key）")
@@ -812,6 +831,7 @@ class RawSimConfig(_WallInput):
     surfaces: list[SurfaceModel] | None = Field(default=None, description="壁・床・天井・ガラス等。builder が層ノードと熱枝へ展開")
     aircon: list[AirconModel] | None = Field(default=None, description="空調設定。builder が空調ノードと吸込・吹出枝へ展開")
     heat_recovery_vent: list[HeatRecoveryVentModel] | None = Field(default=None, description="熱交換換気。builder が4ポートの枝へ展開")
+    occupants: list[OccupantModel] | None = None
     heat_source: list[HeatSourceModel] | None = Field(default=None, description="発熱（人体・機器等の顕熱）。builder が thermal_branches の heat_generation に変換。heat_sources も可")
     humidity_source: list[HumiditySourceModel] | None = Field(default=None, description="発湿源。builder が ventilation_branches の humidity_generation に変換。humidity_sources も可")
     series: dict[str, list[Any]] | None = Field(

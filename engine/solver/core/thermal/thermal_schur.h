@@ -1,4 +1,5 @@
 #pragma once
+#include "core/people.h"
 
 #include <Eigen/Dense>
 #include <Eigen/SparseLU>
@@ -26,11 +27,20 @@ class ThermalSchur {
     Eigen::MatrixXd gain_;
     Eigen::VectorXd previous_, history_;
     bool ready_ = false;
+    // B changes in the room columns only. Keep the original column and
+    // the response to unit slope, avoiding drift across schedule changes.
+    struct Response {
+        int column;
+        double initial,last;
+        Eigen::VectorXd base,unit;
+    };
+    std::vector<Response> response_;
 
 public:
     template<class System, class IsWall>
     bool prepare(const System& s, IsWall eliminate) {
         ready_ = false;
+        response_.clear();
         rooms_.clear();
         walls_.clear();
         previous_.resize(0);
@@ -68,14 +78,40 @@ public:
         return ready_;
     }
 
+    template<class Index>
+    void bindSources(const Index& row, double sign) {
+        if(!ready_)return;
+        for(const auto& a:people::state.occupants){
+            int col=local_.at(row.at(a.room));
+            if(col<0)throw std::runtime_error("occupant room eliminated");
+            Eigen::VectorXd in=Eigen::VectorXd::Zero(walls_.size());
+            for(auto [v,w]:a.weights){
+                int k=local_.at(row.at(v));
+                if(k<0)in[-1-k]+=sign*w;
+            }
+            response_.push_back({col,a.slope,a.slope,gain_.col(col),lu_.solve(in)});
+        }
+    }
+
     // The wall block survives changes to room coefficients. The reduced
     // factor, in contrast, belongs to one fixed matrix and its RHS columns.
     using ReducedFactor = std::optional<Eigen::FullPivLU<Eigen::MatrixXd>>;
+
+    void refreshSourceColumns() {
+        for(size_t k=0;k<response_.size();++k){
+            auto& c=response_[k];
+            const double s=people::state.occupants[k].slope;
+            if(c.last==s)continue;
+            gain_.col(c.column)=c.base+(s-c.initial)*c.unit;
+            c.last=s;
+        }
+    }
 
     template<class System>
     bool reduce(const System& s, Eigen::MatrixXd* small, Eigen::VectorXd& rhs) {
         if (!ready_) return false;
         const int r = static_cast<int>(rooms_.size()), w = static_cast<int>(walls_.size());
+        refreshSourceColumns();
         Eigen::VectorXd d(w);
         for (int i = 0; i < w; ++i) d[i] = s.b[walls_[i]];
         if (previous_.size() != w || !(previous_.array() == d.array()).all()) {

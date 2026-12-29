@@ -190,3 +190,18 @@ def make_humidity_sources() -> list[dict[str, Any]]:
         {"key": "子供室2_人体", "room": "子供室2", "generation_rate": h_heat["子供室2"]["人体"]},
     ]
 
+
+
+def internal_gains(*, fixed=False):
+    """Use occupant counts by default. Preserve legacy schedules on request."""
+    from vtsimnx.schedule.sensible_heat import OCCUPANT_SENSIBLE_AT_24C_W
+
+    heat, water = make_heat_sources(), make_humidity_sources()
+    if fixed:
+        return {"heat_source": heat, "humidity_source": water}
+    occupants = [{"room": s["room"], "radiation": s["radiation"],
+                  "count": [q / OCCUPANT_SENSIBLE_AT_24C_W for q in s["generation_rate"]]}
+                 for s in heat if s["key"].endswith("_人体")]
+    return {"heat_source": [s for s in heat if not s["key"].endswith("_人体")],
+            "humidity_source": [s for s in water if not s["key"].endswith("_人体")],
+            "occupants": occupants}

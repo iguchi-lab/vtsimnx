@@ -177,3 +177,34 @@ def build_heat_generation_branches(
     return branches
 
 
+
+
+def build_occupants(raw, nodes, surfaces, length):
+    """Expand a single population per room into unique receiving nodes."""
+    if not raw.get("occupants"):
+        return []
+    from app.schemas.config import OccupantModel
+
+    by_key = {n["key"]: n for n in nodes}
+    used = set()
+    result = []
+    for item in raw["occupants"]:
+        spec = OccupantModel.model_validate(item)
+        room = spec.room
+        node = by_key.get(room)
+        if not node or not node.get("calc_t"):
+            raise ConfigFileError(f"occupants: calculated room required: {room}")
+        node["calc_x"] = True
+        count = spec.count if isinstance(spec.count, list) else [spec.count] * length
+        if len(count) != length:
+            raise ConfigFileError(f"occupants: expected {length} counts in {room}")
+        receivers = collect_room_side_surfaces(room, surfaces) if spec.radiation else []
+        area = sum(x[3] for x in receivers)
+        weights = {room: 1. - spec.radiation if area else 1.}
+        for _, target, _, size in receivers:
+            weights[target] = weights.get(target, 0.) + spec.radiation * size / area
+        if used.intersection(weights) or not weights.keys() <= by_key.keys():
+            raise ConfigFileError(f"occupants: shared or missing receiver in {room}")
+        used.update(weights)
+        result.append(dict(spec.model_dump(exclude={"radiation"}), count=count, weights=weights))
+    return result

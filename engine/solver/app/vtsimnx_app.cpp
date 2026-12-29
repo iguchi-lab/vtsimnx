@@ -1,3 +1,5 @@
+#include <set>
+#include "core/people.h"
 #include "simulation_data_profile.h"
 #include "acmodel/criepi_lift.h"
 #include "app/vtsimnx_app.h"
@@ -44,6 +46,40 @@ using json = nlohmann::json;
 #include "output/output_selection.h"
 
 namespace {
+void readOccupants(const nlohmann::json& config, const Graph& graph) {
+    if (!config.contains("occupants")) return;
+    const auto& items = config.at("occupants");
+    const auto length = config.at("simulation").at("index").at("length").get<size_t>();
+    auto vertex=[&](const std::string& key) {
+        for(auto v:graph.vertices()) if(graph[v].key==key) return v;
+        throw std::invalid_argument("occupants: unknown node "+key);
+    };
+    std::set<Vertex> used;
+    for(const auto& item:items) {
+        auto& a=people::state.occupants.emplace_back();
+        a.room=vertex(item.at("room").get<std::string>());
+        a.count=item.at("count").get<std::vector<double>>();
+        a.sensible=item.at("sensible_W");
+        a.reference=item.at("reference_C");
+        a.gradient=item.at("slope_W_K");
+        a.total=item.at("total_W");
+        if(a.count.size()!=length || a.total<a.sensible || a.sensible<0 || a.gradient<0 ||
+           std::any_of(a.count.begin(),a.count.end(),[](double v){return v<0 || !std::isfinite(v);}))
+            throw std::invalid_argument("occupants: invalid schedule or heat model");
+        double sum=0;
+        for(const auto& [name,value]:item.at("weights").items()) {
+            const auto v=vertex(name);
+            const double w=value.get<double>();
+            if(w<0 || !used.insert(v).second) throw std::invalid_argument("occupants: invalid receiver");
+            sum+=w;
+            // Total enthalpy includes latent heat. Remove sensible heat at
+            // the air node before redistributing it between air and surfaces.
+            a.weights.emplace_back(v,w-(people::state.enthalpy && v==a.room ? 1.:0.));
+        }
+        if(std::abs(sum-1)>1e-9 || !item.at("weights").contains(item.at("room").get<std::string>()))
+            throw std::invalid_argument("occupants: invalid heat distribution");
+    }
+}
 
 // 出力JSONの形式バージョン（API側での互換性判断用）
 static constexpr int kOutputFormatVersion = 5; // binary artifacts
@@ -304,6 +340,8 @@ static bool runSimulationLoop(const InputData& inputData,
             writeLog(logs, oss.str());
         }
 
+        const people::RunScope sources(simConstants.moistEnthalpyEnabled);
+        readOccupants(inputData.inputJson, thermalNetwork.getGraph());
         simulation::TimestepStateUpdater timestepState(thermalNetwork, simConstants);
 
         constexpr size_t kResultsFlushIntervalLines = 2000;

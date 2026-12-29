@@ -1,3 +1,4 @@
+#include "core/people.h"
 #include "core/coupled_equipment.h"
 #include "core/ventilation/air_density.h"
 #include "aircon/heating_constraint.h"
@@ -272,6 +273,10 @@ struct CoupledSystem {
         if (!water->densityDependent && np &&
             out.residual.head(np).lpNorm<Eigen::Infinity>()/massTol >= maxNorm) return false;
         water->network.buildTerms(water->view,vent,water->terms,&flow);
+        for(const auto& a:people::state.occupants) if(a.n){
+            int i=plan.row[a.room];if(i<0||i>=nt)return false;
+            water->terms.genByVertex[a.room]+=people::water(a,y[np+i])-people::water(a,tg[a.room].current_t);
+        }
         // The common water matrix also handles stagnant rows (X = X_n)
         // and massless nodes connected by moisture conductance.
         if (!exchanger.addRecoveryHumidityRows(out)) return false;
@@ -389,8 +394,23 @@ struct CoupledSystem {
     // Compute F_PT and (for variable density) F_X of X = F(P,T,X).
     MoistHeatRows moistHeat() const { return {tg,plan,np,water.get()}; }
 
-    // Both paths reset the entire RHS. A wet cache hit retains wall
-    // coefficients, so a source touching a wall forces a full rebuild.
+    // Retain wall rows on a wet cache hit and overwrite only their source slots.
+    // Every receiver has one source slot, preceding the edge terms.
+    // PT keeps all rows, PTX rebuilds the room rows, and a miss rebuilds all.
+    bool updateSourceColumns(int rebuiltRows) {
+        // Full positive-sign balance before Schur elimination, including surfaces.
+        for(const auto& a:people::state.occupants) for(auto [v,w]:a.weights){
+            int i=plan.row[v],j=plan.row[a.room];
+            if(i<0||j<0)return false;
+            if(i<rebuiltRows){full.A[i].push_back(w*a.slope);full.colIndices[i].push_back(j);}
+            else {
+                if(full.colIndices[i].at(0)!=j)return false;
+                full.A[i][0]=w*a.slope;
+            }
+        }
+        return true;
+    }
+
     bool resetThermalRows(ThermalNetwork& net, int rows) {
         for (int i=0; i<rows; ++i) {
             full.A[i].clear();
@@ -398,6 +418,7 @@ struct CoupledSystem {
         }
         for (std::size_t i=0; i<vertexAtRow.size(); ++i)
             plan.resetHeatSource(tg,i,water ? water->appliedPhaseHeat : nullptr);
+        if (!updateSourceColumns(rows)) return false;
         if (!moist.enabled) return true;
         auto add = [&](Vertex v, double slope, double rhs) {
             const int i = plan.row[v];
@@ -503,7 +524,7 @@ struct CoupledSystem {
         }
         plan.valid = false;
         plan.links.clear();
-        plan.wetWalls.reset();
+        plan.wallFactor.reset();
         // Clear every numerical row, retaining vector capacity on wet hits.
         if (!initializeAssemblyRows(net,result) || !assembleHeatEdges()) return false;
         if (!water) rememberDryControlRows(extra);
@@ -540,8 +561,8 @@ struct CoupledSystem {
         const bool indexed = plan.matchesTopology(vg,tg,extra);
         if (indexed && plan.links.size() == tg.edgeCount()) {
             recordDimensions(result);
-            result.reusedAssembly = !water ? plan.refresh(tg) :
-                plan.wetWalls && plan.wetWalls->revision == net.getTopologyRevision() &&
+            result.reusedAssembly = !water ? plan.refresh(tg) && updateSourceColumns(0) :
+                plan.wallFactor && plan.wallFactor->revision == net.getTopologyRevision() &&
                 resetThermalRows(net,nt) && plan.refreshEdges(tg,&moist);
         }
         if (!result.reusedAssembly && !rebuild(net,result,extra,indexed)) return false;
@@ -609,7 +630,7 @@ struct CoupledSystem {
         if (!prepareEquipment(net,coupled,extra) || !prepareThermalRows(net,extra,result) ||
             !applyControlRows(net,extra,coupled,result)) return false;
         if (profile) profile->enter(NewtonProfile::Schur);
-        return walls.eliminateWalls(net,plan,water != nullptr,result);
+        return walls.eliminateWalls(net,plan,result);
     }
 
     // Keep the summation order of each physical row. Heat transport adds

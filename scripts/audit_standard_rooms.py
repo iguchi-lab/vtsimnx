@@ -8,6 +8,16 @@ import numpy as np
 ROOMS = ("LD", "和室", "寝室", "子供室1", "子供室2", "2階ホール", "洗面所", "ホール")
 
 
+def occupant_gains(person, temperature, moist):
+    """Reconstruct gains from the independent, rounded temperature output."""
+    t = temperature[person["room"]].astype(float)
+    n = np.asarray(person["count"])
+    sensible = n * np.clip(person["sensible_W"] + person["slope_W_K"] *
+                           (person["reference_C"] - t), 0, person["total_W"])
+    latent = n * person["total_W"] - sensible
+    return sensible, latent, latent / ((2500800. + 1846. * t) if moist else 2501100.)
+
+
 def audit(model, result, rooms=ROOMS, *, start=None):
     sim = model["simulation"]
     steps = sim["index"]["length"]
@@ -35,7 +45,7 @@ def audit(model, result, rooms=ROOMS, *, start=None):
     x = series("humidity.x")
     # Older outputs used the sensible default when the input omitted the key.
     moist = artifact.get("moist_enthalpy_enabled", sim.get("coupling", {}).get("moist_enthalpy_enabled", False))
-    temperature = series("thermal.temperature") if moist else None
+    temperature = series("thermal.temperature") if moist or model.get("occupants") else None
     # Surface nodes have a separate output series from zone air.
     surface_t = (series("thermal.temperature.layer")
                  if moist and meta.get("metrics", {}).get("surface_condensation") else {})
@@ -82,6 +92,14 @@ def audit(model, result, rooms=ROOMS, *, start=None):
                             energy += generation * (2500800. + 1846. * temperature[room].astype(float))
                     # Advection heat is already signed for the receiving end.
                     energy += np.where(m > 0, heat["advection_" + key], 0)
+        for person in model.get("occupants", []):
+            if person["room"] != room:
+                continue
+            sensible, latent, generation = occupant_gains(person, temperature, moist)
+            water += generation
+            energy += sensible * person["weights"][room]
+            if moist:
+                energy += latent
         for event in meta.get("metrics", {}).get("room_condensation", []):
             if event["room"] == room:
                 i = event["step"] - 1

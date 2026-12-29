@@ -60,6 +60,7 @@ _SERIES_FIELDS = {
     "thermal_branches": ("enable", "heat_generation"),
     "surfaces": ("solar", "nocturnal", "night_radiation"),
     "aircon": ("mode", "pre_temp", "pre_rh", "vol"),
+    "occupants": ("count",),
     "heat_source": ("generation_rate",),
     "heat_sources": ("generation_rate",),
     "humidity_sources": ("generation_rate", "mx"),

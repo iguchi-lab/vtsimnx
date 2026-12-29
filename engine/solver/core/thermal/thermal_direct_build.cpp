@@ -1,3 +1,4 @@
+#include "core/people.h"
 #include "core/thermal/thermal_direct_internal.h"
 #include "core/thermal/thermal_edge_physics.h"
 
@@ -95,6 +96,23 @@ void buildLinearSystemAbsoluteFast(const Graph& graph, const TopologyCache& topo
         for (Edge edge : topo.incidentEdges[balance])
             thermal_edge_physics::assembleEdgeAtNode(graph, edge, balance, 1., add,
                 [&](double delta) { system.b[i] += delta; }, &topo.moist);
+    }
+    // A*T = -Q. The room balance moves to the unit row during control.
+    // Restore the unmodified coefficient before applying the slope.
+    // This permits a new occupancy without touching unrelated wall rows.
+    if(!reuseConstantRows) plan.sourceBase.clear();
+    size_t slot=0;
+    for(const auto& a:people::state.occupants) for(auto [v,w]:a.weights){
+        const auto ac=activeSetpointAircon(graph,topo,v);
+        int row=topo.vertexToParameterIndex[ac==std::numeric_limits<Vertex>::max()?v:ac];
+        if(row<0) throw std::runtime_error("fixed occupant surface");
+        int j=topo.rowIndexMaps[row].get(topo.vertexToParameterIndex[a.room]);
+        if(j<0)throw std::runtime_error("missing physical incidence");
+        double& coeff=system.A[row][j];
+        if(!reuseConstantRows)plan.sourceBase.push_back(coeff);
+        else if(plan.isConstant[row])coeff=plan.sourceBase.at(slot);
+        coeff-=w*a.slope;
+        ++slot;
     }
     // A zero-volume plenum disconnected by a stopped fan has no temperature
     // equation. Retaining its last temperature is a gauge, not added heat.

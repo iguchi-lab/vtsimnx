@@ -323,3 +323,9 @@ T_{SA}=(1-f)\,T_{OA}+f\,T_{RA},\qquad f=\eta\,\frac{\dot m_{\min}}{\dot m_{SA}}
 | ファンと能力の行 | `coupled_solver.cpp` `evaluateDuctFan`、`addCoilConstraint` と [ダクトの制約](../../engine/solver/core/coupled_duct.h) `coilDuty`、`applyDuctSpeedRow` |
 | 速度固定への切替 | [`simulation_inner_coupling.cpp`](../../engine/solver/simulation_inner_coupling.cpp) `tryCoupledPrediction` |
 | 単体テスト | [`test_coupled_solver.cpp`](../../engine/solver/tests_cpp/test_coupled_solver.cpp)、[`test_moist_pt_balance.cpp`](../../engine/solver/tests_cpp/test_moist_pt_balance.cpp)、[`test_moist_transport_jacobian.cpp`](../../engine/solver/tests_cpp/test_moist_transport_jacobian.cpp) |
+
+## 人体発熱の温度列
+
+[人体モデル](../../engine/docs/occupant_heat.md)の室温を T とする。顕熱 Qs の微分は線形域で −Nb、上下限と折点では 0。熱源を右辺から左辺に移すと、受熱先 i の行、室温の列に −wᵢ ∂Qs/∂T が加わる。湿り空気方式では室行の重みから 1 を引き、全熱を定数項に加える。水分源の微分は[水分計算](../specification/09_moisture.md)に従う。
+
+壁体行列 D が一定なら、放射の壁側重みベクトル w に対する D⁻¹w を保存できる。人数や制限区間で傾きが変わるときは、傾きの差とこの応答から該当する室温列を更新する。縮約後の行列が変わるため、壁体の分解と縮約系の分解は別に管理する。
