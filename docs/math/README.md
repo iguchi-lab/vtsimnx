@@ -1,5 +1,7 @@
 # 数値解法の数学
 
+行列にまだ慣れていない場合は、[一室の演習](../principles/room_workshop.md)で熱収支を立ててから、[一次近似](00_basics.md) → [Newton法](01_newton.md) → [連立方程式](05_linear_algebra.md) → [PTX](03_ptx.md) の順に進めます。
+
 [教材09をColabで開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/09_branch_matrix.ipynb) ｜ [ノートブック](../../tutorials/math_solver/09_branch_matrix.ipynb) ｜ [実行記録](../records/branch_matrix_lesson.md)
 
 [回路網の枝と縮約PTX・空調ヤコビアン](branch_ptx_jacobian.md) と [独立数値微分による検証記録](../records/branch_ptx_audit.md)（v2.8.2）

@@ -1,5 +1,7 @@
 # vtsimnx チュートリアル
 
+**どちらから始めるか**　建物の入力や出力を学ぶ場合は操作・モデル構築編、式の解き方を学ぶ場合は[一室演習](../docs/principles/room_workshop.md)と[数理・ソルバー編](math_solver/README.md)を使います。両編の番号は独立しています。
+
 旧版vtsim・vtsimnxの計算例から代表的な18例を選び、vtsimnxの検証版で実行できる形に整理しました。同じ計算は統合し、換気・熱・湿気・空気質・空調の異なる計算方法を学べる構成にしています。各ノートには目的、入力、計算コード、検証時の表・図、発展課題があります。
 
 操作・モデル構築編は、最初に [実行ガイド](00_%E5%AE%9F%E8%A1%8C%E3%82%AC%E3%82%A4%E3%83%89.ipynb) を開いてください。01〜17は計算入力をノート内に持ち、18の外部入力は同じフォルダの `house_annual_input.json.gz` です。
@@ -41,7 +43,7 @@
 
 ## 数理・ソルバー編
 
-2026年12月27日にGoogle Colabで全8教材・72コードセルの実行を確認しました。[実行環境と教材別の検証記録](math_solver/README.md#検証と適用範囲)
+2026年12月27日にGoogle Colabで基礎教材00〜07の全8教材・72コードセルの実行を確認しました。[実行環境と教材別の検証記録](math_solver/README.md#検証と適用範囲)
 
 [数理・ソルバー編の目次](math_solver/README.md)では、数学解説と対応させて計算原理を学びます。現在の教材はvtsimNX本体やengineを使わず、ColabのCPUランタイムで実行できます。
 
@@ -55,6 +57,8 @@
 | 数理05 | [線形方程式](math_solver/05_linear_algebra.ipynb) | 熱・湿気の行列を組み立て、分解・縮約・応答と反復収束を検算する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/05_linear_algebra.ipynb) |
 | 数理06 | [反復法と一次元の求根](math_solver/06_fixed_point.ipynb) | 緩和と収束予測、室圧の求根、ファンの周期的な往復を調べる | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/06_fixed_point.ipynb) |
 | 数理07 | [時間積分](math_solver/07_time_integration.ipynb) | 後退Euler法の刻み幅と精度、濃度の行列指数とKrylov法を比較する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/07_time_integration.ipynb) |
+| 数理08 | [熱・水分連成と結露MCP](math_solver/08_condensation_coupling_mcp.ipynb) | 全熱回路の結露感度、縮約Jacobian、複数結露面と乾湿境界、解析微分・独立収支を検証する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/08_condensation_coupling_mcp.ipynb) |
+| 数理09 | [枝から組み立てるNewton行列](math_solver/09_branch_matrix.ipynb) | 換気5枝と熱2枝から縮約・空調MCPまでを8段階で検査 | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/09_branch_matrix.ipynb) |
 
 数理00では基準圧、数理01では外気温・室間コンダクタンス・暖冷房能力、数理02では外気側圧力・開口面積・密度・初期値、数理03ではそれらとLMの初期減衰、数理04では発熱と初期温度、数理05では室間熱コンダクタンス、数理06では初期温度と緩和係数、数理07では時間刻みと時定数の比を変更できます。[数学解説の目次](../docs/math/README.md)で各章と教材の対応を確認できます。依存パッケージと独立した実行検証の範囲は、[専用の案内](math_solver/README.md#検証と適用範囲)にまとめています。
 

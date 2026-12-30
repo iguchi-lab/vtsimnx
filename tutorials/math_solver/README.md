@@ -68,6 +68,10 @@
 
 [PTX行列](../../docs/math/03_ptx.md)、[混合相補性問題](../../docs/math/04_complementarity.md)、[線形方程式](../../docs/math/05_linear_algebra.md)を横断する発展教材です。[Issue #910の結露感度の提案](https://github.com/iguchi-lab/vtsimnx/issues/910#issuecomment-8115769911)を基に、二節点の局所応答0.2042 Kと全回路応答0.6682 Kから、温度依存潜熱、複数面の結露、乾湿境界、射影型Newton法へ進みます。物性は教材用近似であり、製品のPTXや物性式の移植ではありません。
 
+### 教材09　枝別の残差とヤコビアン
+
+[一室演習](../../docs/principles/room_workshop.md)の後に、段階1〜4で各枝の寄与と合計を読み、段階5〜7で湿度・壁温を消去する前後を比較します。段階8では冷房能力を変え、設定維持と上限でどの行が変わるか確認します。
+
 ## 実行方法
 
 ColabのCPUランタイムで「すべてのセルを実行」してください。**vtsimNX本体、engine、APIキー、気象ファイル、Driveのマウントは不要**です。科学計算にはNumPy、SciPy、pandas、Matplotlib、IPythonを使います。スライダー用のipywidgetsがなくても、パラメータセルの編集で同じ実験ができます。
@@ -156,3 +160,7 @@ python -m jupyterlab
 - 全回路感度・局所感度・対角感度の比較は同じ物理式と停止許容値で行います。反復回数・小規模な計算時間から製品の高速化率は主張しません。
 - [実行検証の数値・ハッシュ・適用範囲](08_condensation_coupling_mcp_validation.json)を参照してください。既存00〜07のColab検証記録はこの教材の実行確認を含みません。
 
+
+### 教材09　枝別の残差とヤコビアン
+
+[全8段階の実行条件と結果](../../docs/records/branch_matrix_lesson.md)を参照してください。ローカルIPythonでの検証です。
