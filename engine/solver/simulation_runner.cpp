@@ -525,9 +525,8 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
                 continue;
             }
             if (condensation && condensation->advance(ctx.thermal.getGraph(), ctx.constants, heatSources.scheduled)) {
-                // Without latent feedback this is the only change to the captured schedule.
-                if (ctx.constants.latentCouplingActive()) acceptedLatent = heatSources.humidityLatent;
-                else composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
+                acceptedLatent = heatSources.humidityLatent;
+                heatSources.scheduleChanged = true;
                 innerCtx.refineCondensation();
                 recordPass("room_condensation");
                 continue;
