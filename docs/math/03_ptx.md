@@ -1,5 +1,7 @@
 # PTX 行列
 
+[教材09をColabで開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/09_branch_matrix.ipynb) ｜ [ノートブック](../../tutorials/math_solver/09_branch_matrix.ipynb) ｜ [実行記録](../records/branch_matrix_lesson.md)
+
 [回路網の枝と縮約PTX・空調ヤコビアン](branch_ptx_jacobian.md) と [独立数値微分による検証記録](../records/branch_ptx_audit.md)（v2.8.2）
 
 [目次](README.md)　|　前：[Gauss–Newton 法と LM 法](02_gauss_newton_lm.md)　|　次：[混合相補性問題](04_complementarity.md)

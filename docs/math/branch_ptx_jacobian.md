@@ -1,5 +1,7 @@
 # vtsimNX v2.8.2　回路網の枝から縮約PTX・空調ヤコビアンまで
 
+[教材09をColabで開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/09_branch_matrix.ipynb) ｜ [ノートブック](../../tutorials/math_solver/09_branch_matrix.ipynb) ｜ [実行記録](../records/branch_matrix_lesson.md)
+
 対象は [リリース時の実装](https://github.com/iguchi-lab/vtsimnx/tree/8a258cc48f1d3134c083ba5906af0bf28eaca515)。以下では、ある時刻・ある運転状態での線形化を扱う。式は行の定数倍や並べ替えを省き、熱は W、水分は kg/s、空気は乾き空気質量流量にそろえた。記号 `A` は空調変数群、$A_o$ は開口面積を表す。
 
 ## 1　行は収支式、列は変化させる量
