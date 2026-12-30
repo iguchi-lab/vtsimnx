@@ -797,9 +797,9 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
     const size_t nV = static_cast<size_t>(ctx.thermal.getGraph().vertexCount());
     detail::ensureHeatSourceVectors(heatSources, nV);
-    // The outer pass owns the schedule, including condensation corrections
-    // and rollback. Only updateTrialLatent changes the sources within it.
-    composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
+    // The graph already holds the schedule, including any drain correction.
+    // Only latent feedback can carry a different initial value after rollback.
+    if (moisture.latent) composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
     state.heatSpeed.startup = ctx.startedOff && outerIteration == 1;
     const FanRetryPolicy fanPolicy(ctx);
     detail::CouplingObserver observer(metrics, ctx.constants.pressureCalc);

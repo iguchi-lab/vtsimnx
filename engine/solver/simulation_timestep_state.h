@@ -119,12 +119,12 @@ inline void captureCouplingPrevState(CouplingSnapshot& snap,
     if (constants.pressureCalc) {
         ventNetwork.capturePressureValues(snap.pressure);
     }
+    if (constants.temperatureCalc) {
+        capturePrevTempsByVertex(thermalNetwork.getGraph(), snap.temperature);
+    }
     if (humidityActive) {
         captureHumidity(thermalNetwork.getGraph(), snap.humidity,
-                        constants.ventilationMoistDensity && constants.pressureCalc,
-                        constants.temperatureCalc ? &snap.temperature : nullptr);
-    } else if (constants.temperatureCalc) {
-        capturePrevTempsByVertex(thermalNetwork.getGraph(), snap.temperature);
+                        constants.ventilationMoistDensity && constants.pressureCalc);
     }
 }
 
