@@ -6,7 +6,7 @@
 
 ## 教材
 
-第0章〜第7章に対応する基礎教材8本と、熱・水分連成と結露MCPの発展教材1本を収録します。第1〜4章を順に学ぶ場合は教材02（Newton法）→03（Gauss–Newton法・LM法）→04（PTX行列）→01（MCP）の順に進みます。
+第0章〜第7章に対応する基礎教材8本と、結露MCPと枝別行列の発展教材2本を収録します。第1〜4章を順に学ぶ場合は教材02（Newton法）→03（Gauss–Newton法・LM法）→04（PTX行列）→01（MCP）の順に進みます。
 
 | 番号 | 教材 | 学ぶこと | Colab |
 |---|---|---|---|
@@ -19,6 +19,7 @@
 | 06 | [反復法と一次元の求根](06_fixed_point.ipynb) | 緩和と収束予測、室圧の求根、ファンの周期的な往復を調べる | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/06_fixed_point.ipynb) |
 | 07 | [時間積分](07_time_integration.ipynb) | 後退Euler法の刻み幅と精度、濃度の行列指数とKrylov法を比較する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/07_time_integration.ipynb) |
 | 08 | [熱・水分連成と結露MCP](08_condensation_coupling_mcp.ipynb) | 全熱回路の結露感度、縮約Jacobian、複数結露面と乾湿境界、解析微分・独立収支を検証する | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/08_condensation_coupling_mcp.ipynb) |
+| 09 | [枝から組み立てるNewton行列](09_branch_matrix.ipynb) | 換気5枝と熱2枝から縮約・空調MCPまでを8段階で検査 | [開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/09_branch_matrix.ipynb) |
 
 教材01は外気温・室間熱コンダクタンス・暖冷房能力、教材02は外気側圧力・開口面積・密度・初期室圧、教材03はそれらとLMの初期減衰、教材04は発熱と初期温度、教材05は室間熱コンダクタンス、教材06は初期温度と緩和係数を変更できます。パラメータセルの編集で条件を変えられます。教材01は任意のスライダー操作にも対応しています。表・図・実行検証結果を保存しているので、再計算前にも内容を読めます。
 

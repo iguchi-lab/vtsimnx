@@ -1,5 +1,7 @@
 # 数値解法の数学
 
+[教材09をColabで開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/09_branch_matrix.ipynb) ｜ [ノートブック](../../tutorials/math_solver/09_branch_matrix.ipynb) ｜ [実行記録](../records/branch_matrix_lesson.md)
+
 [回路網の枝と縮約PTX・空調ヤコビアン](branch_ptx_jacobian.md) と [独立数値微分による検証記録](../records/branch_ptx_audit.md)（v2.8.2）
 
 [一室の手計算から連成求解まで](../calculation_guide.md)では、#946 時点の物理モデルと第3・4章の関係を説明します。
