@@ -22,7 +22,7 @@ jobs:
           path: base
       - uses: actions/checkout@v4
         with:
-          ref: 2a93cee0da9eaddc0733c96e28d215e6252e06da
+          ref: 1e20559c170dbaa1d9bbe8733021611bdd515f3c
           persist-credentials: false
           path: head
       - uses: actions/setup-python@v5
@@ -74,7 +74,7 @@ jobs:
           path: base
       - uses: actions/checkout@v4
         with:
-          ref: 2a93cee0da9eaddc0733c96e28d215e6252e06da
+          ref: 1e20559c170dbaa1d9bbe8733021611bdd515f3c
           persist-credentials: false
           path: head
       - uses: actions/setup-python@v5
@@ -103,6 +103,7 @@ jobs:
         run: |
           set -eo pipefail
           sed -i 's/for repeat in range(1,2):/for repeat in range(1,4):/' scripts/paired_883_{physical,standard}.py
+          sed -i 's/"seconds":elapsed,"input_sha256"/"seconds":next(t["duration_ms"]\/1000 for t in meta["timings"] if t["name"]=="runSimulationLoop"),"input_sha256"/' scripts/profile_humidity_airflow_500.py
           for GRADE in ${{ matrix.grade }}; do
             for TRANSPORT in ${{ matrix.transport }}; do
               for OPERATION in summer fixed auto; do
