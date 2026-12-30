@@ -1,5 +1,16 @@
 # ドキュメント案内
 
+## 計算方法を知りたいとき
+
+|知りたいこと|読む順番|
+|---|---|
+|室温と暖房負荷はどう決まるか|[一室の熱収支](principles/00.md) → [一時刻の計算](principles/01.md)|
+|なぜ偏微分するのか|[700 Wの例を行列にする](principles/09.md) → [壁温を消去する](principles/10.md)|
+|設定温度に届かないのは計算エラーか|[能力制約](principles/11.md) → [収束判定と自動切替](principles/12.md)|
+|手元で数値を確かめたい|[入力例を使った手計算](calculation_guide.md) → [枝ごとに行列を組み立てる教材09](../tutorials/math_solver/09_branch_matrix.ipynb)|
+
+## 仕様・検証・使い方
+
 [回路網の枝と縮約PTX・空調ヤコビアン](math/branch_ptx_jacobian.md) と [独立数値微分による検証記録](records/branch_ptx_audit.md)（v2.8.2）
 
 [**vtsimNX計算原理・全体解説**](principles/README.md)　全体図から物理モデル、連成求解、受理検査、年間検証へ順番に進めます。
