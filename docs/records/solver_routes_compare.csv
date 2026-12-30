@@ -1,0 +1,9 @@
+case,seq_base,seq_omit,inner_base,inner_omit,loop_s_base,loop_s_omit,changed_series
+auto-4-enthalpy-05p-std,24,30,14585,16122,67.253,82.6488,21
+auto-4-sensible-05p-std,1,150,13262,15787,38.9457,52.4656,21
+auto-6-enthalpy-05p-std,33,35,15378,16957,84.3174,99.5051,21
+auto-6-sensible-05p-std,2,195,13245,15699,56.6604,65.7924,21
+fixed-4-enthalpy-05p-std,3,9,12739,13743,59.7544,66.1506,20
+fixed-4-sensible-05p-std,1,70,12824,14133,38.0246,41.7838,21
+fixed-6-enthalpy-05p-std,2,3,12395,13327,78.1303,77.4936,20
+fixed-6-sensible-05p-std,1,49,12323,13236,52.9805,53.5231,21

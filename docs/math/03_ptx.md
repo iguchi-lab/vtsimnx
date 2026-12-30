@@ -1,5 +1,7 @@
 # PTX 行列
 
+[東京年間32条件・湿度優先8条件の求解経路と切替理由](../records/solver_routes_2026-12-30.md)
+
 [教材09をColabで開く](https://colab.research.google.com/github/iguchi-lab/vtsimnx/blob/main/tutorials/math_solver/09_branch_matrix.ipynb) ｜ [ノートブック](../../tutorials/math_solver/09_branch_matrix.ipynb) ｜ [実行記録](../records/branch_matrix_lesson.md)
 
 [回路網の枝と縮約PTX・空調ヤコビアン](branch_ptx_jacobian.md) と [独立数値微分による検証記録](../records/branch_ptx_audit.md)（v2.8.2）
