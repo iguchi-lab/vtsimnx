@@ -6,7 +6,7 @@ permissions:
   actions: read
   contents: read
 jobs:
-  compare:
+  build:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -44,7 +44,56 @@ jobs:
           for v in base head; do
             cmake -S ../$v/engine/solver -B binaries/$v -DCMAKE_BUILD_TYPE=Release
             cmake --build binaries/$v --target vtsimnx_solver -j3
+            cp ../$v/engine/build/vtsimnx_solver binaries/$v/
           done
+          tar czf ../solvers.tgz binaries/{base,head}/vtsimnx_solver
+      - uses: actions/upload-artifact@v4
+        with:
+          name: solvers
+          path: solvers.tgz
+          retention-days: 1
+  compare:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        grade: [4,6]
+        transport: [sensible,enthalpy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7ca52400c2656dd13cac2fd0741a9a41a195e825
+          persist-credentials: false
+          path: probe
+      - uses: actions/checkout@v4
+        with:
+          ref: 0f1eb028abdc657d1478f44ddc22c687c8be551a
+          persist-credentials: false
+          path: base
+      - uses: actions/checkout@v4
+        with:
+          ref: aa150b30ef339b106ab30778d834f7f7bd180cd6
+          persist-credentials: false
+          path: head
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: head
+      - uses: actions/download-artifact@v4
+        with:
+          name: solvers
+      - run: |
+          cd head
+          tar xzf ../solvers.tgz
+          pip install ".[dev,engine]"
+          cp ../probe/scripts/{paired_883_physical,paired_883_standard,profile_humidity_airflow_500}.py scripts/
       - working-directory: head
         env:
           PYTHONPATH: .:engine
@@ -53,8 +102,8 @@ jobs:
           CONTROL: humidity_priority
         run: |
           set -eo pipefail
-          for GRADE in 4 6; do
-            for TRANSPORT in sensible enthalpy; do
+          for GRADE in ${{ matrix.grade }}; do
+            for TRANSPORT in ${{ matrix.transport }}; do
               for OPERATION in summer fixed auto; do
                 for pair in 05p:std ac4:std ac4:bf ac4:coil_aoaf 05p:bf 05p:coil_aoaf; do
                   SYSTEM=${pair%:*}; METHOD=${pair#*:}
@@ -70,7 +119,19 @@ jobs:
                   echo "$GRADE $TRANSPORT $OPERATION $SYSTEM $METHOD"
                   rm -rf run-base-0 run-head-0 run-base-1 run-head-1
                   python scripts/$script.py > ../log || { tail -c 1300 ../log; exit 1; }
-                  if [[ $OPERATION = summer ]]; then cat summary.json paired.json; else cat results.json; fi
+                  python - <<'PY'
+          import json,os
+          def read(p):return json.load(open(p+'.json'))
+          if os.environ['OPERATION']=='summer':
+              a,b=read('summary')
+              diff=read('paired')['diffs']
+              assert len(diff)==29 and all(i['equal'] for i in diff.values())
+              print("SUM",json.dumps([{k:r[k] for k in ('seconds','metrics','room_balances','physical_check')} for r in (a,b)]))
+          else:
+              data=read('results')
+              assert len(data['series_diff'])==29
+              print("ANN",json.dumps([{k:data['results'][v][k] for k in ('paired_times','control_cost','balances','coil_W','power_kWh')} for v in ('base','head')]))
+          PY
                 done
               done
             done
