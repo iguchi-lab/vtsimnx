@@ -134,9 +134,10 @@ std::size_t effectiveMaxAirconControlIterations(const SimulationConstants& const
 struct SeparatedHeatSources {
     std::vector<double> scheduled;       // 入力スケジュール等
     std::vector<double> humidityLatent;  // 湿気潜熱フィードバック
+    bool scheduleChanged = true;        // 初回の直接入力、または室内結露による補正
 };
 
-void ensureHeatSourceVectors(SeparatedHeatSources& src, std::size_t nV);
+void prepareTrialHeatSources(Graph& graph, SeparatedHeatSources& src, bool latentActive);
 void captureScheduledHeatSources(const Graph& graph, SeparatedHeatSources& src);
 void composeHeatSourcesIntoGraph(Graph& graph, const SeparatedHeatSources& src);
 
