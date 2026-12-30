@@ -75,6 +75,8 @@ flowchart TD
 
 [15　付録　ソースコード・関数・変数の対応表](15.md)
 
+[開発者向け独立章　計算方法の設計思想と採用経緯](design_decisions.md)　13項目の比較結果と再検討条件
+
 ## 目的ごとの入口
 
 - **計算を動かす**　[ローカル実行](../local_execution.md)・[AIへの依頼](../ai_authoring.md)
