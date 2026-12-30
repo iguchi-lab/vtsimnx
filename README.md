@@ -4,7 +4,7 @@
 
 建物の換気・熱・湿気・空気質と空調設備の運転を計算する、研究・開発向けのシミュレーションソフトです。室温・相対湿度・換気量・空調負荷・消費電力量などを時系列で比較できます。
 
-初めて計算方法を読む方は、[暖房700 Wを例に、室温の求め方から解析偏微分まで](docs/principles/00.md)を先にお読みください。
+**建築環境工学を学ぶ方へ**　[一室の熱収支](docs/principles/00.md)から始め、[暖房700 Wで足りるかを手計算する7問](docs/principles/room_workshop.md)で、換気・蓄熱・制御を一つずつ加えてみましょう。
 
 [**vtsimNX計算原理・全体解説**](docs/principles/README.md)　[一時刻の流れ](docs/principles/01.md)・[物理量の依存関係図](docs/principles/08.md)・[Jacobianのブロック構成図](docs/principles/09.md)から、各章の仕様・ソースコード・Colab教材へ進めます。
 

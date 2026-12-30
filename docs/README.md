@@ -1,5 +1,13 @@
 # ドキュメント案内
 
+## 学生向けの読み順
+
+1. [一室で学ぶ7問](principles/room_workshop.md)で、熱収支から室温・暖房負荷を求める。
+2. [計算原理の全体図](principles/README.md)から、疑問が残った章を読む。
+3. [数理教材](../tutorials/math_solver/README.md)で式を動かし、[実行ガイド](local_execution.md)で製品の出力を確かめる。
+
+入力の可否や計算条件は[規範仕様](specification/README.md)、特定の版での試験結果は[検証記録](records/README.md)を参照する。
+
 ## 計算方法を知りたいとき
 
 |知りたいこと|読む順番|
