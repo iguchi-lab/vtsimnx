@@ -59,7 +59,9 @@ def audit(model, result, rooms=ROOMS, *, start=None):
     nodes = {n["key"]: n for n in model["nodes"]}
     for room in rooms:
         node = nodes[room]
-        if not all(node.get(k) for k in ("calc_p", "calc_t", "calc_x")):
+        # A prescribed-flow model has no pressure unknowns. Still audit mass.
+        pressure = sim.get("calc_flag", {}).get("p", True)
+        if not all(node.get(k) for k in ("calc_t", "calc_x")) or (pressure and not node.get("calc_p")):
             raise ValueError(f"Not a free room node: {room}")
         if node.get("moisture_capacity", 0) or node["v"] <= 0:
             raise ValueError(f"Expected standard room air storage in {room}")

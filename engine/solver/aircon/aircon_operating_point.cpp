@@ -294,6 +294,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         captureAirflowCandidate(thermal, ventilation, key, search.ratio);
         search.ratio = next->ratio;
         timestep_.beginAirflowTrial(key, *next, getAirconKeys());
+        timestep_.onOffHold.erase(key);
         applyAirflowPoint(ventilation, node, *next, design);
         return true;
     }
