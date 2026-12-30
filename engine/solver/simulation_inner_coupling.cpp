@@ -795,11 +795,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     const bool hasRecovery = hrv::hasRecovery(ctx.thermal);
     const std::size_t minCouplingIters = forceMinTwoCouplingIters ? 2 : 1;
 
-    const size_t nV = static_cast<size_t>(ctx.thermal.getGraph().vertexCount());
-    detail::ensureHeatSourceVectors(heatSources, nV);
-    // The outer pass owns the schedule, including condensation corrections
-    // and rollback. Only updateTrialLatent changes the sources within it.
-    composeHeatSourcesIntoGraph(ctx.thermal.getGraph(), heatSources);
+    detail::prepareTrialHeatSources(ctx.thermal.getGraph(), heatSources, moisture.latent);
     state.heatSpeed.startup = ctx.startedOff && outerIteration == 1;
     const FanRetryPolicy fanPolicy(ctx);
     detail::CouplingObserver observer(metrics, ctx.constants.pressureCalc);

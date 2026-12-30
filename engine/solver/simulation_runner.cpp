@@ -526,6 +526,7 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
             }
             if (condensation && condensation->advance(ctx.thermal.getGraph(), ctx.constants, heatSources.scheduled)) {
                 acceptedLatent = heatSources.humidityLatent;
+                heatSources.scheduleChanged = true;
                 innerCtx.refineCondensation();
                 recordPass("room_condensation");
                 continue;
