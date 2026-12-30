@@ -168,15 +168,22 @@ void captureInitialMoisture(const Graph& graph, std::vector<double>& x, std::vec
     }
 }
 
-void captureHumidity(const Graph& graph, HumiditySnapshot& samples, bool includeBoundaries) {
+void captureHumidity(const Graph& graph, HumiditySnapshot& samples, bool includeBoundaries,
+                     std::vector<double>* temperatures) {
     // The graph and calc_x are fixed within an inner loop. Air conditioners
     // can switch roles during a trial, so always retain their previous value.
-    if (samples.empty()) {
-        for (auto v : graph.vertices())
-            if (includeBoundaries || graph[v].calc_x || graph[v].type == "aircon")
-                samples.push_back({v, graph[v].current_x});
-    } else {
+    if (!samples.empty()) {
+        if (temperatures) capturePrevTempsByVertex(graph, *temperatures);
         for (auto& sample : samples) sample.value = graph[sample.vertex].current_x;
+        return;
+    }
+    // Discover humidity rows during the temperature snapshot, before either trial runs.
+    if (temperatures) temperatures->resize(graph.vertexCount());
+    for (auto v : graph.vertices()) {
+        const auto& node = graph[v];
+        if (temperatures) (*temperatures)[v] = node.current_t;
+        if (includeBoundaries || node.calc_x || node.type == "aircon")
+            samples.push_back({v, node.current_x});
     }
 }
 

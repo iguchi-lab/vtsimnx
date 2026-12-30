@@ -210,13 +210,15 @@ bool HumiditySolverContext::solveSensitivity(const Eigen::MatrixXd& forcing, Eig
     if (active.empty()) return true;
     Eigen::MatrixXd packed(forcing.rows(),active.size());
     for (int j=0;j<packed.cols();++j) packed.col(j)=forcing.col(active[j]);
-    // Omitted columns have exactly zero forcing, response and residual.
-    // Check the same balance before expanding to all P/T columns.
-    const Eigen::MatrixXd solved = solver->solve(packed);
-    if (solver->info()!=Eigen::Success || !solved.allFinite() ||
-        !residualWithin((matrix*solved-packed).norm(), packed.norm(), tol)) return false;
-    for (int j=0;j<packed.cols();++j) response.col(active[j])=solved.col(j);
-    return true;
+    // Apply the SparseLU permutations to the entire RHS block. The
+    // triangular solves and their order are the same as for a single RHS.
+    packed.applyOnTheLeft(solver->rowsPermutation());
+    solver->matrixL().solveInPlace(packed);
+    solver->matrixU().solveInPlace(packed);
+    packed.applyOnTheLeft(solver->colsPermutation().inverse());
+    if (solver->info()!=Eigen::Success || !packed.allFinite()) return false;
+    for (int j=0;j<packed.cols();++j) response.col(active[j])=packed.col(j);
+    return residualWithin((matrix*response-forcing).norm(), forcing.norm(), tol);
 }
 
 void HumiditySolverContext::invalidate() {

@@ -163,7 +163,8 @@ struct HumiditySample {
     double value;
 };
 using HumiditySnapshot = std::vector<HumiditySample>;
-void captureHumidity(const Graph& graph, HumiditySnapshot& samples, bool includeBoundaries);
+void captureHumidity(const Graph& graph, HumiditySnapshot& samples, bool includeBoundaries,
+                     std::vector<double>* temperatures = nullptr);
 double calculateHumidityChangeByVertex(const Graph& graph, const HumiditySnapshot& samples,
                                        bool includeBoundaries = false, bool* unphysical = nullptr);
 void relaxHumidityByVertex(Graph& graph,
