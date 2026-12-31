@@ -1,4 +1,4 @@
-name: Integrated direct direction and fixed Newton recovery: full annual trace and strict audit 1022
+name: Integrated direct direction and fixed Newton recovery full annual trace and strict audit 1022
 on:
   push:
     branches: [validation/1022-integrated-strict-matrix]
