@@ -1,4 +1,4 @@
-name: Simplified outer-policy: strict sequential-removal audit
+name: Simplified outer-policy strict sequential-removal audit
 on:
   push:
     branches: [validation/1022-outer-policy-strict]
@@ -14,13 +14,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Build exact candidate and instrumented candidate
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = ba6dd139c485f69ca8419abdfcf9be1cec5c307b
+          git merge-base --is-ancestor ba6dd139c485f69ca8419abdfcf9be1cec5c307b HEAD
           sources=(engine/solver/simulation_inner_coupling.cpp engine/solver/simulation_context.h)
-          for src in "${sources[@]}"; do git show HEAD^:"$src" > "$src"; done
+          for src in "${sources[@]}"; do git show ba6dd139c485f69ca8419abdfcf9be1cec5c307b:"$src" > "$src"; done
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
           cmake --build engine/build-solver -j"$(nproc)"
