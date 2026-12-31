@@ -359,10 +359,11 @@ void guardDirectCoolingDirection(const VertexProperties& unit, double roomT,
 
 // Check the actual return temperature and process flow, not the remote
 // controlled room. AUTO direction has already been selected by this point.
-bool reverseRemoteSensibleDuty(const ThermalNetwork& thermal, const VertexProperties& unit,
+bool reverseTemperatureSensibleDuty(const ThermalNetwork& thermal, const VertexProperties& unit,
                               const FlowRateMap* flows) {
     if (!flows || unit.current_mode == AirconRequestedMode::Off ||
-        !aircon::airflow::remoteDuctTemperatureControl(unit)) return false;
+        (!aircon::airflow::remoteDuctTemperatureControl(unit) &&
+         !aircon::capacity::directRoomTemperatureControl(unit))) return false;
     double inlet;
     return aircon::network_utils::tryGetTempFromThermalNetwork(thermal, unit.in_node, inlet) &&
         aircon::onoff::directionalDemand(unit.current_mode,unit.current_t-inlet) < -aircon::tol::kTempBandK &&
@@ -377,9 +378,9 @@ aircon::onoff::HeldOnOff holdTemperatureControl(const ThermalNetwork& thermal,
     // a numerical hold reverse the requested sensible duty.
     const bool physicalStop = moist && !provisional && unit.on && !result.on &&
         (hold.frozen ? hold.frozenOn : hold.flippedThisTimestep) &&
-        reverseRemoteSensibleDuty(thermal,unit,flows);
+        reverseTemperatureSensibleDuty(thermal,unit,flows);
     const auto held = aircon::onoff::holdOscillatingOnOff(result.on,unit.on,hold,physicalStop);
-    if (physicalStop) result.logMessage += " (reverse remote sensible duty: OFF/fan-only)";
+    if (physicalStop) result.logMessage += " (reverse temperature-control sensible duty: OFF/fan-only)";
     return held;
 }
 
