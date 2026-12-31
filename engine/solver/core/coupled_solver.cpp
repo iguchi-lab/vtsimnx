@@ -1176,7 +1176,8 @@ struct TrialCandidate {
                 return reject("cooling_water_saturation");
             if (loads.reheatCapacity>0.) return reject("cooling_reheat");
             if (loads.humidityCapacityLimited) return reject("cooling_humidity_capacity");
-            if (aircon::latent::usesPhysicalCoil(ac) && loads.coilTemp<ac.min_coil_temperature)
+            if (aircon::latent::usesPhysicalCoil(ac) && loads.coilTemp<ac.min_coil_temperature &&
+                !handOffRacCapacity(ac,"cooling_surface_limit",controlOnly))
                 return reject("cooling_surface_limit");
         } else if (std::abs(xi-xo)>aircon::tol::kSupplyX) return reject("heating_water");
         if (!feasibleRacTrial(ac,model.x[inlet],xi,model.x[i],flow.equivalent,true,

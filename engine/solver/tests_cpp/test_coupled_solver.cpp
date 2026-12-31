@@ -575,6 +575,18 @@ void hvac(SimulationConstants c) {
           "capacity bracket can consume excessive demand, never as final state");
     check(!handOffRacCapacity(demand,"rac_capacity",nullptr),
           "standalone capacity-limited candidate must satisfy equipment bounds");
+    demand.current_mode=AirconRequestedMode::Cooling;
+    demand.ac_spec["latent_method"]="coil_aoaf";
+    controlOnly=false;
+    check(handOffRacCapacity(demand,"cooling_surface_limit",&controlOnly) && controlOnly &&
+          !handOffRacCapacity(demand,"cooling_surface_limit",nullptr) &&
+          !handOffRacCapacity(demand,"cooling_water_balance",&controlOnly) &&
+          !handOffRacCapacity(demand,"cooling_water_saturation",&controlOnly) &&
+          !handOffRacCapacity(demand,"cooling_reheat",&controlOnly),
+          "only balanced demand outside physical coil floor may reach the controller");
+    demand.current_mode=AirconRequestedMode::Heating;
+    check(!handOffRacCapacity(demand,"cooling_surface_limit",&controlOnly),
+          "heating cannot hand off a cooling floor constraint");
     check(!feasibleRacTrial(ac,20,.008,61,.01,true,&reason) &&
           reason && std::string(reason)=="rac_temperature_guard","separate numerical guard");
     check(feasibleRacTrial(ac,20,.008,30,.1,true) &&

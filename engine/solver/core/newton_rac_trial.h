@@ -67,13 +67,17 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
 }
 
 // A PTX setpoint has already resolved the water-dependent duty. The
-// capacity controller can consume an excessive demand but cannot accept
+// capacity controller can consume an excessive or below-surface-floor demand but cannot accept
 // it as a physical operating point. Never change the standalone gate.
 inline bool handOffRacCapacity(const VertexProperties& ac, const char* reason, bool* controlOnly) {
-    if (!controlOnly || !reason || std::string_view(reason) != "rac_capacity" ||
+    if (!controlOnly || !reason ||
         !aircon::capacity::directRoomTemperatureControl(ac) ||
         (ac.aircon_control_state != AirconControlState::SetpointControlled &&
          ac.aircon_control_state != AirconControlState::CapacityLimited)) return false;
+    const std::string_view constraint(reason);
+    if (constraint != "rac_capacity" &&
+        !(constraint == "cooling_surface_limit" && ac.current_mode == AirconRequestedMode::Cooling &&
+          aircon::latent::usesPhysicalCoil(ac))) return false;
     *controlOnly = true;
     return true;
 }

@@ -1,7 +1,7 @@
-name: RAC PTX capacity bracket and water rejection audit 1022
+name: RAC PTX capacity and physical coil floor handoff audit 1022
 on:
   push:
-    branches: [validation/1022-rac-capacity-bracket]
+    branches: [validation/1022-rac-surface-handoff]
   workflow_dispatch:
 permissions:
   contents: read
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rac-bracket-grade${{ matrix.grade }}
+          name: rac-surface-grade${{ matrix.grade }}
           path: reports/
           if-no-files-found: warn
           retention-days: 30
