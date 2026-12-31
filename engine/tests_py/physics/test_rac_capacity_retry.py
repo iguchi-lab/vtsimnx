@@ -1,12 +1,15 @@
 """Reduced humidity recheck of an apparently capacity-limited RAC."""
 from __future__ import annotations
 
+from copy import deepcopy
+
 import pytest
 
 from .conftest import requires_solver
 from .helpers import assert_artifact_no_nan_inf, read_series, run_from_raw
 from .test_hvac_onoff import _raw_hvac_onoff_case
 from .test_multiroom_vent import _raw_two_room_opening_case
+from tests_py.test_room_humidity_control import connected_two_ac_case
 
 
 @pytest.mark.physics
@@ -84,3 +87,47 @@ def test_rac_capacity_recheck(solver_workdir, monkeypatch, conductance, feasible
         assert qs == pytest.approx(dry + vapor, abs=.001)
         assert ql == pytest.approx(m * (2500800. + 1846. * (ti + to) / 2) * (xi - xo), abs=.001)
     assert max(qs + qa for qs, qa in zip(sensible, adv)) > 1.
+
+
+@pytest.mark.physics
+@requires_solver
+@pytest.mark.parametrize("method", ["bf", "coil_aoaf"])
+def test_mixed_heating_and_wet_capacity_limit(solver_workdir, method):
+    # A heating coil must not disable the capacity row of another wet
+    # cooling coil. The two rooms exchange both sensible heat and moisture.
+    raw = connected_two_ac_case("temperature_priority", count=6)
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = True
+    raw["nodes"][0].update(t=35., x=[.024] * 6)
+    raw["nodes"][1].update(t=28., x=.016)
+    raw["nodes"][2].update(t=22., x=.010)
+    raw["nodes"].append(dict(key="cold_outside", t=10., x=[.012] * 6))
+    raw["thermal_branches"][0]["conductance"] = 100.
+    raw["thermal_branches"][1].update(key="cold_outside->room2", conductance=60.)
+    raw["ventilation_branches"][0]["humidity_generation"] = .0001
+    for branch in raw["ventilation_branches"]:
+        if branch["key"] in {"outside->room2", "room2->outside"}:
+            branch["key"] = branch["key"].replace("outside", "cold_outside")
+    cooling, heating = raw["aircon"]
+    cooling.update(pre_temp=24., mode="COOLING", vol=.1)
+    heating.update(pre_temp=22., mode="HEATING", vol=.1, outside="cold_outside",
+                   model="CRIEPI", ac_spec=deepcopy(_raw_hvac_onoff_case()["aircon"][0]["ac_spec"]))
+    cooling["ac_spec"]["Q"]["cooling"]["max"] = .5
+    heating["ac_spec"]["Q"]["heating"]["max"] = 5.
+    for ac in (cooling, heating):
+        ac["ac_spec"].update(latent_method=method, Ao=2., bf=.5, bf_reference_flow_rate=.1)
+    out, art = run_from_raw(raw_config=raw, run_id="mixed_heating_cooling_capacity",
+                            tmp_base_dir=solver_workdir, add_aircon=True,
+                            add_surface=False, add_capacity=False,
+                            add_moisture_capacity=False)
+    assert_artifact_no_nan_inf(art, out)
+    final = out["metrics"]["hvac_final"]
+    assert final["steps"] == final["final_coupled"] == 6
+    assert final["final_sequential"] == 0
+    assert min(read_series(art, out, "thermal_temperature", "room")) > 24.
+    assert read_series(art, out, "thermal_temperature", "room2") == pytest.approx([22.] * 6, abs=1e-5)
+    qs = read_series(art, out, "aircon_sensible_heat", "AC")
+    ql = read_series(art, out, "aircon_latent_heat", "AC")
+    assert min(ql) > 1.
+    assert [a + b for a, b in zip(qs, ql)] == pytest.approx([499.99] * 6, abs=.001)
+    qh = read_series(art, out, "aircon_sensible_heat", "AC2")
+    assert all(0. < q < 5000. for q in qh)

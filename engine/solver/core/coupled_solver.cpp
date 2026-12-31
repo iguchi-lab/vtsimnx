@@ -154,36 +154,34 @@ struct CoupledSystem {
 
     std::vector<HeatRow> heatRows;
     std::vector<int> outlets;
-    struct CoolingRow { int outlet, inlet; };
-    std::vector<CoolingRow> reducedCooling;
     struct DirectCoolingLimit {
         double rating, target;
         MassTerms intake;
     };
-    std::vector<DirectCoolingLimit> directCoolingLimits;
+    struct CoolingRow {
+        int outlet, inlet;
+        std::optional<DirectCoolingLimit> limit;
+    };
+    std::vector<CoolingRow> reducedCooling;
 
     // A single MCP row replaces the setpoint equation of each direct
     // coil. Every room balance and every water row remains unchanged.
     void bindDirectCooling() {
-        if (!water || !aircon::capacity::directCapacityEnabled() ||
-            reducedCooling.size()!=outlets.size()) return;
-        for (const auto& row : reducedCooling) {
+        if (!water || !aircon::capacity::directCapacityEnabled()) return;
+        for (auto& row : reducedCooling) {
             const auto& ac=tg[vertexAtRow[row.outlet]];
             const auto rating=aircon::capacity::resolveMaxHeatCapacity(ac,OperationMode::Cooling);
             if (!aircon::capacity::directRoomTemperatureControl(ac) ||
                 (outlets.size()!=1 && !aircon::latent::usesPhysicalCoil(ac)) || !rating || !(*rating>.01) ||
                 !std::isfinite(ac.current_requested_pre_temp) ||
                 (ac.aircon_control_state!=AirconControlState::CapacityLimited &&
-                 ac.current_pre_temp!=ac.current_requested_pre_temp)) {
-                directCoolingLimits.clear();
-                return;
-            }
+                 ac.current_pre_temp!=ac.current_requested_pre_temp)) continue;
             auto intake=massTerms(vg,ac.in_node,ac.key);
             // fixedDirectCirculation has verified one forward inlet and
             // one return-to-room branch. Duty uses inlet mass, not net mass.
             intake.erase(std::remove_if(intake.begin(),intake.end(),
                 [](const auto& term){ return term.second<0.; }),intake.end());
-            directCoolingLimits.push_back({*rating-.01,ac.current_requested_pre_temp,std::move(intake)});
+            row.limit=DirectCoolingLimit{*rating-.01,ac.current_requested_pre_temp,std::move(intake)};
         }
     }
     std::vector<std::pair<int,double>> idleAircon;
@@ -330,7 +328,7 @@ struct CoupledSystem {
         auto& ctx=water->network.humiditySolverContext();
         std::vector<core::humidity::CoolingWaterUnit> units;
         units.reserve(reducedCooling.size());
-        for (const auto& [i,j] : reducedCooling)
+        for (const auto& [i,j,limit] : reducedCooling)
             units.push_back({vertexAtRow[i],vertexAtRow[j],y[np+j],y[np+i],
                              water->terms.inflow[vertexAtRow[i]].front().second,np+j,np+i,
                               aircon::airflow::isDuctCentralModel(tg[vertexAtRow[i]]),moist.enabled});
@@ -656,7 +654,7 @@ struct CoupledSystem {
             if (water && ac.current_mode==AirconRequestedMode::Cooling) {
                 const int inlet=airconInlet(i,j);
                 if (inlet<0) return false;
-                reducedCooling.push_back({i,inlet});
+                reducedCooling.push_back({i,inlet,{}});
             }
             constrain(i,j,ac.current_pre_temp);
         }
@@ -724,8 +722,9 @@ struct CoupledSystem {
     // capacity margins >= 0, and at least one vanishes. Scale K to W
     // for the common residual test; reserve a feasible-side floor.
     void addDirectCoolingRow(std::size_t k, const Vec& y, Evaluation& ev, const Mat& dx) const {
-        const auto [i,j]=reducedCooling[k];
-        const auto& cap=directCoolingLimits[k];
+        const auto& [i,j,limit]=reducedCooling[k];
+        if (!limit) return;
+        const auto& cap=*limit;
         const auto& ac=tg[vertexAtRow[i]];
         const auto& loads=ev.reducedCoolingLoads[k];
         const double m=mass(cap.intake,ev);
@@ -761,7 +760,7 @@ struct CoupledSystem {
     }
 
     void addDirectCoolingRows(const Vec& y, Evaluation& out, const Mat& dx) const {
-        for (std::size_t k=0;k<directCoolingLimits.size();++k)
+        for (std::size_t k=0;k<reducedCooling.size();++k)
             addDirectCoolingRow(k,y,out,dx);
     }
 
@@ -919,10 +918,8 @@ struct CoupledSystem {
         // DuctTrial selected the row before wall expansion. No controlled
         // room is eliminated. Check the physical capacity residual here.
         if (duct && duct->limited) residual[outlets.front()] = ev.coilHeat - duct->maximum;
-        for (std::size_t k=0;k<directCoolingLimits.size();++k) {
-            const int i=reducedCooling[k].outlet;
-            residual[i]=ev.residual[np+i];
-        }
+        for (const auto& row : reducedCooling)
+            if (row.limit) residual[row.outlet]=ev.residual[np+row.outlet];
         if (!addTransportBalance(ev, direct, residual)) return false;
         if (!recoveryRows().checkOutlets(x,ev,residual,result)) return false;
         for (double r : residual) {
@@ -1229,10 +1226,10 @@ struct TrialCandidate {
     }
 
     void commitDirectCooling(Graph& tg) const {
-        for (std::size_t k=0;k<model.directCoolingLimits.size();++k) {
-            const auto [i,j]=model.reducedCooling[k];
+        for (const auto& [i,j,limit] : model.reducedCooling) {
+            if (!limit) continue;
             auto& ac=tg[model.vertexAtRow[i]];
-            const auto target=model.directCoolingLimits[k].target;
+            const auto target=limit->target;
             const bool limited=model.x[j]-target>aircon::tol::kSetpointK;
             ac.current_pre_temp=limited ? model.x[j] : target;
             ac.aircon_control_state=limited ? AirconControlState::CapacityLimited : AirconControlState::SetpointControlled;
