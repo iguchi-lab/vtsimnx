@@ -1407,16 +1407,13 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
         // the sequential path, then compute load before any fan/control trial.
         hrv::updateSupplyBoundaries(thermal,vent,false,logs,constants.logVerbosity,false,true);
         auto& ctx = thermal.directTContext();
-        const auto& plan = result.humidities ? *ctx.moistAssembly : *ctx.dryAssembly;
-        auto& vg = vent.getGraph();
-        const auto& tg = thermal.getGraph();
-        for (auto v : vg.vertices())
-            vg[v].current_t = tg[plan.thermalIndex[v]].current_t;
+        vent.syncTemperaturesFromThermalNetwork(thermal);
+        const auto* balancePlan = result.humidities ? nullptr : &ctx.dryAssembly->full.constantRows;
         ThermalSolverLinearDirect::detail::postprocessAndReport(
             thermal,thermal.getGraph(),ctx.topology,thermal.getGraph().vertexCount(),
             ctx.topology.parameterIndexToVertex.size(),constants,"HVAC-Newton",logs,
             std::chrono::high_resolution_clock::now(),ctx.stats,nullptr,false,
-            result.humidities ? nullptr : &plan.full.constantRows);
+            balancePlan);
         if (!thermal.getLastThermalConverged()) {
             result.accepted = false;
             result.rejection = "thermal_postprocess";
