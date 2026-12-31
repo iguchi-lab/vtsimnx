@@ -1415,7 +1415,8 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
         ThermalSolverLinearDirect::detail::postprocessAndReport(
             thermal,thermal.getGraph(),ctx.topology,thermal.getGraph().vertexCount(),
             ctx.topology.parameterIndexToVertex.size(),constants,"HVAC-Newton",logs,
-            std::chrono::high_resolution_clock::now(),ctx.stats,nullptr,false,&plan.full.constantRows);
+            std::chrono::high_resolution_clock::now(),ctx.stats,nullptr,false,
+            result.humidities ? nullptr : &plan.full.constantRows);
         if (!thermal.getLastThermalConverged()) {
             result.accepted = false;
             result.rejection = "thermal_postprocess";
