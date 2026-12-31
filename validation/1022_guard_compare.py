@@ -30,6 +30,8 @@ def operating_summary(path, model):
                 reverse_cooling_h=int((cool & (t>t_in+1e-4) & (mass>1e-8)).sum()),
                 reverse_cooling_max_W=float(q_reverse[cool].max(initial=0)),
                 reverse_cooling_kWh=float(q_reverse[cool].sum()/1000),
+                reverse_heating_h=int((heat & (t<t_in-1e-4) & (mass>1e-8)).sum()),
+                reverse_heating_max_W=float(np.maximum(0.,mass*1006.*(t_in-t))[heat].max(initial=0)),
                 fan_only_h=int(((mode==0) & (mass>1e-8)).sum()))
 
 
@@ -77,6 +79,8 @@ def main():
     b,c=row["baseline"],row["candidate"]
     assert c["operating_summary"]["cooling_below5_h"]<=b["operating_summary"]["cooling_below5_h"]
     assert c["operating_summary"]["heating_above60_h"]<=b["operating_summary"]["heating_above60_h"]
+    assert c["operating_summary"]["reverse_heating_h"]==0
+    assert c["operating_summary"]["reverse_cooling_h"]==0
     print(name,b["legacy_calls"],c["legacy_calls"],"control max T difference",max(row["room_T_max_abs"].values()),
           "mode changes",row["differences"]["aircon.operating_mode.f32.bin"]["changed"],flush=True)
 

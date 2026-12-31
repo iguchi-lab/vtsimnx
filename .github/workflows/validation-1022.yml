@@ -1,7 +1,7 @@
-name: Reverse duct cooling hold control comparison 1022
+name: Reverse duct sensible hold control comparison 1022
 on:
   push:
-    branches: [validation/1022-reverse-duct-hold]
+    branches: [validation/1022-reverse-duct-both]
   workflow_dispatch:
 permissions:
   contents: read
@@ -48,7 +48,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52895470863
+          run-id: 52897053744
           name: sequential-probe
           path: binaries/release
       - uses: actions/download-artifact@v4
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: reverse-duct-grade${{ matrix.grade }}
+          name: reverse-both-grade${{ matrix.grade }}
           path: reports/
           if-no-files-found: warn
           retention-days: 30

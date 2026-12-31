@@ -358,15 +358,17 @@ void guardDirectCoolingDirection(const VertexProperties& unit, double roomT,
 }
 
 // The anti-chatter hold may retain the fan, but not a thermostat
-// constraint that would heat the return air in cooling mode. Require
+// constraint that would reverse the requested sensible duty. Require
 // the actual duct inlet and a positive process flow.
-bool reverseRemoteCoolingDuty(const ThermalNetwork& thermal, const VertexProperties& unit,
+bool reverseRemoteSensibleDuty(const ThermalNetwork& thermal, const VertexProperties& unit,
                               const FlowRateMap* flows) {
-    if (!flows || unit.current_mode != AirconRequestedMode::Cooling ||
+    if (!flows || unit.current_mode == AirconRequestedMode::Off ||
         !aircon::airflow::remoteDuctTemperatureControl(unit)) return false;
     double inlet;
     return aircon::network_utils::tryGetTempFromThermalNetwork(thermal, unit.in_node, inlet) &&
-        unit.current_t > inlet + aircon::tol::kTempBandK &&
+        (unit.current_mode == AirconRequestedMode::Cooling
+            ? unit.current_t > inlet + aircon::tol::kTempBandK
+            : unit.current_t < inlet - aircon::tol::kTempBandK) &&
         aircon::network_utils::processFlow(thermal,unit.in_node,unit.key,flows).volume >
             aircon::tol::kHasFlowM3s;
 }
@@ -530,11 +532,11 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
             // an ordinary OFF decision at a physically reversed coil.
             if (moistEnthalpyEnabled_ && !provisionalSwitch && wasOn &&
                 !result.on && held.held && held.shouldBeOn &&
-                reverseRemoteCoolingDuty(thermalNetwork,nodeProps,flowRates)) {
+                reverseRemoteSensibleDuty(thermalNetwork,nodeProps,flowRates)) {
                 hold.frozen = true;
                 hold.frozenOn = false;
                 held.shouldBeOn = false;
-                result.logMessage += " (reverse remote cooling: OFF/fan-only)";
+                result.logMessage += " (reverse remote sensible duty: OFF/fan-only)";
             }
             result.on = held.shouldBeOn;
             result.stateChanged = result.on != wasOn;
