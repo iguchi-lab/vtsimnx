@@ -83,6 +83,8 @@ bool supportsWaterElimination(const SimulationConstants& c) {
 }
 
 bool eligibleMoistState(const ThermalNetwork& thermal, bool refreshDuctLimit, bool prescribedTransport) {
+    // TX recovery boundaries require their own verified coupled heat/water rows.
+    if (prescribedTransport && hrv::hasRecovery(thermal)) return false;
     const bool fixedFan = !refreshDuctLimit && fixedHumidityDuct(thermal);
     const auto& graph = thermal.getGraph();
     for (auto v : graph.vertices()) {
@@ -108,7 +110,8 @@ bool fixedHumidityDuct(const ThermalNetwork& thermal) {
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
                          const SimulationConstants& constants) {
     if (const char* mode = coupling_options::requestedMode()) return mode;
-    if (constants.needsCoupledHumidity()) return moistPtMode(constants);
+    if (constants.needsCoupledHumidity())
+        return !constants.pressureCalc && hrv::hasRecovery(thermal) ? nullptr : moistPtMode(constants);
     if (!constants.pressureCalc || !constants.temperatureCalc ||
         constants.concentrationCalc ||
         constants.ventilationMoistDensity || constants.temperatureRelaxation != 1.0)
@@ -139,3 +142,4 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
 }
 
 } // namespace coupled_solver
+
