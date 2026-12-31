@@ -615,6 +615,18 @@ bool validPrescribedHumidity(const ThermalNetwork& thermal) {
     return true;
 }
 
+// Capacity control changes the effective setpoint of a direct-room unit,
+// not the pressure equations. Retry that same physical problem.
+bool directCapacityRetry(const InnerCouplingContext& ctx, std::string_view boundary, bool enabled) {
+    if (!enabled || !ctx.constants.pressureCalc || ctx.constants.moistEnthalpyEnabled ||
+        boundary != "capacity") return false;
+    const auto& units = ctx.thermal.nodeGroups().aircons;
+    const auto& graph = ctx.thermal.getGraph();
+    return !units.empty() && std::all_of(units.begin(),units.end(),[&](Vertex v) {
+        return aircon::capacity::directRoomTemperatureControl(graph[v]);
+    });
+}
+
 // Final-state rejection still takes the sequential recovery path. A
 // changed physical boundary defines a new problem, even after a fallback.
 coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::size_t outerIteration) {
@@ -636,7 +648,8 @@ coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::s
     const bool humidityControlRetry = mode.useNewton(selected) &&
         (boundary == "capacity" || boundary == "humidity_search") &&
         coupled_solver::fixedHumidityDuct(ctx.thermal);
-    if (!humidityControlRetry && (boundary == "humidity_search" || !mode.retriesBoundary(boundary, selected)))
+    if (!humidityControlRetry && !directCapacityRetry(ctx,boundary,mode.useNewton(selected)) &&
+        (boundary == "humidity_search" || !mode.retriesBoundary(boundary, selected)))
         return coupled_solver::TrialMode{};
     if (mode.moist() && ctx.constants.logVerbosity > 0)
         ctx.logs << "[beta-coupling] retry moist " << boundary << '\n';
@@ -901,4 +914,5 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 }
 
 } // namespace simulation
+
 

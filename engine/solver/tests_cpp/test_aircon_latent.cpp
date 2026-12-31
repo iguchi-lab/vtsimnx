@@ -293,6 +293,29 @@ void testOneSidedCoilPartials() {
     }
 }
 
+// Check the flow-corrected BF and Ao/Af surface derivatives.
+void testSurfacePartials() {
+    using namespace aircon::latent;
+    for (const std::string method : {"bf", "coil_aoaf"}) {
+        VertexProperties ac{};
+        ac.control_mode=AirconControlMode::HumidityPriority;
+        ac.ac_spec={{"latent_method",method},{"bf",.2},{"bf_flow_correction",true},{"Af",.133},{"Ao",4.84}};
+        for (double x : {.006,.016}) {
+            const auto eval=[&](double ti,double to,double xi,double m,CoilPartials* d=nullptr) {
+                return evaluateCoolingCoil(ac,ti,to,xi,m,true,d);
+            };
+            constexpr double ti=30.,to=18.,m=.24,h=1e-6,hx=1e-8;
+            CoilPartials supply;
+            const auto d=eval(ti,to,x,m,&supply).surfacePartials;
+            auto t=[&](double a,double b,double c,double e){return eval(a,b,c,e).coilTemp;};
+            expectNear(d.dInT,(t(ti+h,to,x,m)-t(ti-h,to,x,m))/(2*h),2e-6,method+" surface Tin");
+            expectNear(d.dOutT,(t(ti,to+h,x,m)-t(ti,to-h,x,m))/(2*h),2e-6,method+" surface Tout");
+            expectNear(d.dInX,(t(ti,to,x+hx,m)-t(ti,to,x-hx,m))/(2*hx),2e-4,method+" surface X");
+            expectNear(d.dMass,(t(ti,to,x,m+h)-t(ti,to,x,m-h))/(2*h),2e-5,method+" surface mass");
+        }
+    }
+}
+
 // Ao/Af has two distinct switches: onset at the surface dew point
 // and the change of the mean humidity law at X_in = X_sat(T_e).
 void testAoafHumiditySwitches() {
@@ -354,6 +377,33 @@ void testCoolingFloorUsesCoilOnly() {
         expectTrue(ac.ac_spec["latent_method"] == method &&
                    ac.control_mode == AirconControlMode::TemperatureHumidity, "read-only trial");
     }
+}
+
+// Independent central differences of the surface temperature, not of
+// the load/supply derivative. Sample smooth dry/wet regimes and flows.
+void testSurfaceTemperaturePartials() {
+    using namespace aircon::latent;
+    constexpr double ti=30., ht=1e-4, hx=1e-7, hm=1e-5;
+    for (const std::string method : {"bf","coil_aoaf","rh95","ideal_coil"})
+        for (double to : {12.,18.})
+            for (double x : {.004,.010,.018})
+                for (double mass : {.22,.31,.43}) {
+                    VertexProperties ac{};
+                    ac.control_mode=AirconControlMode::HumidityPriority;
+                    ac.ac_spec={{"latent_method",method},{"bf",.2},{"bf_reference_flow_rate",.24},{"Af",.133},{"Ao",4.84}};
+                    CoilPartials supply;
+                    const auto center=evaluateCoolingCoil(ac,ti,to,x,mass,true,&supply);
+                    const auto t=[&](double a,double b,double h,double m) {
+                        return evaluateCoolingCoil(ac,a,b,h,m,true).coilTemp;
+                    };
+                    const auto check=[&](double actual,double reference,const std::string& name) {
+                        expectNear(actual,reference,1e-4+2e-5*std::abs(reference),method+" surface "+name);
+                    };
+                    check(center.surfacePartials.dInT,(t(ti+ht,to,x,mass)-t(ti-ht,to,x,mass))/(2*ht),"Tin");
+                    check(center.surfacePartials.dOutT,(t(ti,to+ht,x,mass)-t(ti,to-ht,x,mass))/(2*ht),"Tout");
+                    check(center.surfacePartials.dInX,(t(ti,to,x+hx,mass)-t(ti,to,x-hx,mass))/(2*hx),"Xin");
+                    check(center.surfacePartials.dMass,(t(ti,to,x,mass+hm)-t(ti,to,x,mass-hm))/(2*hm),"mass");
+                }
 }
 
 // Check the enthalpy chain rule against direct differencing of the
@@ -867,8 +917,10 @@ int main() {
     testCoilWaterResponseAndRoot();
     testReducedCoilSensitivity();
     testCoilEnthalpyPartials();
+    testSurfaceTemperaturePartials();
     testOneSidedCoilPartials();
     testAoafHumiditySwitches();
+    testSurfacePartials();
     testCoolingFloorUsesCoilOnly();
     testHumidityBlockSolve();
     testHumidityTrialCache();
@@ -1110,3 +1162,4 @@ int main() {
 
     return finish();
 }
+

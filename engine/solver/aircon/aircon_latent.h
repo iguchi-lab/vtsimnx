@@ -11,6 +11,11 @@ struct CoilPartials {
     double dInT=0., dOutT=0., dInX=1., dMass=0.;
 };
 
+// Derivatives of the physical surface temperature at fixed dry-air mass.
+struct SurfacePartials {
+    double dInT=0., dOutT=1., dInX=0., dMass=0.;
+};
+
 struct LatentProcessResult {
     const char* regime = "unclassified"; // diagnostic branch, not a control state
     double sensibleHeatCapacity = 0.0; // [W]
@@ -21,6 +26,7 @@ struct LatentProcessResult {
     // 除湿量 [kg/s]（正=凝縮で空気から除去）。mDot*(xIn-xSupply)+
     double condensationRateKgPerS = 0.0;
     double coilTemp = 0.0;             // [degC]
+    SurfacePartials surfacePartials{}; // populated when supply derivatives are requested
     double coilX = 0.0;                // [kg/kg(DA)]
     double effectiveBypassFactor = 0.0; // operating-flow value, for coil diagnostics
     double supplyRhPercent = 0.0;      // [%]
@@ -94,3 +100,4 @@ bool applyPassthroughHumidityToAirconNode(ThermalNetwork& thermalNetwork,
                                           double humidityAbsTol = aircon::tol::kSupplyX);
 
 } // namespace aircon::latent
+

@@ -188,6 +188,20 @@ void applyAoafCoil(const VertexProperties& nodeProps, double tIn, double tOut, d
     if (alpha > 0.0 && hs > 0.0) {
         result.coilTemp = ts - hs / (alpha * readCoilSurfaceArea(nodeProps));
         result.coilX = archenv::absolute_humidity(std::max(-80.0, result.coilTemp), 100.0);
+        // Both the dry and wet branch have the same surface-temperature law.
+        const double m = kAirDensity*flow, drop = ts-result.coilTemp;
+        const double cp = archenv::SPECIFIC_HEAT_WATER_VAPOR;
+        const double deOut = partials && xe < xIn && te > -80. ?
+            archenv::absolute_humidity_slope(te,100.) : 0.;
+        const auto surface = [&](double di, double dout, double dx, double dm, double de) {
+            const double ds = .5*(dx+de);
+            const double dkOverK = kTransferLogSlope*dm/(m*kx);
+            return .5*(di+dout) - drop*(dm/m + (di-dout)/(tIn-tOut)
+                - dkOverK - kx*cp*ds/alpha);
+        };
+        if (partials)
+            result.surfacePartials = {surface(1,0,0,0,0), surface(0,1,0,0,deOut),
+                                      surface(0,0,1,0,xe == xIn), surface(0,0,0,1,0)};
         if (aircon::humidity_control::dewPoint(xIn) > result.coilTemp) {
             const double hr = std::max(0.0, archenv::vapor_enthalpy(result.coilTemp) *
                 kx * (xs-result.coilX) * readCoilSurfaceArea(nodeProps));
@@ -195,27 +209,20 @@ void applyAoafCoil(const VertexProperties& nodeProps, double tIn, double tOut, d
             result.supplyX = xIn - hr / (archenv::vapor_latent_heat(tOut) * kAirDensity * flow);
             result.regime = "coil_wet";
             if (partials && hr > 0.) {
-                // te = Tout for the sensible input. Differentiate mean
-                // humidity, surface temperature, then condensate hr/(m L).
-                const double m = kAirDensity*flow, drop = ts-result.coilTemp;
-                const double cp = archenv::SPECIFIC_HEAT_WATER_VAPOR;
                 const double L = archenv::vapor_latent_heat(tOut);
                 const double H = archenv::vapor_enthalpy(result.coilTemp);
                 const double sat = result.coilTemp > -80. ?
                     archenv::absolute_humidity_slope(result.coilTemp,100.) : 0.;
                 const double removal = hr/(m*L);
-                auto derivative = [&](double di, double dout, double dx, double dm, double de) {
+                auto derivative = [&](double dc, double dout, double dx, double dm, double de) {
                     const double ds = .5*(dx+de);
                     const double dkOverK = kTransferLogSlope*dm/(m*kx);
-                    const double dc = .5*(di+dout) - drop*(dm/m + (di-dout)/(tIn-tOut)
-                        - dkOverK - kx*cp*ds/alpha);
                     return dx - removal*(cp*dc/H + dkOverK + (ds-sat*dc)/(xs-result.coilX)
                         + archenv::LATENT_HEAT_VAPORIZATION_T_COEFF*dout/L - dm/m);
                 };
-                const double deOut = xe < xIn && te > -80. ?
-                    archenv::absolute_humidity_slope(te,100.) : 0.;
-                *partials = {derivative(1,0,0,0,0), derivative(0,1,0,0,deOut),
-                             derivative(0,0,1,0,xe == xIn), derivative(0,0,0,1,0)};
+                const auto& d = result.surfacePartials;
+                *partials = {derivative(d.dInT,0,0,0,0), derivative(d.dOutT,1,0,0,deOut),
+                             derivative(d.dInX,0,1,0,xe == xIn), derivative(d.dMass,0,0,1,0)};
             }
         }
     }
@@ -238,12 +245,17 @@ void applyBypassCoil(const VertexProperties& nodeProps, double tIn, double tOut,
     result.coilX = std::max(0.0, archenv::absolute_humidity(
         std::max(-80.0, result.coilTemp), 100.0));
     result.supplyX = std::min(xIn, xIn + contact * (result.coilX-xIn));
+    if (partials) {
+        const double dTemp = contact > 1e-12 ?
+            -(tIn-tOut)*bypass.dMass/(contact*contact) : 0.;
+        result.surfacePartials = {1.-1./effectiveness,1./effectiveness,0.,dTemp};
+    }
     if (partials && result.coilX < xIn) {
         const double bf = result.effectiveBypassFactor;
         const double db = bypass.dMass;
         const double slope = result.coilTemp > -80. ?
             archenv::absolute_humidity_slope(result.coilTemp,100.) : 0.;
-        const double dTemp = contact > 1e-12 ? -(tIn-tOut)*db/(contact*contact) : 0.;
+        const double dTemp = result.surfacePartials.dMass;
         *partials = {contact*slope*(1.-1./effectiveness),contact*slope/effectiveness,
                      bf,db*(xIn-result.coilX)+contact*slope*dTemp};
     }
@@ -603,3 +615,4 @@ bool aircon::latent::settledDryFanTrial(const VertexProperties& unit, const Airc
         std::abs(data.indoorX - loads.supplyX) <= aircon::tol::kDryCoilX &&
         std::abs(data.indoorTemp - data.airconTemp) <= aircon::tol::kTempBandK;
 }
+

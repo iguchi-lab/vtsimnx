@@ -26,6 +26,9 @@ struct Evaluation {
     const char* assemblyFailure = nullptr;
     double coilHeat = 0.;
     bool coolingFeasible = true;
+    enum class FixedLimit { None, Surface, Capacity };
+    std::vector<FixedLimit> fixedLimits; // Indexed by reduced cooling row; allocated only when active.
+    bool fixedLimitFeasible = true;
     aircon::latent::LatentProcessResult coolingLoads{};
     std::vector<double> humidity; // local, never committed during line search
     std::vector<bool> wetRecovery; // phase set local to this candidate
@@ -36,7 +39,7 @@ struct Evaluation {
 
     double norm() const { return std::max(mass / massTol, heat / heatTol); }
     bool converged(bool direct, const SimulationConstants& constants) const {
-        return norm() <= 1. && (!direct ||
+        return fixedLimitFeasible && norm() <= 1. && (!direct ||
             (mass <= constants.ventilationTolerance * archenv::DENSITY_DRY_AIR &&
              heat <= effectiveThermalBalanceToleranceW(constants)));
     }
@@ -107,6 +110,17 @@ MassTerms massTerms(const Graph& vg, const std::string& from, const std::string&
         else if (a == to && b == from) terms.emplace_back(k,-1.);
         ++k;
     }
+    return terms;
+}
+
+// A direct room unit has both intake and discharge between the same two
+// vertices. Its coil duty uses the positive inlet mass, not net circulation.
+MassTerms inletMassTerms(const Graph& vg, const std::string& from, const std::string& to,
+                         const Evaluation& ev) {
+    auto terms=massTerms(vg,from,to);
+    terms.erase(std::remove_if(terms.begin(),terms.end(),[&](const auto& term) {
+        return term.second*ev.flows[term.first].mass <= 0.;
+    }),terms.end());
     return terms;
 }
 
@@ -182,7 +196,8 @@ struct PressureRows {
     }
 
     static Flow prescribedFlow(const EdgeProperties& e) {
-        // Keep the prescribed transport state when pressure is disabled.
+        // With pressure disabled, use the already scheduled transport state.
+        // Do not infer flows from pressure or density or add their derivatives.
         Flow f{e.flow_rate, archenv::DENSITY_DRY_AIR * e.flow_rate * e.advection_density_ratio, 0., 0., 0.};
         f.ratio = e.advection_density_ratio;
         return f;
@@ -295,3 +310,4 @@ inline int heatReceiver(Vertex a, Vertex b, const Flow& f, const std::vector<int
 
 } // namespace
 } // namespace coupled_solver
+
