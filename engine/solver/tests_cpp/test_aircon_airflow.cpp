@@ -580,6 +580,21 @@ int main() {
         expectTrue(load && !tie.nextPoint({0., .05}, *load, {}, true) && !tie.restoring,
                    "feasible demand command takes precedence over reference");
 
+        // Compare the same fan speed at a warmer command only when the
+        // candidate is unnecessarily cold and dry, with no reheat.
+        for (const bool warmMeetsTarget : {false, true}) {
+            AirflowSearch search;
+            const AirflowPoint cold{.3, 25., true, true, false, true};
+            const Score coldDry{0., 0., std::nullopt, 2., 1.};
+            const auto warm = search.nextPoint(coldDry, cold, cold, true, std::nullopt, 27.);
+            expectTrue(warm && warm->ratio == cold.ratio && warm->setpoint == 27. &&
+                       !warm->humidityHold && !warm->fanTrialDone, "retry same flow with fresh warm command");
+            const Score warmScore{0., warmMeetsTarget ? 0. : 1., std::nullopt, 0., 0.};
+            const auto selected = search.nextPoint(warmScore, *warm, cold, true, std::nullopt, 27.);
+            expectTrue(warmMeetsTarget ? !selected : (selected && search.restoring &&
+                       selected->ratio == cold.ratio && selected->setpoint == cold.setpoint &&
+                       selected->humidityHold && selected->fanTrialDone), "keep feasible point on warm retry");
+        }
         // A cold start still visits the demand point. An inferior alternative
         // must restore the entire command, including a stopped fan.
         AirflowSearch cold;

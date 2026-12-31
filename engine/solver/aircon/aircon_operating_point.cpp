@@ -231,7 +231,9 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         const aircon::operating_point::Score score{
             std::max(0.0, room.current_t-node.current_requested_pre_temp),
             std::max(0.0, rh-node.current_pre_rh),
-            simultaneous ? std::optional<double>(watts()) : std::nullopt};
+            simultaneous ? std::optional<double>(watts()) : std::nullopt,
+            std::max(0., node.current_requested_pre_temp-room.current_t),
+            std::max(0., node.current_pre_rh-rh)};
         const double actualFlow = aircon::network_utils::processFlow(thermal, node.in_node, key, &flows).volume;
         auto finishSelection = [&]() {
             search.complete = true;
@@ -272,7 +274,8 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         updateGrid(search, node, score, room.current_t, moistEnthalpyEnabled_, [&] {
             return prepareRuntimeContext(key, thermal, node, flows);
         });
-        const auto next = search.nextPoint(score, solved, {1., setpoint, true, hold}, solvedAlternative, fanSetpoint);
+        const auto next = search.nextPoint(score, solved, {1., setpoint, true, hold}, solvedAlternative, fanSetpoint,
+            simultaneous ? std::nullopt : std::optional<double>(requested));
         if (!next) {
             finishSelection();
             continue;

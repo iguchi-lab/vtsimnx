@@ -34,6 +34,12 @@ struct Score {
     double temperatureExcess = 0.0;
     double humidityExcess = 0.0;
     std::optional<double> powerW = std::nullopt;
+    double overcoolingK = 0.;
+    double humidityDeficit = 0.;
+    bool unnecessarilyCold() const {
+        return feasible() && !powerW && overcoolingK > temperatureBandK &&
+            humidityDeficit > humidityBandPoints;
+    }
     bool feasible() const {
         return temperatureExcess <= temperatureBandK && humidityExcess <= humidityBandPoints;
     }
@@ -73,6 +79,7 @@ struct AirflowSearch {
     bool complete = false;
     bool restoring = false;
     bool expanded = false;
+    bool warmRetried = false;
     double ratio = 1.0;
     double minimumRatio = 0.1;
     AirflowPoint bestPoint;
@@ -100,7 +107,15 @@ struct AirflowSearch {
 
     std::optional<AirflowPoint> nextPoint(Score score, const AirflowPoint& solved,
                                            AirflowPoint proposal, bool alternative,
-                                           std::optional<double> fanSetpoint = std::nullopt) {
+                                           std::optional<double> fanSetpoint = std::nullopt,
+                                           std::optional<double> requestedT = std::nullopt) {
+        // A warm retry is only a candidate. If it reopens either demand,
+        // restore the already solved feasible point, including its setpoint.
+        if (warmRetried) {
+            if (score.feasible() && score.overcoolingK <= best.overcoolingK) return std::nullopt;
+            restoring = true;
+            return bestPoint;
+        }
         if (fanSetpoint || better(score, best, solved.ratio, bestPoint.ratio)) {
             best = score;
             bestPoint = solved;
@@ -113,7 +128,22 @@ struct AirflowSearch {
         // After a feasible dry fan point, accept OFF or another dry fan point.
         // Reducing flow alone is no reason to start the compressor.
         const bool startsCompressor = stopTested && solved.on && !fanSetpoint;
-        if (alternative && score.acceptFirst() && !startsCompressor) return std::nullopt;
+        if (alternative && score.acceptFirst() && !startsCompressor) {
+            // The old effective setpoint was selected for another airflow.
+            // If this point is already dry, try a warmer setpoint once at
+            // exactly the same speed, without reheat or new physical limits.
+            if (requestedT && solved.on && score.unnecessarilyCold()) {
+                if (best.feasible() && best.overcoolingK + Score::temperatureBandK < score.overcoolingK) {
+                    restoring = true;
+                    return bestPoint;
+                }
+                warmRetried = true;
+                best = score;
+                bestPoint = solved;
+                return AirflowPoint{solved.ratio, *requestedT, true};
+            }
+            return std::nullopt;
+        }
         if (!pending.empty()) {
             proposal.ratio = pending.front();
             pending.erase(pending.begin());
