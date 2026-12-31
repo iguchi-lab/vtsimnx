@@ -635,13 +635,17 @@ coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::s
     const auto boundary = ctx.changedBoundary;
     ctx.changedBoundary = {};
     const bool initial = outerIteration == 0 || ctx.refreshDuctLimit;
-    if (!initial && boundary.empty()) return coupled_solver::TrialMode{};
+    const bool prescribedWater = !ctx.constants.pressureCalc && ctx.constants.needsCoupledHumidity();
+    if (!initial && boundary.empty() && !prescribedWater) return coupled_solver::TrialMode{};
     const coupled_solver::TrialMode mode(coupled_solver::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
-    if (initial) return mode;
+    // Each fixed-flow moisture trial has its own effective setpoint.
+    // Reuse the same equations after outer updates, not stale trial state.
+    if (initial || (prescribedWater && boundary.empty() && mode.moist())) return mode;
     const bool selected = ctx.automatic && ctx.automatic->enabled();
     const bool humidityControlRetry = mode.useNewton(selected) &&
         (boundary == "capacity" || boundary == "humidity_search") &&
-        coupled_solver::fixedHumidityDuct(ctx.thermal);
+        (coupled_solver::fixedHumidityDuct(ctx.thermal) ||
+         (prescribedWater && mode.moist() && coupled_solver::eligibleMoistState(ctx.thermal,false,true)));
     if (!humidityControlRetry && (boundary == "humidity_search" || !mode.retriesBoundary(boundary, selected)))
         return coupled_solver::TrialMode{};
     if (mode.moist() && ctx.constants.logVerbosity > 0)

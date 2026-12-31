@@ -192,7 +192,7 @@ struct CoupledSystem {
           pi(plan.pi), ti(plan.ti), vertexAtRow(plan.vertexAtRow), full(plan.full) {}
 
     bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants, bool refreshDuctLimit = false) {
-        if (!(constants.timestep > 0) || !eligibleMoistState(net, refreshDuctLimit)) return false;
+        if (!(constants.timestep > 0) || !eligibleMoistState(net, refreshDuctLimit, !pressureEnabled)) return false;
         if (constants.ventilationMoistDensity &&
             !ventilation::flow_curve::runtimeTuning().massBalance) return false;
         auto& ctx = net.directTContext();
@@ -554,13 +554,15 @@ struct CoupledSystem {
         return -1;
     }
 
+    bool eligibleTransport(const EdgeProperties& e) const {
+        using Law = FlowCalculation::FlowLaw;
+        const auto law = FlowCalculation::resolveFlowLaw(e);
+        return law != Law::Unknown && (pressureEnabled || law == Law::FixedVolume || law == Law::Disabled);
+    }
+
     bool prepareEquipment(ThermalNetwork& net, bool coupled, std::vector<bool>& extra) {
-        for (auto e : vg.edges()) {
-            using Law = FlowCalculation::FlowLaw;
-            const auto law = FlowCalculation::resolveFlowLaw(vg[e]);
-            if (law == Law::Unknown || (!pressureEnabled &&
-                law != Law::FixedVolume && law != Law::Disabled)) return false;
-        }
+        for (auto e : vg.edges())
+            if (!eligibleTransport(vg[e])) return false;
         const EquipmentTopology equipment{vg,tg};
         for (auto v : net.nodeGroups().air) {
             const auto& unit = tg[v];

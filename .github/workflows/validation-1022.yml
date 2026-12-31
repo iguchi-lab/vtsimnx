@@ -1,7 +1,7 @@
-name: 1022 fixed-flow TX numerical feasibility
+name: 1022 fixed-flow TX humidity priority regression
 on:
   push:
-    branches: [validation/1022-fixed-flow-tx]
+    branches: [validation/1022-fixed-flow-tx-humidity]
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,8 +38,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fixed: [0, 1]
-        method: [rh95, bf, coil_aoaf]
+        include:
+          - {fixed: 0, rh: 50}
+          - {fixed: 0, rh: 55}
+          - {fixed: 0, rh: 60}
+          - {fixed: 1, rh: 60}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,18 +67,18 @@ jobs:
           OMP_NUM_THREADS: '1'
           MKL_NUM_THREADS: '1'
           FIXED: ${{ matrix.fixed }}
-          METHOD: ${{ matrix.method }}
+          RH: ${{ matrix.rh }}
         run: |
           set -euo pipefail
           python -m pip install ".[dev,engine]"
           chmod +x binaries/{release,probe}/vtsimnx_solver
           mkdir -p reports
           { git rev-parse HEAD; uname -a; lscpu; sha256sum binaries/{release,probe}/vtsimnx_solver; } > reports/environment.txt
-          python validation/1022_tx_compare.py --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --fixed "$FIXED" --method "$METHOD" --reports reports
+          python validation/1022_tx_compare.py --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --fixed "$FIXED" --rh "$RH" --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: tx-${{ matrix.fixed }}-${{ matrix.method }}
+          name: tx-humidity-${{ matrix.fixed }}-${{ matrix.rh }}
           path: reports
           if-no-files-found: error
           retention-days: 7
