@@ -1089,7 +1089,7 @@ void traceFlowMixing(SimulationConstants c) {
     auto in=edge("fixed_flow","OA","M",0.);
     auto out=edge("fixed_flow","M","OUT",0.);
     in.has_prescribed_vol=out.has_prescribed_vol=true;
-    in.current_vol=2e-9; out.current_vol=2.5e-9;
+    in.current_vol=2e-10; out.current_vol=4e-10;
     std::vector<VertexProperties> nodes{oa,mixer,sink};
     VentilationNetwork vent; ThermalNetwork thermal;
     std::ostringstream logs;

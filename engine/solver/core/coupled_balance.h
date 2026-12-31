@@ -71,9 +71,9 @@ struct ReducedHumidity {
     }
     // For a pressure-unknown row, adding/subtracting X_i times the
     // air balance leaves the converged water equation unchanged.
-    // Pure mixing rows always use their physical positive inflow, even
-    // at trace flow. For storage and source rows only select a larger
-    // diagonal beyond the pressure tolerance.
+    // At trace flow a storage-free mixing row uses the positive inflow
+    // even when an absolute pressure defect dominates the tiny stream.
+    // Otherwise retain the common final water matrix when balanced.
     void prepareMixingRows(const Graph& vg, const Graph& tg, const Assembly& plan) {
         mixing.assign(tg.vertexCount(),false);
         for (auto v : vg.vertices()) {
@@ -87,7 +87,8 @@ struct ReducedHumidity {
             // A storage-free mixing row is exact in the inflow basis even
             // with a small pressure defect. This also keeps trace-flow
             // humidity bounded between its physical inlet values.
-            if (!pureMixing && incoming<=terms.outSum[i]+massTol) continue;
+            const bool traceMixing=pureMixing && (incoming<=massTol || terms.outSum[i]<=massTol);
+            if (!traceMixing && incoming<=terms.outSum[i]+massTol) continue;
             mixing[i]=true;
             terms.outSum[i]=incoming;
         }
