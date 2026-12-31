@@ -11,6 +11,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string_view>
 #include <sstream>
 #include <utility>
 
@@ -136,18 +139,30 @@ std::optional<AcceptedStateSummary> evaluateAcceptedState(
     Context& ctx, const TimestepInitialState& initial,
     const SeparatedHeatSources& heatSources, const CoupledStepData& step) {
     simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Convergence);
-    if (step.controlOnly) return std::nullopt;
-    const auto& flows = step.flowRates;
-    if (ctx.constants.pressureCalc && !ctx.ventilation.getLastPressureConverged()) return std::nullopt;
+    // Validation only: classify every rejected final candidate without altering
+    // the rejection or its subsequent recovery.
     AcceptedStateSummary summary;
-    if (ctx.constants.temperatureCalc && !acceptedThermalConverged(ctx, summary)) return std::nullopt;
-    if (ctx.constants.humidityCalc && !acceptedHumidityConverged(ctx, initial, summary)) return std::nullopt;
+    const auto reject = [&](const char* reason) -> std::optional<AcceptedStateSummary> {
+        const char* flag = std::getenv("VTSIMNX_PROBE_SEQUENTIAL");
+        if (flag && std::string_view(flag) == "trace") {
+            std::fprintf(stderr, "ACCEPTANCE_PROBE\t%ld\t%s\t%.17g\t%.17g\t%.17g\t%.17g\n",
+                         static_cast<long>(ctx.simulationTimestepIndex + 1), reason,
+                         summary.thermalDefectK, summary.humidityDefectKgKg,
+                         summary.humidityRelativeResidual, summary.latentDefectW);
+        }
+        return std::nullopt;
+    };
+    if (step.controlOnly) return reject("control_only");
+    const auto& flows = step.flowRates;
+    if (ctx.constants.pressureCalc && !ctx.ventilation.getLastPressureConverged()) return reject("pressure");
+    if (ctx.constants.temperatureCalc && !acceptedThermalConverged(ctx, summary)) return reject("thermal");
+    if (ctx.constants.humidityCalc && !acceptedHumidityConverged(ctx, initial, summary)) return reject("humidity");
     if (ctx.constants.latentCouplingActive() &&
-        !acceptedLatentConverged(ctx, heatSources, summary)) return std::nullopt;
+        !acceptedLatentConverged(ctx, heatSources, summary)) return reject("latent");
     if (ctx.constants.temperatureCalc) {
         const auto tol = ctx.constants.humidityCalc
             ? std::optional<double>{couplingHumidityTol(ctx.constants)} : std::nullopt;
-        if (!ctx.aircon.checkAcceptedState(ctx.thermal, flows, tol, ctx.logs)) return std::nullopt;
+        if (!ctx.aircon.checkAcceptedState(ctx.thermal, flows, tol, ctx.logs)) return reject("aircon");
     }
     summary.thermalMaxW = ctx.thermal.getLastThermalMaxBalance();
     return summary;

@@ -239,6 +239,10 @@ def run(exe, data, model, kind, mode, name, reports, save_series=None):
             row.update(returncode=p.returncode, wall_s=time.monotonic()-start)
             lines = p.stderr.decode(errors="replace").splitlines()
             events = [line.split("\t")[1:] for line in lines if line.startswith("SEQ_PROBE\t")]
+            rejects = [line.split("\t")[1:] for line in lines if line.startswith("ACCEPTANCE_PROBE\t")]
+            if rejects:
+                row["final_rejections"] = dict(Counter(e[1] for e in rejects))
+                (reports/f"{name}-{mode}-acceptance.tsv").write_text("\n".join("\t".join(e) for e in rejects)+"\n")
             mcp_fail = [line.split("\t")[1:] for line in lines if line.startswith("MCP_FAIL\t")]
             if mcp_fail:
                 row["mcp_failures"] = len(mcp_fail)

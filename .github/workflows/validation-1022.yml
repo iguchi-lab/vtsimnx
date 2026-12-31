@@ -1,7 +1,7 @@
-name: Provisional duct guard comparison 1022
+name: Final state rejection diagnostic 1022
 on:
   push:
-    branches: [validation/1022-duct-guard-control]
+    branches: [validation/1022-acceptance-diagnostic]
   workflow_dispatch:
 permissions:
   contents: read
@@ -48,7 +48,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52889385081
+          run-id: 52893928514
           name: sequential-probe
           path: binaries/release
       - uses: actions/download-artifact@v4
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: guard-grade${{ matrix.grade }}
+          name: acceptance-diagnostic-grade${{ matrix.grade }}
           path: reports/
           if-no-files-found: warn
           retention-days: 30
