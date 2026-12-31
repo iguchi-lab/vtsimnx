@@ -1264,7 +1264,9 @@ static bool supportsTrial(const SimulationConstants& c, Method method, bool duct
     if (c.needsCoupledHumidity())
         return method == Method::CoupledNewton && (!duct || (c.pressureCalc && c.moistEnthalpyEnabled)) &&
                supportsWaterElimination(c);
-    return c.pressureCalc && c.temperatureCalc && (!c.humidityCalc || method == Method::CoupledNewton);
+    return c.temperatureCalc && (c.pressureCalc
+        ? (!c.humidityCalc || method == Method::CoupledNewton)
+        : method == Method::CoupledNewton && !duct && supportsWaterElimination(c));
 }
 
 struct TrialInputs {
@@ -1364,21 +1366,18 @@ static Result solveWithHumidityPolicy(const TrialInputs& inputs) {
         return rejected;
     }
     ventilation::flow_curve::applySimulationTuning(c);
-    const bool coupledWater = c.needsCoupledHumidity();
-    auto first = solveTrial(inputs, coupledWater, maxIterations);
-
-    // Frozen inlet humidity can overstate total coil demand. Recheck the
-    // same RAC setpoint once with X eliminated, sharing the Newton budget.
-    if (coupledWater || inputs.solveDuct || inputs.method != Method::CoupledNewton ||
-        !first.rejection || std::string_view(first.rejection) != "rac_capacity" ||
-        first.iterations >= maxIterations || !supportsWaterElimination(c) ||
-        !eligibleMoistState(inputs.thermal)) return first;
-
-    if (inputs.controlOnly) *inputs.controlOnly = false;
-    auto next = solveTrial(inputs, true, maxIterations - first.iterations);
-    next.evaluations += first.evaluations;
-    next.iterations += first.iterations;
-    return next;
+    // Choose once, for a running direct cooling coil whose total duty
+    // depends on the return humidity even with sensible heat transport.
+    const auto& units = inputs.thermal.nodeGroups().aircons;
+    const auto& graph = inputs.thermal.getGraph();
+    const bool directCooling = std::any_of(units.begin(),units.end(),[&](auto v) {
+        const auto& ac=graph[v];
+        return ac.on && ac.current_mode==AirconRequestedMode::Cooling && aircon::capacity::directRoomUnit(ac);
+    });
+    const bool coupledWater = c.needsCoupledHumidity() || !c.pressureCalc ||
+        (directCooling && inputs.humidity && inputs.method == Method::CoupledNewton && !inputs.solveDuct &&
+         supportsWaterElimination(c) && eligibleMoistState(inputs.thermal));
+    return solveTrial(inputs, coupledWater, maxIterations);
 }
 
 Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
@@ -1392,6 +1391,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const std::vector<double>* appliedPhaseHeat, bool* controlOnly) {
     const auto method = mode.method();
     if (!method) return false;
+    if (humidity) humidity->humiditySolverContext().coupledTrialX.clear();
     const bool coupledWater = constants.needsCoupledHumidity();
     const bool direct = isDirectMethod(*method);
     std::optional<NewtonProfile> profile;
@@ -1410,15 +1410,13 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
         // the sequential path, then compute load before any fan/control trial.
         hrv::updateSupplyBoundaries(thermal,vent,false,logs,constants.logVerbosity,false,true);
         auto& ctx = thermal.directTContext();
-        const auto& plan = *ctx.dryAssembly;
-        auto& vg = vent.getGraph();
-        const auto& tg = thermal.getGraph();
-        for (auto v : vg.vertices())
-            vg[v].current_t = tg[plan.thermalIndex[v]].current_t;
+        vent.syncTemperaturesFromThermalNetwork(thermal);
+        const auto* balancePlan = result.humidities ? nullptr : &ctx.dryAssembly->full.constantRows;
         ThermalSolverLinearDirect::detail::postprocessAndReport(
             thermal,thermal.getGraph(),ctx.topology,thermal.getGraph().vertexCount(),
             ctx.topology.parameterIndexToVertex.size(),constants,"HVAC-Newton",logs,
-            std::chrono::high_resolution_clock::now(),ctx.stats,nullptr,false,&plan.full.constantRows);
+            std::chrono::high_resolution_clock::now(),ctx.stats,nullptr,false,
+            balancePlan);
         if (!thermal.getLastThermalConverged()) {
             result.accepted = false;
             result.rejection = "thermal_postprocess";

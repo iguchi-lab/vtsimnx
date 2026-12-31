@@ -615,30 +615,16 @@ bool validPrescribedHumidity(const ThermalNetwork& thermal) {
     return true;
 }
 
-// Final-state rejection still takes the sequential recovery path. A
-// changed physical boundary defines a new problem, even after a fallback.
-coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::size_t outerIteration) {
+// Each outer update defines a new equipment boundary. Select the
+// same numerical method from the current physical state; its eligibility
+// and the final checks still reject an inadmissible candidate.
+coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx) {
     const auto boundary = ctx.changedBoundary;
     ctx.changedBoundary = {};
-    const bool initial = outerIteration == 0 || ctx.refreshDuctLimit;
-    // With prescribed transport, each outer update can use the same
-    // reduced T/X equations with its new equipment boundary.
-    const bool prescribedWater = !ctx.constants.pressureCalc && ctx.constants.moistEnthalpyEnabled;
-    if (!initial && boundary.empty() && !prescribedWater) return coupled_solver::TrialMode{};
     const coupled_solver::TrialMode mode(coupled_solver::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
-    if (prescribedWater && mode.moist())
-        return validPrescribedHumidity(ctx.thermal) ? mode : coupled_solver::TrialMode{};
-    if (initial) return mode;
-    // A water-only update belongs to the ongoing coil boundary search.
-    if (mode.moist() && boundary == "humidity" && coupled_solver::fixedHumidityDuct(ctx.thermal))
+    if (!ctx.constants.pressureCalc && mode.coupled() && !validPrescribedHumidity(ctx.thermal))
         return coupled_solver::TrialMode{};
-    const bool selected = ctx.automatic && ctx.automatic->enabled();
-    const bool humidityControlRetry = mode.useNewton(selected) &&
-        (boundary == "capacity" || boundary == "humidity_search") &&
-        coupled_solver::fixedHumidityDuct(ctx.thermal);
-    if (!humidityControlRetry && (boundary == "humidity_search" || !mode.retriesBoundary(boundary, selected)))
-        return coupled_solver::TrialMode{};
-    if (mode.moist() && ctx.constants.logVerbosity > 0)
+    if (mode.moist() && !boundary.empty() && ctx.constants.logVerbosity > 0)
         ctx.logs << "[beta-coupling] retry moist " << boundary << '\n';
     return mode;
 }
@@ -713,9 +699,9 @@ struct MoistureCoupling {
 // reused that solution unchanged, another nonlinear trial would only
 // reproduce it. Keep the usual final-state and minimum-iteration checks.
 bool exactReducedMoistTrial(const InnerCouplingContext& ctx, const detail::InnerCouplingState& state,
-                            coupled_solver::TrialMode mode, bool accepted, const MoistureCoupling& moisture) {
+                            bool accepted, const MoistureCoupling& moisture) {
     const auto& h = state.lastHumiditySolveStats;
-    return accepted && mode.moist() &&
+    return accepted && !ctx.humidity.humiditySolverContext().coupledTrialX.empty() &&
            moisture.active && !moisture.latent && !state.refinePressure &&
            h.updated && h.converged &&
            ((h.solutionReuse == 1 && h.factorizes == 0 && h.rhsOnlySolves == 0) ||
@@ -818,7 +804,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
     // Only a supply humidity update can reopen our own active cooling
     // constraint. Never override a controller bracket or a rejected state.
-    const auto mode = selectInnerTrialMode(ctx, outerIteration);
+    const auto mode = selectInnerTrialMode(ctx);
     initializeNewtonTrial(ctx, state, mode);
 
     while (true) {
@@ -879,7 +865,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
         const bool pressureSettled = pressureSettledForHumidity(ctx, state, hvacSolved, hrvSettled);
         updateConvergencePredictors(ctx, state, delta, moisture, pressureSettled, rawHumidityChange, latent.defect);
-        delta.firstPassExact |= exactReducedMoistTrial(ctx, state, mode, hvacSolved, moisture);
+        delta.firstPassExact |= exactReducedMoistTrial(ctx, state, hvacSolved, moisture);
 
         const InnerCouplingEval eval = evaluateInnerCoupling(
             ctx.constants,
@@ -896,7 +882,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                                 rawHumidityChange, minCouplingIters, logEnabled)) break;
         const bool exactRepeat = coupledIter < minCouplingIters && delta.firstPassExact &&
                                  hrvSettled && !ctx.refreshDuctLimit;
-        state.scheduleNextTrial(mode, hvacSolved, exactRepeat);
+        state.scheduleNextTrial(hvacSolved, exactRepeat);
     }
 }
 

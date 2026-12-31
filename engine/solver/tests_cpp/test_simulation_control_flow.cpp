@@ -105,18 +105,17 @@ void testAirflowRetryState() {
     expectTrue(state.takeNewtonTrial() && !state.takeNewtonTrial() && !state.solveDuct &&
                state.coupledIter == 7, "new fan boundary retries fixed fan once within budget");
 
-    const coupled_solver::TrialMode moist("newton_moist_coupled"), automatic("auto_hvac");
-    state.scheduleNextTrial(moist, true, true);
+    state.scheduleNextTrial(true, true);
     expectTrue(h.reuseTransportState && !state.takeNewtonTrial(), "exact mandatory PTX repeat");
-    state.scheduleNextTrial(automatic, true, false);
+    state.scheduleNextTrial(true, false);
     expectTrue(!state.takeNewtonTrial(), "automatic respects reusable transport");
     h.reuseTransportState = false;
-    state.scheduleNextTrial(automatic, true, false);
+    state.scheduleNextTrial(true, false);
     expectTrue(state.takeNewtonTrial(), "automatic retries changed transport");
-    state.scheduleNextTrial(moist, false, false);
+    state.scheduleNextTrial(false, false);
     expectTrue(!state.takeNewtonTrial(), "rejected PTX stays sequential");
     state.refinePressure = true;
-    state.scheduleNextTrial(moist, true, true);
+    state.scheduleNextTrial(true, true);
     expectTrue(!state.takeNewtonTrial() && !h.reuseTransportState, "refinement requires fresh transport");
 }
 

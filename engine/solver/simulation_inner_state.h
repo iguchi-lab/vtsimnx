@@ -62,13 +62,11 @@ struct InnerCouplingState {
     // Keep sequential recovery after rejection or pressure refinement.
     bool canRetryNewton(bool solved) const { return solved && !refinePressure; }
 
-    // Only an exact moist trial may skip transport during a mandatory
-    // repeat. Automatic PT can reuse the downstream water solve's decision.
-    void scheduleNextTrial(coupled_solver::TrialMode mode, bool solved, bool exactRepeat) {
+    // Reuse a verified exact trial, independently of the mode name.
+    void scheduleNextTrial(bool solved, bool exactRepeat) {
         if (!canRetryNewton(solved)) return;
-        if (mode.moist() && exactRepeat) history.reuseTransportState = true;
-        else if (mode.moist() || (mode.automatic() && !history.reuseTransportState))
-            newton = NewtonTrial::Ready;
+        if (exactRepeat) history.reuseTransportState = true;
+        else if (!history.reuseTransportState) newton = NewtonTrial::Ready;
     }
 
     void resetForAirflowRetry(bool solved) {

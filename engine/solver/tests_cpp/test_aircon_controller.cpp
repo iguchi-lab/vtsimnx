@@ -68,6 +68,38 @@ void testTemperatureControlEligibility() {
                "a direct-return humidistat retains its physical equipment type");
 }
 
+void testReverseHoldUsesActiveControlMode() {
+    // A humidity-priority configuration is still ordinary temperature
+    // control during heating; reverse duty must not be kept by ON hold.
+    for (bool moist : {false, true}) {
+        ThermalNetwork net;
+        net.addNode(makeNode("ROOM", "normal", 18.));
+        auto ac = makeNode("AC", "aircon", 18.);
+        ac.model = "IDEAL";
+        ac.current_mode = AirconRequestedMode::Heating;
+        ac.in_node = ac.set_node = "ROOM";
+        ac.current_pre_temp = ac.current_requested_pre_temp = 20.;
+        ac.on = false;
+        net.addNode(ac);
+        AirconController controller;
+        std::ostringstream logs;
+        controller.initializeModels(net, logs, 0);
+        controller.setMoistEnthalpyEnabled(moist);
+        auto& unit = net.getNode("AC");
+        unit.model = "RAC";
+        unit.control_mode = AirconControlMode::HumidityPriority;
+        FlowRateMap flows;
+        flows[{"ROOM", "AC"}] = .1;
+        (void)controller.controlAllAircons(net, .001, logs, nullptr, 1e-9, nullptr, &flows);
+        expectTrue(unit.on, "heating demand starts ON");
+        net.getNode("ROOM").current_t = 20.;
+        unit.current_t = 19.98;
+        unit.required_heat_w = -2.5;
+        (void)controller.controlAllAircons(net, .001, logs, nullptr, 1e-9, nullptr, &flows);
+        expectTrue(!unit.on, "reverse heating cannot be retained by ON hold");
+    }
+}
+
 void testProcessFlowSnapshot() {
     TwoAirconFixture f;
     VentilationNetwork vent;
@@ -420,6 +452,7 @@ void testSupplyHumidityStep() {
 int main() {
     testMinimumDutyConsistency();
     testTemperatureControlEligibility();
+    testReverseHoldUsesActiveControlMode();
     testProcessFlowSnapshot();
     testFixedCircuitSelection();
     testDuctIntakeSelection();

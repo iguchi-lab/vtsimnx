@@ -576,6 +576,13 @@ void hvac(SimulationConstants c) {
           "opposite heating load is provisional for ON/OFF");
     check(!feasibleRacTrial(ac,20,.008,30,.2,true,&reason) &&
           reason && std::string(reason)=="rac_capacity","reject excessive enthalpy lift");
+    controlOnly=false;
+    check(!feasibleRacTrial(ac,20,.008,30,.2,true,&reason,&controlOnly) && !controlOnly,
+          "temperature-priority trial retains its dedicated coil constraint");
+    auto humidityUnit=ac;
+    humidityUnit.control_mode=AirconControlMode::HumidityPriority;
+    check(feasibleRacTrial(humidityUnit,20,.008,30,.2,true,&reason,&controlOnly) && controlOnly,
+          "humidity-priority over-limit candidate may only propose a control change");
     check(!feasibleRacTrial(ac,20,.008,61,.01,true,&reason) &&
           reason && std::string(reason)=="rac_temperature_guard","separate numerical guard");
     check(feasibleRacTrial(ac,20,.008,30,.1,true) &&
@@ -846,14 +853,8 @@ void moistWallReuse(SimulationConstants c) {
 // controller law and audit the room and coil balances independently.
 void moistDuctFan(SimulationConstants c) {
     const TrialMode pt("auto_hvac"), ptx("newton_moist_coupled");
-    for (auto change : {"onoff", "flow", "condensation", "humidity"}) {
-        check(pt.retriesBoundary(change,true) && !pt.retriesBoundary(change,false) &&
-              ptx.retriesBoundary(change,false), "retry respects timestep selection");
-    }
-    check(!pt.retriesBoundary("capacity",true) && ptx.retriesBoundary("capacity",false),
-          "PT preserves the outer capacity search");
-    check(!pt.retriesBoundary("",true) &&
-          !ptx.retriesBoundary("",true), "unchanged boundaries preserve sequential recovery");
+    check(pt.useNewton(true) && !pt.useNewton(false) && ptx.useNewton(false),
+          "automatic selection still respects cooldown; explicit coupled mode is retained");
     c.humidityCalc=c.moistEnthalpyEnabled=c.moistureCouplingEnabled=true;
     c.temperatureRelaxation=c.humidityRelaxation=1.;
     c.latentCouplingMode=0;
@@ -1124,6 +1125,51 @@ void fixedFlowMoistTX(SimulationConstants c) {
           "pressure-off unscheduled pressure law rejects without state changes");
 }
 
+// Water reduction must not turn sensible transport into enthalpy transport.
+// Its full thermal postprocess has no dry-row edge cache.
+void sensibleDirectCoolingWater(SimulationConstants c) {
+    c.humidityCalc = c.moistureCouplingEnabled = true;
+    c.moistEnthalpyEnabled = c.ventilationMoistDensity = c.ventilationMassBalance = false;
+    c.temperatureRelaxation = c.humidityRelaxation = 1.;
+    c.latentCouplingMode = 0;
+    VertexProperties oa{}, room{}, ac{};
+    oa.key="OA"; oa.type="normal"; oa.current_t=32.; oa.current_x=.012;
+    room.key="R"; room.type="normal"; room.calc_p=room.calc_t=room.calc_x=true;
+    room.current_t=27.; room.current_x=.012; room.v=40.;
+    ac.key="AC"; ac.type="aircon"; ac.calc_t=ac.calc_x=true;
+    ac.current_t=22.; ac.current_x=.010; ac.on=true; ac.model="RAC";
+    ac.in_node=ac.set_node="R"; ac.outside_node="OA";
+    ac.current_mode=AirconRequestedMode::Cooling;
+    ac.current_pre_temp=ac.current_requested_pre_temp=27.;
+    ac.aircon_control_state=AirconControlState::SetpointControlled;
+    ac.ac_spec=nlohmann::json::parse(R"({"Q":{"heating":{"max":8.0},"cooling":{"max":8.0}},"latent_method":"rh95"})");
+    ac.initializeAirconSpec();
+    auto fixed=[](const char* from,const char* to,double volume) {
+        auto e=edge("fixed_flow",from,to,0.);
+        e.has_prescribed_vol=true; e.current_vol=volume;
+        return e;
+    };
+    auto gap=edge("gap","R","OA",0.); gap.a=.01; gap.n=1.;
+    auto wall=edge("conductance","OA","R",0.); wall.conductance=80.;
+    const std::vector<EdgeProperties> flows={fixed("OA","R",.02),fixed("R","OA",.019),
+        fixed("R","AC",.15),fixed("AC","R",.15),gap};
+    VentilationNetwork vent; ThermalNetwork thermal; HumidityNetwork humidity;
+    std::ostringstream logs;
+    vent.buildFromData({oa,room,ac},flows,c,logs);
+    thermal.buildFromData({oa,room,ac},{wall},flows,c,logs);
+    std::vector<double> history(thermal.getGraph().vertexCount());
+    for (auto v : thermal.getGraph().vertices()) history[v]=thermal.getGraph()[v].current_x;
+    thermal.setMoistEnthalpyHumidityXn(history);
+    const char* reason=nullptr;
+    const bool accepted=tryPrediction(vent,thermal,c,logs,TrialMode("auto_hvac"),&reason,false,nullptr,&humidity);
+    check(accepted && thermal.getLastThermalConverged(),
+          std::string("sensible cooling water trial: ")+(reason?reason:"none"));
+    check(std::abs(thermal.getNode("R").current_t-27.)<1e-6 &&
+          thermal.getLastThermalMaxBalance()<1e-5,"sensible water trial full heat balance");
+    check(ThermalSolverLinearDirect::validateCurrentState(thermal,c,1e-6,logs),
+          "sensible water trial independent postprocess");
+}
+
 void moistDirect(SimulationConstants c) {
     c.humidityCalc = c.moistEnthalpyEnabled = c.moistureCouplingEnabled = true;
     c.temperatureRelaxation = c.humidityRelaxation = 1.;
@@ -1257,6 +1303,7 @@ int main() {
         if (mode == 0) {
             roomSweep(c);
             fixedFlowMoistTX(c);
+            sensibleDirectCoolingWater(c);
             moistDirect(c); moistWorkspaceReuse(c);
             moistWallReuse(c); moistDuctFan(c);
             for (const std::string kind : {"gap", "pressure_loss", "simple_opening"}) {

@@ -78,7 +78,7 @@ const char* moistPtMode(const SimulationConstants& c) {
 } // namespace
 
 bool supportsWaterElimination(const SimulationConstants& c) {
-    return (c.pressureCalc || (c.moistEnthalpyEnabled && !c.ventilationMoistDensity)) && c.temperatureCalc && c.humidityCouplingActive() &&
+    return (c.pressureCalc || !c.ventilationMoistDensity) && c.temperatureCalc && c.humidityCouplingActive() &&
            c.temperatureRelaxation == 1. && c.humidityRelaxation == 1.;
 }
 
@@ -107,12 +107,18 @@ bool fixedHumidityDuct(const ThermalNetwork& thermal) {
            unit.control_mode == AirconControlMode::HumidityPriority;
 }
 
+// The selected numerical path does not change the equipment's load basis.
+static bool eligibleHvacUnit(const VertexProperties& ac, const ThermalNetwork& thermal) {
+    return (ac.control_mode == AirconControlMode::TemperaturePriority || fixedHumidityDuct(thermal)) &&
+           (aircon::airflow::isDuctCentralModel(ac) || aircon::capacity::directRoomUnit(ac));
+}
+
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
                          const SimulationConstants& constants) {
     if (const char* mode = coupling_options::requestedMode()) return mode;
     if (constants.needsCoupledHumidity())
         return !constants.pressureCalc && hrv::hasRecovery(thermal) ? nullptr : moistPtMode(constants);
-    if (!constants.pressureCalc || !constants.temperatureCalc ||
+    if (!constants.temperatureCalc ||
         constants.concentrationCalc ||
         constants.ventilationMoistDensity || constants.temperatureRelaxation != 1.0)
         return nullptr;
@@ -120,25 +126,20 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
     if (moist && (!constants.moistureCouplingEnabled || constants.humidityRelaxation != 1.0 ||
                   constants.latentCouplingMode != 0 || coupling_options::condensation().enabled()))
         return nullptr;
-    // This is a numerical choice only. Equipment load and fan models
-    // continue to read the explicit environment setting, never this default.
-    const auto& tg = thermal.getGraph();
-    unsigned units = 0;
-    for (auto v : thermal.nodeGroups().aircons) {
-        const auto& ac = tg[v];
-        if (++units > 4 || (ac.control_mode != AirconControlMode::TemperaturePriority &&
-                            !fixedHumidityDuct(thermal))) return nullptr;
-        if (!aircon::airflow::isDuctCentralModel(ac) && !aircon::capacity::directRoomUnit(ac))
-            return nullptr;
-    }
-    if (units) {
-        if (constants.timestep < 60 || constants.timestep > 3600 ||
-            (!moist && coupling_options::condensation().enabled()))
-            return nullptr;
+    const auto& units = thermal.nodeGroups().aircons;
+    if (!units.empty()) {
+        if (units.size() > 4 || constants.timestep < 60 || constants.timestep > 3600 ||
+            (!moist && coupling_options::condensation().enabled())) return nullptr;
+        if (!constants.pressureCalc)
+            return supportsWaterElimination(constants) && eligibleMoistState(thermal,false,true)
+                ? TrialMode::hvacName : nullptr;
+        const auto& tg = thermal.getGraph();
+        for (auto v : units)
+            if (!eligibleHvacUnit(tg[v],thermal)) return nullptr;
         return TrialMode::automaticName;
     }
 
-    return passiveMode(vent, thermal, moist);
+    return constants.pressureCalc ? passiveMode(vent, thermal, moist) : nullptr;
 }
 
 } // namespace coupled_solver

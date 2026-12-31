@@ -363,7 +363,7 @@ bool reverseTemperatureSensibleDuty(const ThermalNetwork& thermal, const VertexP
                               const FlowRateMap* flows) {
     if (!flows || unit.current_mode == AirconRequestedMode::Off ||
         (!aircon::airflow::remoteDuctTemperatureControl(unit) &&
-         !aircon::capacity::directRoomTemperatureControl(unit))) return false;
+         !aircon::capacity::directRoomUnit(unit))) return false;
     double inlet;
     return aircon::network_utils::tryGetTempFromThermalNetwork(thermal, unit.in_node, inlet) &&
         aircon::onoff::directionalDemand(unit.current_mode,unit.current_t-inlet) < -aircon::tol::kTempBandK &&
@@ -373,10 +373,10 @@ bool reverseTemperatureSensibleDuty(const ThermalNetwork& thermal, const VertexP
 
 aircon::onoff::HeldOnOff holdTemperatureControl(const ThermalNetwork& thermal,
         const VertexProperties& unit, const FlowRateMap* flows, AirconControlResult& result,
-        aircon::onoff::OnOffHoldState& hold, bool moist, bool provisional) {
+        aircon::onoff::OnOffHoldState& hold, bool provisional) {
     // A stop request already includes duration/timing guards. Do not let
     // a numerical hold reverse the requested sensible duty.
-    const bool physicalStop = moist && !provisional && unit.on && !result.on &&
+    const bool physicalStop = !provisional && unit.on && !result.on &&
         (hold.frozen ? hold.frozenOn : hold.flippedThisTimestep) &&
         reverseTemperatureSensibleDuty(thermal,unit,flows);
     const auto held = aircon::onoff::holdOscillatingOnOff(result.on,unit.on,hold,physicalStop);
@@ -537,7 +537,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
         if (!humidityEnabled && nodeProps.current_mode != AirconRequestedMode::Off) {
             const bool restart = result.on && !wasOn;
             const auto held = holdTemperatureControl(thermalNetwork,nodeProps,flowRates,result,
-                timestep_.onOffHold[airconKey],moistEnthalpyEnabled_,provisionalSwitch);
+                timestep_.onOffHold[airconKey],provisionalSwitch);
             result.on = held.shouldBeOn;
             result.stateChanged = result.on != wasOn;
             if (held.held) {

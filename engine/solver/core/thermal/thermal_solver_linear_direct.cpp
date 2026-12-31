@@ -917,18 +917,14 @@ std::optional<double> racNeutralTemperature(ThermalNetwork& network, const std::
     const auto rows = setpointRows(topo, ac);
     if (!rows) return {};
     const int i = rows->i, j = rows->j;
-    // Rebuild a private system at the current flows after HVAC Newton.
-    // Never reuse a previous sequential matrix or change its factorization.
+    // The neutral endpoint belongs to the current physical state, not a
+    // retained matrix from a previous sequential or simultaneous trial.
     detail::LinearSystem trial;
-    if (network.getLastThermalMethod() == "HVAC-Newton") {
-        const auto& graph = network.getGraph();
-        const auto signature = detail::computeCoeffSignatureBreakdown(graph, topo);
-        trial.initWithPattern(topo.rowColsPattern);
-        detail::buildLinearSystemAbsoluteFast(graph, topo, signature.enableSig, trial);
-        if (fillUnconstrainedRows(trial, graph, ctx)) return {};
-    } else {
-        trial = ctx.system;
-    }
+    const auto& graph = network.getGraph();
+    const auto signature = detail::computeCoeffSignatureBreakdown(graph, topo);
+    trial.initWithPattern(topo.rowColsPattern);
+    detail::buildLinearSystemAbsoluteFast(graph, topo, signature.enableSig, trial);
+    if (fillUnconstrainedRows(trial, graph, ctx)) return {};
     // Solve T_supply = T_room to bracket the zero-load endpoint.
     trial.colIndices[i] = {std::min(i,j), std::max(i,j)};
     trial.A[i] = {1., -1.};

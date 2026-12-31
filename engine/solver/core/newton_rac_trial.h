@@ -60,7 +60,14 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
     const double watts = thermal_moist_air::signedProcessedHeatW(inlet,xIn,outlet,xOut,flow,humidity);
     if (!std::isfinite(watts)) return reject("rac_invalid_bound");
     if (aircon::capacity::runningState(heating ? watts : -watts, *limit) ==
-        AirconControlState::CapacityLimited) return reject("rac_capacity");
+        AirconControlState::CapacityLimited) {
+        // Humidity-priority direct equipment has no dedicated temperature-
+        // priority coil constraint. Its existing outer controller owns the
+        // bounded setpoint; only that controller may use the over-limit demand.
+        if (!controlOnly || !aircon::capacity::directRoomUnit(ac) ||
+            aircon::capacity::directRoomTemperatureControl(ac)) return reject("rac_capacity");
+        *controlOnly = true;
+    }
     return true;
 }
 
