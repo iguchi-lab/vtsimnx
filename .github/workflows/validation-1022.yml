@@ -1,54 +1,27 @@
-name: 1022 fixed-flow TX common multi-coil constraints
+name: 1022 strict TX humidity-priority physical coil expansion
 on:
   push:
-    branches: [validation/1022-tx-multi-coil-mcp]
+    branches: [validation/1022-tx-humidity-physical-matrix]
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Build and test
-        run: |
-          set -euo pipefail
-          git rev-parse HEAD
-          bash engine/scripts/install_solver_apt_deps.sh
-          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
-          cmake --build engine/build-solver -j"$(nproc)"
-          ctest --test-dir engine/build-solver --output-on-failure
-          mkdir -p binaries/probe
-          cp engine/build/vtsimnx_solver binaries/probe/
-          sha256sum binaries/probe/vtsimnx_solver
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sequential-probe
-          path: binaries/probe/vtsimnx_solver
-          if-no-files-found: error
-          retention-days: 3
   compare:
-    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {fixed: 0, rh: 50, method: humidity}
-          - {fixed: 0, rh: 55, method: humidity}
-          - {fixed: 0, rh: 60, method: humidity}
-          - {fixed: 1, rh: 60, method: humidity}
-          - {fixed: 0, rh: 60, method: rh95}
-          - {fixed: 0, rh: 60, method: bf}
-          - {fixed: 0, rh: 60, method: coil_aoaf}
-          - {fixed: 1, rh: 60, method: rh95}
-          - {fixed: 1, rh: 60, method: bf}
-          - {fixed: 1, rh: 60, method: coil_aoaf}
+          - {fixed: 0, rh: 50, method: humidity_bf}
+          - {fixed: 0, rh: 50, method: humidity_coil_aoaf}
+          - {fixed: 0, rh: 55, method: humidity_bf}
+          - {fixed: 0, rh: 55, method: humidity_coil_aoaf}
+          - {fixed: 0, rh: 60, method: humidity_bf}
+          - {fixed: 0, rh: 60, method: humidity_coil_aoaf}
+          - {fixed: 1, rh: 60, method: humidity_bf}
+          - {fixed: 1, rh: 60, method: humidity_coil_aoaf}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,6 +37,8 @@ jobs:
           path: binaries/release
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: 52917759761
           name: sequential-probe
           path: binaries/probe
       - name: Compare TX annual case and strict prohibition
@@ -85,7 +60,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: tx-capacity-${{ matrix.fixed }}-${{ matrix.rh }}-${{ matrix.method }}
+          name: tx-physical-humidity-${{ matrix.fixed }}-${{ matrix.rh }}-${{ matrix.method }}
           path: reports
           if-no-files-found: error
           retention-days: 7

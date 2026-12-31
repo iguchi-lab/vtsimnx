@@ -15,7 +15,7 @@ def main():
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--rh", type=int, required=True)
     parser.add_argument("--fixed", type=int, choices=(0, 1), required=True)
-    parser.add_argument("--method", choices=("humidity", "rh95", "bf", "coil_aoaf"), required=True)
+    parser.add_argument("--method", choices=("humidity", "rh95", "bf", "coil_aoaf", "humidity_bf", "humidity_coil_aoaf"), required=True)
     parser.add_argument("--reports", type=Path, required=True)
     args = parser.parse_args()
     args.reports.mkdir(parents=True, exist_ok=True)
@@ -24,9 +24,10 @@ def main():
     if args.method != "humidity":
         for unit in model["nodes"]:
             if unit["type"] == "aircon":
-                unit["control_mode"] = "temperature_priority"
-                unit["ac_spec"]["latent_method"] = args.method
-                if args.method == "coil_aoaf":
+                priority, method = ("humidity_priority", args.method.removeprefix("humidity_")) if args.method.startswith("humidity_") else ("temperature_priority", args.method)
+                unit["control_mode"] = priority
+                unit["ac_spec"]["latent_method"] = method
+                if method == "coil_aoaf":
                     unit["ac_spec"]["Ao"] = 2.0
     name = f"tx-{args.fixed}-{args.rh}-{args.method}"
     data = probe.dump(model)
