@@ -303,12 +303,17 @@ void testAirflowRestoresControlRegime() {
     flows[{"ROOM", "AC"}] = 0.2;
     std::ostringstream logs;
     bool changed = controller.advanceHumidityAirflowSearch(thermal, ventilation, flows, logs);
+    expectTrue(changed, "test a different airflow");
+    expectNear(thermal.getNode("AC").current_pre_temp, 27., 0., "fresh airflow uses requested temperature");
+    expectTrue(!thermal.getNode("AC").aircon_step.humidity_overcool_hold,
+               "fresh airflow must solve its own humidity hold");
     bool restored = false;
     for (int trial = 0; changed && trial < 8; ++trial) {
         auto& node = thermal.getNode("AC");
-        if (!node.aircon_step.humidity_overcool_hold) {
+        if (node.current_pre_temp == 26.) {
             restored = true;
-            expectNear(node.current_pre_temp, 26.0, 0.0, "restore the selected effective temperature");
+            expectTrue(!node.aircon_step.humidity_overcool_hold,
+                       "restore the selected effective temperature and hold together");
             break;
         }
         // Supply a worse accepted candidate. Restoring the first point must
@@ -316,6 +321,7 @@ void testAirflowRestoresControlRegime() {
         thermal.getNode("ROOM").current_t = 25.0;
         thermal.getNode("ROOM").current_x = archenv::absolute_humidity(25.0, 70.0);
         node.current_pre_temp = 25.0;
+        node.aircon_step.humidity_overcool_hold = true;
         changed = controller.advanceHumidityAirflowSearch(thermal, ventilation, flows, logs);
     }
     expectTrue(restored, "restoring a candidate preserves its humidity hold state");

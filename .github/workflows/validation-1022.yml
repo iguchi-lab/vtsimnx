@@ -1,7 +1,7 @@
 name: Humidity fresh command at each speed control audit 1022
 on:
   push:
-    branches: [validation/1022-humidity-fresh-command]
+    branches: [validation/1022-humidity-fresh-command-v2]
   workflow_dispatch:
 permissions:
   contents: read
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: humidity-fresh-grade${{ matrix.grade }}
+          name: humidity-fresh-v2-grade${{ matrix.grade }}
           path: reports/
           if-no-files-found: warn
           retention-days: 30
