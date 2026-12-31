@@ -58,6 +58,24 @@ def reason_counts(report, name):
     return dict(counts)
 
 
+def control_audit(path, model):
+    schema = json.loads((path/"schema.json").read_bytes())["series"]
+    n = model["simulation"]["index"]["length"]
+    unit, = (u for u in model["nodes"] if u["type"] == "aircon")
+    t = probe.series(path, schema, "thermal.temperature", n, unit["set_node"])
+    m = probe.series(path, schema, "aircon.operating_mode", n, unit["key"])
+    rh = probe.series(path, schema, "aircon.room_rh", n, unit["key"])
+    required_t = np.broadcast_to(np.asarray(unit["pre_temp"], float), t.shape)
+    required_rh = np.broadcast_to(np.asarray(unit["pre_rh"], float), rh.shape)
+    delta = required_t - t
+    cold_dry = (m == 2) & (delta > 0.1) & (rh < required_rh - 0.1)
+    strong = cold_dry & (delta > 1.0)
+    return dict(cooling_h=int((m == 2).sum()),
+                cold_dry_h=int(cold_dry.sum()),
+                strong_cold_dry_h=int(strong.sum()),
+                cold_dry_Kh=float(delta[cold_dry].sum()))
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--baseline",type=Path,required=True)
@@ -76,9 +94,11 @@ def main():
             for label, path in (("baseline",args.baseline),("candidate",args.candidate)):
                 report=args.reports/label
                 report.mkdir(exist_ok=True)
-                row[label]=probe.run(path.resolve(strict=True),data,model,kind,"trace",name,
+                row[label]=probe.run(path.resolve(strict=True),data,model,kind,"release",name,
                                      report,temp/label)
                 row[label]["counts"]=reason_counts(report,name)
+                if row[label]["status"] == "ok":
+                    row[label]["control_audit"] = control_audit(temp/label, model)
             if row["baseline"]["status"]==row["candidate"]["status"]=="ok":
                 try:
                     row["differences"]=compare_series(temp/"baseline",temp/"candidate")
@@ -94,7 +114,13 @@ def main():
               "operating mode changes",row.get("differences",{}).get("aircon.operating_mode.f32.bin",{}).get("changed"),
               flush=True)
     assert len(result)==2,len(result)
-    assert all(r["candidate"]["status"]=="ok" for r in result), "Candidate annual physical audit failed"
+    # Product regression against the fixed release. If a release HRV failure
+    # repeats exactly, label it unresolved instead of reporting a pass.
+    for r in result:
+        b,c=r["baseline"],r["candidate"]
+        assert c["status"]=="ok" or (b["status"]==c["status"]=="solver_error" and
+               "HRV recovery boundaries did not converge" in b.get("error","") and
+               b.get("error")==c.get("error")), ("Candidate annual physical audit failed",r["case"],b.get("error"),c.get("error"))
     # The baseline may reproduce the already recorded HRV convergence failure.
     # A failed baseline is never described as a numerical equivalence pass.
     for r in result:
