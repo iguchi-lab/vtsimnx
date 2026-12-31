@@ -1,8 +1,11 @@
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include "core/coupling_options.h"
 #include "core/coupled_solver.h"
 #include "aircon/aircon_airflow.h"
 #include "aircon/aircon_capacity.h"
+#include "aircon/aircon_latent.h"
 #include "hrv/hrv_controller.h"
 #include "network/humidity_network.h"
 
@@ -54,10 +57,17 @@ bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bo
     if (!(node.on && cooling) && node.aircon_moisture_removal_kg_s != 0.) return false;
 
     // A duct needs an established fan setting. A direct unit has fixed flow.
-    if (duct)
+    if (duct) {
+        // The fixed physical-coil MCP owns its capacity row. Its effective
+        // room temperature is an output of that constraint, even when the
+        // humidistat has released the overcool hold. It is a valid input to
+        // the next fixed-fan solve, not a reason to discard that solver.
+        const bool fixedLimit = cooling && node.aircon_control_state == AirconControlState::CapacityLimited &&
+            aircon::latent::usesPhysicalCoil(node);
         return node.calc_p && node.in_node != node.set_node &&
                (!node.on || refresh || node.current_pre_temp == node.current_requested_pre_temp ||
-                (fixedFan && node.aircon_step.humidity_overcool_hold));
+                (fixedFan && (node.aircon_step.humidity_overcool_hold || fixedLimit)));
+    }
     return !node.calc_p && aircon::capacity::directRoomUnit(node);
 }
 
@@ -81,7 +91,15 @@ bool eligibleMoistState(const ThermalNetwork& thermal, bool refreshDuctLimit) {
     for (auto v : graph.vertices()) {
         const auto& node = graph[v];
         if (!std::isfinite(node.current_x) || node.current_x < 0.) return false;
-        if (node.type == "aircon" && !eligibleMoistAircon(node, refreshDuctLimit, fixedFan)) return false;
+        if (node.type == "aircon" && !eligibleMoistAircon(node, refreshDuctLimit, fixedFan)) {
+            // Validation trace only; never in the product patch.
+            if (std::getenv("VTSIMNX_PROBE_SEQUENTIAL"))
+                std::fprintf(stderr,"POLICY_REJECT\t%d\t%d\t%d\t%d\t%d\t%.17g\t%.17g\t%.17g\n",
+                    int(node.on),int(node.current_mode),int(node.aircon_control_state),
+                    int(fixedFan),int(node.aircon_step.humidity_overcool_hold),
+                    node.current_pre_temp,node.current_requested_pre_temp,node.aircon_moisture_removal_kg_s);
+            return false;
+        }
         if (node.type == "hrv" && (node.calc_t || node.calc_x)) return false;
         if (node.type == "layer" && (node.calc_x || node.calc_p || node.v != 0. ||
                                      node.moisture_capacity != 0.)) return false;

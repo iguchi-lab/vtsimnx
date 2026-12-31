@@ -988,6 +988,21 @@ void moistDuctFan(SimulationConstants c) {
                   ac.current_pre_temp == set && std::abs(room.current_t-set)<1e-8,
                   std::string("release wet duct limit: ")+(reason?reason:"wrong state"));
         }
+        if (!heating && asymmetric && x==.004 && (latent=="bf" || latent=="coil_aoaf")) {
+            // An effective room temperature selected by a physical bound
+            // can be carried into the next fixed-fan humidity trial. Keep
+            // unrelated setpoint and heating eligibility unchanged.
+            ac.control_mode=AirconControlMode::HumidityPriority;
+            ac.current_pre_temp=set+1.;
+            ac.aircon_step.humidity_overcool_hold=false;
+            ac.aircon_control_state=AirconControlState::CapacityLimited;
+            check(eligibleMoistState(thermal),"limited physical coil remains eligible after humidistat hold");
+            ac.aircon_control_state=AirconControlState::SetpointControlled;
+            check(!eligibleMoistState(thermal),"arbitrary effective setpoint remains ineligible");
+            ac.aircon_control_state=AirconControlState::CapacityLimited;
+            ac.current_mode=AirconRequestedMode::Heating;
+            check(!eligibleMoistState(thermal),"fixed humidity cooling constraint cannot admit heat");
+        }
         std::cout<<"moist_duct_fan latent="<<latent<<" moist_density="<<density<<" heating="<<heating<<" x="<<x
                  <<" sensible_W="<<sensible<<" total_W="<<total<<" speed="<<speed
                  <<" condensate_kg_s="<<mass*(xi-xo)<<"\n";
