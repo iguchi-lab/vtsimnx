@@ -1,0 +1,101 @@
+name: Restricted PR 1027 direct-coil MCP TX annual regression
+on:
+  push:
+    branches: [validation/1022-direct-mcp-restricted]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 2e0077d1acfb65ce9493cfeb531ac80287f93d3d
+      - name: Build isolated production candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 2e0077d1acfb65ce9493cfeb531ac80287f93d3d
+          bash engine/scripts/install_solver_apt_deps.sh
+          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
+          cmake --build engine/build-solver -j"$(nproc)"
+          ctest --test-dir engine/build-solver --output-on-failure
+          mkdir -p binaries/probe
+          cp engine/build/vtsimnx_solver binaries/probe/
+          sha256sum binaries/probe/vtsimnx_solver
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sequential-probe
+          path: binaries/probe/vtsimnx_solver
+          if-no-files-found: error
+          retention-days: 3
+
+  tx:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {fixed: 0, rh: 50, method: humidity}
+          - {fixed: 0, rh: 55, method: humidity}
+          - {fixed: 0, rh: 60, method: humidity}
+          - {fixed: 1, rh: 60, method: humidity}
+          - {fixed: 0, rh: 60, method: rh95}
+          - {fixed: 0, rh: 60, method: bf}
+          - {fixed: 0, rh: 60, method: coil_aoaf}
+          - {fixed: 1, rh: 60, method: rh95}
+          - {fixed: 1, rh: 60, method: bf}
+          - {fixed: 1, rh: 60, method: coil_aoaf}
+          - {fixed: 0, rh: 50, method: humidity_bf}
+          - {fixed: 0, rh: 50, method: humidity_coil_aoaf}
+          - {fixed: 0, rh: 55, method: humidity_bf}
+          - {fixed: 0, rh: 55, method: humidity_coil_aoaf}
+          - {fixed: 0, rh: 60, method: humidity_bf}
+          - {fixed: 0, rh: 60, method: humidity_coil_aoaf}
+          - {fixed: 1, rh: 60, method: humidity_bf}
+          - {fixed: 1, rh: 60, method: humidity_coil_aoaf}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52918146142
+          name: sequential-probe
+          path: binaries/release
+      - uses: actions/download-artifact@v4
+        with:
+          name: sequential-probe
+          path: binaries/probe
+      - name: Compare pressure-disabled TX on exact product binary
+        env:
+          PYTHONPATH: .:engine
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+          FIXED: ${{ matrix.fixed }}
+          RH: ${{ matrix.rh }}
+          METHOD: ${{ matrix.method }}
+        run: |
+          set -euo pipefail
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/{release,probe}/vtsimnx_solver
+          mkdir -p reports
+          { git rev-parse HEAD; uname -a; lscpu; sha256sum binaries/{release,probe}/vtsimnx_solver; } > reports/environment.txt
+          python validation/1022_tx_compare.py --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --fixed "$FIXED" --rh "$RH" --method "$METHOD" --reports reports
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: restricted-mcp-fixed-${{ matrix.fixed }}-${{ matrix.rh }}-${{ matrix.method }}
+          path: reports
+          if-no-files-found: error
+          retention-days: 7
