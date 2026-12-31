@@ -1360,6 +1360,18 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
             // temperature. A bounded trial must still prove unmet demand.
             ductTrial.failedSetpoint = true;
             if (ductTrial.tryLimit(ev)) continue;
+            // Validation-only diagnostic: does the failure reflect the
+            // active surface equation, strict feasibility, or another row?
+            if (std::getenv("VTSIMNX_PROBE_SEQUENTIAL") && model.water &&
+                model.reducedCooling.size()==1 && ev.reducedCoolingLoads.size()==1) {
+                const int coil=model.reducedCooling.front().outlet;
+                const auto& ac=model.tg[model.vertexAtRow[coil]];
+                if (ac.control_mode==AirconControlMode::HumidityPriority)
+                    std::fprintf(stderr,"MCP_FAIL\t%d\t%d\t%d\t%.17g\t%.17g\t%.17g\t%.17g\n",
+                        it,int(ev.floorActive>=0),int(ev.floorFeasible),ev.mass,ev.heat,
+                        ev.reducedCoolingLoads.front().coilTemp-ac.min_coil_temperature,
+                        y[model.np+model.full.colIndices[coil].front()]-model.full.b[coil]);
+            }
             return reject("newton_step");
         }
     }

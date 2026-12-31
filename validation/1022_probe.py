@@ -164,6 +164,10 @@ def run(exe, data, model, kind, mode, name, reports, save_series=None):
             row.update(returncode=p.returncode, wall_s=time.monotonic()-start)
             lines = p.stderr.decode(errors="replace").splitlines()
             events = [line.split("\t")[1:] for line in lines if line.startswith("SEQ_PROBE\t")]
+            mcp_fail = [line.split("\t")[1:] for line in lines if line.startswith("MCP_FAIL\t")]
+            if mcp_fail:
+                row["mcp_failures"] = len(mcp_fail)
+                (reports/f"{name}-{mode}-mcp-fail.tsv").write_text("\n".join("\t".join(e) for e in mcp_fail)+"\n")
             row["legacy_calls"] = len(events) if mode != "release" else None
             if events:
                 assert all(len(e)==9 for e in events), events[:1]

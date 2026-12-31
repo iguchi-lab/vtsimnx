@@ -457,7 +457,7 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
         const char* flag = std::getenv("VTSIMNX_PROBE_SEQUENTIAL");
         if (flag && (std::string_view(flag) == "trace" || std::string_view(flag) == "strict")) {
             const auto* policy = coupled_solver::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants);
-            std::cerr << "SEQ_PROBE\t" << loopMeta
+            std::cerr << "SEQ_PROBE\tstep=" << (ctx.simulationTimestepIndex + 1) << "," << loopMeta
                       << '\t' << (mode.name.empty() ? "-" : mode.name)
                       << '\t' << (policy ? policy : "-")
                       << '\t' << (probeBoundary.empty() ? "-" : probeBoundary)
@@ -638,9 +638,6 @@ coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::s
     if (!initial && boundary.empty()) return coupled_solver::TrialMode{};
     const coupled_solver::TrialMode mode(coupled_solver::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
     if (initial) return mode;
-    // A water-only update belongs to the ongoing coil boundary search.
-    if (mode.moist() && boundary == "humidity" && coupled_solver::fixedHumidityDuct(ctx.thermal))
-        return coupled_solver::TrialMode{};
     const bool selected = ctx.automatic && ctx.automatic->enabled();
     const bool humidityControlRetry = mode.useNewton(selected) &&
         (boundary == "capacity" || boundary == "humidity_search") &&

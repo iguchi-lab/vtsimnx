@@ -1,7 +1,7 @@
-name: Compare fixed-fan coil-floor MCP 1022
+name: Compare coil-floor MCP and humidity retry 1022
 on:
   push:
-    branches: [validation/1022-ptx-coil-floor]
+    branches: [validation/1022-ptx-coil-floor-retry]
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,9 +38,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: tokyo-4-sensible, grade: 4, transport: sensible}
           - {name: tokyo-4-enthalpy, grade: 4, transport: enthalpy}
-          - {name: tokyo-6-sensible, grade: 6, transport: sensible}
           - {name: tokyo-6-enthalpy, grade: 6, transport: enthalpy}
     steps:
       - uses: actions/checkout@v4
@@ -52,7 +50,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52876924587
+          run-id: 52881781986
           name: sequential-probe
           path: binaries/release
       - uses: actions/download-artifact@v4
@@ -84,7 +82,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ptx-coil-floor-results-${{ matrix.name }}
+          name: ptx-coil-floor-retry-${{ matrix.name }}
           path: reports/
           if-no-files-found: warn
           retention-days: 30
