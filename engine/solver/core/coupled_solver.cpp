@@ -748,6 +748,39 @@ struct CoupledSystem {
                                  y,out,sensitivity);
     }
 
+    // Fixed humidity-priority duct: cooling can meet its trial temperature
+    // or reach the physical coil floor. Keep the room heat balance in both cases.
+    // The same water elimination supplies the derivative of the inlet humidity.
+    bool applyFixedCoilFloor(const Vec& y, Evaluation& out, const Mat* dx) const {
+        if (!water || !moist.enabled || duct || outlets.size()!=1 ||
+            reducedCooling.size()!=1 || out.reducedCoolingLoads.size()!=1) return true;
+        const auto [i,j] = reducedCooling.front();
+        const auto& ac=tg[vertexAtRow[i]];
+        if (ac.control_mode!=AirconControlMode::HumidityPriority ||
+            !aircon::airflow::isDuctCentralModel(ac) || !aircon::latent::usesPhysicalCoil(ac)) return true;
+        const auto& loads=out.reducedCoolingLoads.front();
+        const int row=np+i, room=full.colIndices[i].front();
+        // A tiny interior target makes the existing strict physical screen
+        // attainable despite floating point round-off; it is not a relaxation.
+        const double floorSlack=loads.coilTemp-(ac.min_coil_temperature+aircon::tol::kCoilHitK);
+        const double targetSlack=y[np+room]-full.b[i];
+        out.floorFeasible=loads.coilTemp>=ac.min_coil_temperature;
+        if (floorSlack>=targetSlack) return true;
+        out.floorActive=i;
+        out.frozen.row(i).setZero();
+        out.jac.row(row).setZero();
+        out.residual[row]=floorSlack;
+        const auto& d=loads.surfacePartials;
+        out.jac(row,np+j)=d.dInT;
+        out.jac(row,np+i)=d.dOutT;
+        moistHeat().addReducedHumidityColumn(out,dx,row,vertexAtRow[j],d.dInX);
+        const auto terms=massTerms(vg,tg[vertexAtRow[j]].key,ac.key);
+        if (std::abs(mass(terms,out)-water->terms.inflow[vertexAtRow[i]].front().second)>massTol)
+            return false;
+        pressureRows().addMassColumns(out.jac,row,terms,d.dMass,out,dx);
+        return true;
+    }
+
     bool assembleTransport(const Vec& y, Evaluation& out, Result& result, double maxNorm) const {
         Mat sensitivity;
         const auto rows = pressureRows();
@@ -761,7 +794,7 @@ struct CoupledSystem {
         for (std::size_t k=0;k<plan.ventilationLinks.size();++k)
             addTransport(rows,k,y,out,dx);
         recoveryRows().addRecoveryRows(y,out,dx);
-        return evaluateDuctFan(y,out,dx);
+        return applyFixedCoilFloor(y,out,dx) && evaluateDuctFan(y,out,dx);
     }
 
     Evaluation evaluate(const Vec& y, Result& result, double maxNorm=INFINITY) const {
@@ -834,6 +867,12 @@ struct CoupledSystem {
         // DuctTrial selected the row before wall expansion. No controlled
         // room is eliminated. Check the physical capacity residual here.
         if (duct && duct->limited) residual[outlets.front()] = ev.coilHeat - duct->maximum;
+        if (ev.floorActive>=0) {
+            const int i=ev.floorActive;
+            const auto& ac=tg[vertexAtRow[i]];
+            residual[i]=std::min(x[full.colIndices[i].front()]-full.b[i],
+                ev.reducedCoolingLoads.front().coilTemp-(ac.min_coil_temperature+aircon::tol::kCoilHitK));
+        }
         if (!addTransportBalance(ev, direct, residual)) return false;
         if (!recoveryRows().checkOutlets(x,ev,residual,result)) return false;
         for (double r : residual) {
@@ -1160,6 +1199,11 @@ struct TrialCandidate {
             ac.aircon_control_state = AirconControlState::CapacityLimited;
             result.ductHeatingLimited = model.duct->sign > 0.;
             result.ductCoolingLimited = model.duct->sign < 0.;
+        } else if (ev.floorActive>=0) {
+            const int i=ev.floorActive;
+            auto& ac=tg[model.vertexAtRow[i]];
+            ac.current_pre_temp=model.x[model.full.colIndices[i].front()];
+            ac.aircon_control_state=AirconControlState::CapacityLimited;
         } else if (refresh) {
             auto& ac = tg[model.vertexAtRow[model.outlets.front()]];
             ac.current_pre_temp = ac.current_requested_pre_temp;

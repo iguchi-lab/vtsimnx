@@ -26,6 +26,8 @@ struct Evaluation {
     const char* assemblyFailure = nullptr;
     double coilHeat = 0.;
     bool coolingFeasible = true;
+    int floorActive = -1; // coil row selected by the fixed-fan MCP
+    bool floorFeasible = true;
     aircon::latent::LatentProcessResult coolingLoads{};
     std::vector<double> humidity; // local, never committed during line search
     std::vector<bool> wetRecovery; // phase set local to this candidate
@@ -36,7 +38,7 @@ struct Evaluation {
 
     double norm() const { return std::max(mass / massTol, heat / heatTol); }
     bool converged(bool direct, const SimulationConstants& constants) const {
-        return norm() <= 1. && (!direct ||
+        return floorFeasible && norm() <= 1. && (!direct ||
             (mass <= constants.ventilationTolerance * archenv::DENSITY_DRY_AIR &&
              heat <= effectiveThermalBalanceToleranceW(constants)));
     }
