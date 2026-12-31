@@ -409,6 +409,37 @@ void testCoilEnthalpyPartials() {
     expectNear(off.dMass,0.,0.,"zero flow mass partial");
 }
 
+// Compare all four supply derivatives for fixed request, dry and
+// saturated endpoints, and an interior gross-capacity-limited reheat.
+void testReheatPartials() {
+    using namespace aircon::latent;
+    struct Case {double to, xi, request, rating; bool limited;};
+    for (bool moist : {false,true})
+        for (const Case a : {Case{27.,.016,.008,20.,false}, Case{10.,.016,.015,20.,false},
+                             Case{27.,.004,.008,20.,false}, Case{27.,.016,.008,4.5,true}}) {
+        VertexProperties ac{};
+        ac.type="aircon"; ac.model="RAC"; ac.control_mode=AirconControlMode::TemperatureHumidity;
+        ac.aircon_step.humidity_supply_request=a.request;
+        ac.min_coil_temperature=5.;
+        ac.ac_spec={{"Q",{{"cooling",{{"max",a.rating}}}}}};
+        ac.initializeAirconSpec();
+        constexpr double ti=30., m=.24, ht=1e-4,hx=1e-7,hm=1e-5;
+        CoilPartials d;
+        const auto base=evaluateCoolingCoil(ac,ti,a.to,a.xi,m,moist,&d);
+        expectTrue(base.humidityCapacityLimited==a.limited,"reheat test regime");
+        auto supply=[&](double t,double to,double x,double m) {
+            return evaluateCoolingCoil(ac,t,to,x,m,moist).supplyX;
+        };
+        auto check=[&](double actual,double numeric,const char* name) {
+            expectNear(actual,numeric,1e-8+2e-5*std::abs(numeric),name);
+        };
+        check(d.dInT,(supply(ti+ht,a.to,a.xi,m)-supply(ti-ht,a.to,a.xi,m))/(2*ht),"reheat Tin");
+        check(d.dOutT,(supply(ti,a.to+ht,a.xi,m)-supply(ti,a.to-ht,a.xi,m))/(2*ht),"reheat Tout");
+        check(d.dInX,(supply(ti,a.to,a.xi+hx,m)-supply(ti,a.to,a.xi-hx,m))/(2*hx),"reheat Xin");
+        check(d.dMass,(supply(ti,a.to,a.xi,m+hm)-supply(ti,a.to,a.xi,m-hm))/(2*hm),"reheat mass");
+    }
+}
+
 // Compare coupled equipment rows against an independently iterated
 // full water balance, not another use of the reduced fleet algorithm.
 void testReducedCoolingFleetWater() {
@@ -877,6 +908,7 @@ int main() {
     testCoilWaterResponseAndRoot();
     testReducedCoilSensitivity();
     testCoilEnthalpyPartials();
+    testReheatPartials();
     testOneSidedCoilPartials();
     testAoafHumiditySwitches();
     testCoolingFloorUsesCoilOnly();

@@ -165,13 +165,13 @@ struct CoupledSystem {
     // A single MCP row replaces the setpoint equation of each direct
     // coil. Every room balance and every water row remains unchanged.
     void bindDirectCooling() {
-        if (!water || !pressureEnabled || !aircon::capacity::directCapacityEnabled() ||
+        if (!water || !aircon::capacity::directCapacityEnabled() ||
             reducedCooling.size()!=outlets.size()) return;
         for (const auto& row : reducedCooling) {
             const auto& ac=tg[vertexAtRow[row.outlet]];
             const auto rating=aircon::capacity::resolveMaxHeatCapacity(ac,OperationMode::Cooling);
             if (!aircon::capacity::directRoomTemperatureControl(ac) ||
-                !aircon::latent::usesPhysicalCoil(ac) || !rating || !(*rating>.01) ||
+                (outlets.size()!=1 && !aircon::latent::usesPhysicalCoil(ac)) || !rating || !(*rating>.01) ||
                 !std::isfinite(ac.current_requested_pre_temp) ||
                 (ac.aircon_control_state!=AirconControlState::CapacityLimited &&
                  ac.current_pre_temp!=ac.current_requested_pre_temp)) {
@@ -736,7 +736,7 @@ struct CoupledSystem {
         constexpr double reserve=2.*heatTol/scale;
         const std::array<double,4> margins{scale*(ti-cap.target),cap.rating+h.residualW,
             ac.model=="RAC" ? scale*(to-5.-reserve) : INFINITY,
-            scale*(loads.coilTemp-ac.min_coil_temperature-reserve)};
+            aircon::latent::usesPhysicalCoil(ac) ? scale*(loads.coilTemp-ac.min_coil_temperature-reserve) : INFINITY};
         const int active=static_cast<int>(std::min_element(margins.begin(),margins.end())-margins.begin());
         const int r=np+i;
         ev.residual[r]=margins[active];

@@ -11,23 +11,32 @@ from .test_multiroom_vent import _raw_two_room_opening_case
 
 @pytest.mark.physics
 @requires_solver
+@pytest.mark.parametrize("pressure", [True, False])
 @pytest.mark.parametrize("conductance,feasible", [(70., True), (130., False)])
 @pytest.mark.parametrize("method", ["rh95", "bf", "coil_aoaf"])
-def test_rac_capacity_recheck(solver_workdir, monkeypatch, conductance, feasible, method):
+def test_rac_capacity_recheck(solver_workdir, monkeypatch, conductance, feasible, method, pressure):
     # Initial moisture is high but dry outdoor air rapidly changes the inlet
     # X. The smaller heat load can meet the setpoint with the actual X;
     # the larger heat load must still use the normal capacity controller.
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     raw = _raw_two_room_opening_case()
-    raw["simulation"]["calc_flag"]["x"] = True
+    raw["simulation"]["calc_flag"].update(x=True, p=pressure)
     raw["simulation"]["coupling"] = {"moisture_enabled": True, "moist_enthalpy_enabled": False}
     raw["simulation"]["ventilation_balance"] = "mass"
     for node in raw["nodes"]:
         room = node["key"].startswith("room_")
         node.update(calc_x=room, x=.018 if room else [.003] * 6,
                     t=26. if room else [40.] * 6)
+    for node in raw["nodes"]:
+        if not pressure:
+            node["calc_p"] = False
     for branch in raw["ventilation_branches"]:
-        branch["area"] *= .01
+        if pressure:
+            branch["area"] *= .01
+        else:
+            branch.update(type="fixed_flow", vol=.012)
+            branch.pop("alpha")
+            branch.pop("area")
     raw["thermal_branches"].append(
         dict(key="out_h->room_a", type="conductance", conductance=conductance)
     )
@@ -46,25 +55,19 @@ def test_rac_capacity_recheck(solver_workdir, monkeypatch, conductance, feasible
     latent = read_series(art, out, "aircon_latent_heat", "AC1")
     assert_artifact_no_nan_inf(art, out)
     assert all(abs(qs) + abs(ql) <= 1800.001 for qs, ql in zip(sensible, latent))
-    auto = out["metrics"]["auto_hvac"]
-    # Even persistent capacity rejection is local to a timestep, not a
-    # scheduling reason to skip later eligible coupled problems.
-    assert auto["newton_selected"] == auto["steps"] == 6
-    assert not any("cooldown" in state for state in auto["by_state"].values())
-    assert out["metrics"]["hvac_final"] == {
-        k: auto[k] for k in ("steps", "final_coupled", "final_sequential")
-    }
+    final = out["metrics"]["hvac_final"]
+    if pressure:
+        auto = out["metrics"]["auto_hvac"]
+        assert auto["newton_selected"] == auto["steps"] == 6
+        assert not any("cooldown" in state for state in auto["by_state"].values())
+        assert final == {k: auto[k] for k in ("steps", "final_coupled", "final_sequential")}
+        assert auto["fallback"] == 0
+    assert final["steps"] == final["final_coupled"] == 6
+    assert final["final_sequential"] == 0
     if feasible:
         assert temperature == pytest.approx([26.] * 6, abs=1e-5)
-        assert auto["fallback"] == auto["final_sequential"] == 0
-        assert auto["final_coupled"] == 6
     else:
         assert min(temperature) > 26.
-        if method == "rh95":
-            assert auto["final_sequential"] > 0
-        else:
-            assert auto["fallback"] == auto["final_sequential"] == 0
-            assert auto["final_coupled"] == 6
 
     # The dry room balance uses c_pa. Equipment duty splits the inlet-to-
     # outlet enthalpy change at mean X and mean T (no reheat here).

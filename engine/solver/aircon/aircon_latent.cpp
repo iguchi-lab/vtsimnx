@@ -277,8 +277,8 @@ void setCoolingEnthalpyLoads(LatentProcessResult& result, double tIn, double tOu
     result.latentHeatCapacity = std::max(0.0, qTotal - result.sensibleHeatCapacity);
 }
 
-void finishCooling(LatentProcessResult& result, double tIn, double tOut, double xIn,
-                   double airFlowRate, bool moistEnthalpyEnabled, CoilPartials* partials) {
+void finishMoisture(LatentProcessResult& result, double tOut, double xIn,
+                    double airFlowRate, CoilPartials* partials) {
     auto rhPercent = [&](double x) {
         return aircon::humidity_control::relativeHumidityPercent(tOut, x);
     };
@@ -300,8 +300,6 @@ void finishCooling(LatentProcessResult& result, double tIn, double tOut, double 
     }
     result.supplyRhPercent = rhPercent(result.supplyX);
     result.condensationRateKgPerS = kAirDensity * std::abs(airFlowRate) * (xIn - result.supplyX);
-    result.latentHeatCapacity = result.condensationRateKgPerS * archenv::vapor_latent_heat(tOut);
-    if (moistEnthalpyEnabled) setCoolingEnthalpyLoads(result, tIn, tOut, xIn, airFlowRate);
 }
 
 // On infeasible combined demand, give temperature priority and keep
@@ -338,6 +336,87 @@ void limitReheatDuty(LatentProcessResult& result, double limit, double xIn, Eval
     }
     evaluate(hi);
     result.humidityCapacityLimited = true;
+}
+
+// At an interior reheat-capacity root, differentiate the same gross
+// cooling duty used by the scalar search. Reheat is not part of the
+// cooling rating, even when the supply is warmer than the return.
+void linearizeLimitedReheat(const LatentProcessResult& result, double ti, double to,
+                            double xi, double mass, bool moist, CoilPartials& d) {
+    const double xo=result.supplyX, tc=result.coilTemp;
+    if (!result.humidityCapacityLimited || !(xo>0.) ||
+        xi-xo<=aircon::tol::kDryCoilX || xo>=result.supplyXUpperBound) return;
+    const bool dew=tc<std::min(ti,to);
+    const double dcX=dew ? 1./saturationHumidityUpperBoundSlope(tc) : 0.;
+    const double dcIn=!dew && ti<to ? 1. : 0.;
+    const double dcOut=!dew && to<=ti ? 1. : 0.;
+    const double cp=moist ? thermal_moist_air::moistAirCp(xi) : kAirSpecificHeat;
+    const double dc=-mass*(moist ? thermal_moist_air::moistAirCp(xo) :
+                  kAirSpecificHeat+(xi-xo)*archenv::LATENT_HEAT_VAPORIZATION_T_COEFF);
+    const double latentIn=moist ? archenv::vapor_enthalpy(ti) : archenv::vapor_latent_heat(tc);
+    const double latentOut=moist ? archenv::vapor_enthalpy(tc) : latentIn;
+    const double slope=-mass*latentOut+dc*dcX;
+    if (!(slope<0.) || !std::isfinite(slope)) return;
+    d={-(mass*cp+dc*dcIn)/slope, -dc*dcOut/slope,
+        -mass*latentIn/slope, -totalHeatCapacity(result)/(mass*slope)};
+}
+
+void evaluateReheat(LatentProcessResult& result, const AirconValidationData& data,
+                    double airFlowRate, const VertexProperties& nodeProps,
+                    bool moistEnthalpyEnabled, CoilPartials* partials) {
+    const double tIn = data.indoorTemp;
+    const double tOut = data.airconTemp;
+    const double xIn = std::max(0.0, data.indoorX);
+    const double request = std::isfinite(nodeProps.aircon_step.humidity_supply_request)
+        ? nodeProps.aircon_step.humidity_supply_request : xIn;
+    const double wetCoilFloor = saturationHumidityUpperBound(nodeProps.min_coil_temperature);
+    result.regime = "room_humidistat_reheat";
+    // Simultaneous temperature/RH control uses an ideal cooling coil and
+    // explicit reheat. Humidity priority uses its selected coil below.
+    const double desiredX = std::max(wetCoilFloor, request);
+    auto evaluate = [&](double x) {
+        result.supplyX = std::clamp(x, 0.0, std::min(xIn, result.supplyXUpperBound));
+        if (partials) {
+            // A fixed humidistat request has zero local derivative.
+            // At a clamped outlet use its active bound; finish handles
+            // the dry/passthrough and zero-humidity cases.
+            const double slope = x>=result.supplyXUpperBound &&
+                result.supplyXUpperBound<xIn &&
+                result.supplyXUpperBound>=saturationHumidityUpperBound(tOut)
+                ? saturationHumidityUpperBoundSlope(tOut) : 0.;
+            *partials={0.,slope,0.,0.};
+        }
+        finishMoisture(result, tOut, xIn, airFlowRate, partials);
+        result.coilTemp = tOut;
+        if (result.supplyX < xIn - 1e-12)
+            result.coilTemp = std::min(tOut, aircon::humidity_control::dewPoint(result.supplyX));
+        result.coilX = result.supplyX;
+        const double cp = moistEnthalpyEnabled
+            ? thermal_moist_air::moistAirCp(result.supplyX) : kAirSpecificHeat;
+        result.reheatCapacity =
+            kAirDensity * std::abs(airFlowRate) * cp * std::max(0.0, tOut - result.coilTemp);
+        // Also account for sensible heating after a dry/pass-through coil.
+        if (result.coilTemp > tIn) {
+            result.reheatCapacity += kAirDensity * std::abs(airFlowRate) * cp * (result.coilTemp - tIn);
+            result.coilTemp = tIn;
+        }
+        result.sensibleHeatCapacity = kAirDensity * std::abs(airFlowRate) *
+            (moistEnthalpyEnabled ? 0.5 * (thermal_moist_air::moistAirCp(xIn) + cp) : cp) *
+            std::max(0.0, tIn - result.coilTemp);
+        result.latentHeatCapacity = result.condensationRateKgPerS * archenv::vapor_latent_heat(result.coilTemp);
+        if (moistEnthalpyEnabled) {
+            const double total = thermal_moist_air::processedEnthalpyHeatW(
+                tIn, xIn, result.coilTemp, result.supplyX, airFlowRate, false);
+            result.sensibleHeatCapacity = std::min(total, result.sensibleHeatCapacity);
+            result.latentHeatCapacity = std::max(0.0, total - result.sensibleHeatCapacity);
+        }
+    };
+    evaluate(desiredX);
+    const auto limit = aircon::capacity::resolveMaxHeatCapacity(nodeProps, OperationMode::Cooling);
+    if (limit && totalHeatCapacity(result) > *limit)
+        limitReheatDuty(result, *limit, xIn, evaluate);
+    if (partials)
+        linearizeLimitedReheat(result,tIn,tOut,xIn,kAirDensity*std::abs(airFlowRate),moistEnthalpyEnabled,*partials);
 }
 
 LatentProcessResult evaluateProcess(const AirconValidationData& validData, CoilLaw law,
@@ -381,48 +460,8 @@ LatentProcessResult evaluateProcess(const AirconValidationData& validData, CoilL
     // Leave a sub-ppm margin for float32 temperature/humidity artifact rounding.
     result.supplyXUpperBound = std::min(
         saturationHumidityUpperBound(tOut), validData.additionalSupplyXUpperBound);
-    const auto finish = [&] {
-        finishCooling(result, tIn, tOut, xIn, airFlowRate, moistEnthalpyEnabled, partials);
-    };
     if (law == CoilLaw::Reheat) {
-        const double request = std::isfinite(nodeProps.aircon_step.humidity_supply_request)
-            ? nodeProps.aircon_step.humidity_supply_request : xIn;
-        const double wetCoilFloor = saturationHumidityUpperBound(nodeProps.min_coil_temperature);
-        result.regime = "room_humidistat_reheat";
-        // Simultaneous temperature/RH control uses an ideal cooling coil and
-        // explicit reheat. Humidity priority uses its selected coil below.
-        const double desiredX = std::max(wetCoilFloor, request);
-        auto evaluate = [&](double x) {
-            result.supplyX = std::clamp(x, 0.0, std::min(xIn, result.supplyXUpperBound));
-            finish();
-            result.coilTemp = tOut;
-            if (result.supplyX < xIn - 1e-12)
-                result.coilTemp = std::min(tOut, aircon::humidity_control::dewPoint(result.supplyX));
-            result.coilX = result.supplyX;
-            const double cp = moistEnthalpyEnabled
-                ? thermal_moist_air::moistAirCp(result.supplyX) : kAirSpecificHeat;
-            result.reheatCapacity =
-                kAirDensity * std::abs(airFlowRate) * cp * std::max(0.0, tOut - result.coilTemp);
-            // Also account for sensible heating after a dry/pass-through coil.
-            if (result.coilTemp > tIn) {
-                result.reheatCapacity += kAirDensity * std::abs(airFlowRate) * cp * (result.coilTemp - tIn);
-                result.coilTemp = tIn;
-            }
-            result.sensibleHeatCapacity = kAirDensity * std::abs(airFlowRate) *
-                (moistEnthalpyEnabled ? 0.5 * (thermal_moist_air::moistAirCp(xIn) + cp) : cp) *
-                std::max(0.0, tIn - result.coilTemp);
-            result.latentHeatCapacity = result.condensationRateKgPerS * archenv::vapor_latent_heat(result.coilTemp);
-            if (moistEnthalpyEnabled) {
-                const double total = thermal_moist_air::processedEnthalpyHeatW(
-                    tIn, xIn, result.coilTemp, result.supplyX, airFlowRate, false);
-                result.sensibleHeatCapacity = std::min(total, result.sensibleHeatCapacity);
-                result.latentHeatCapacity = std::max(0.0, total - result.sensibleHeatCapacity);
-            }
-        };
-        evaluate(desiredX);
-        const auto limit = aircon::capacity::resolveMaxHeatCapacity(nodeProps, OperationMode::Cooling);
-        if (limit && totalHeatCapacity(result) > *limit)
-            limitReheatDuty(result, *limit, xIn, evaluate);
+        evaluateReheat(result, validData, airFlowRate, nodeProps, moistEnthalpyEnabled, partials);
         return result;
     }
 
@@ -443,7 +482,9 @@ LatentProcessResult evaluateProcess(const AirconValidationData& validData, CoilL
         if (partials && x95 < xIn)
             *partials = {0.,archenv::absolute_humidity_slope(tOut,kDefaultSupplyRhPercent),0.,0.};
     }
-    finish();
+    finishMoisture(result, tOut, xIn, airFlowRate, partials);
+    result.latentHeatCapacity = result.condensationRateKgPerS * archenv::vapor_latent_heat(tOut);
+    if (moistEnthalpyEnabled) setCoolingEnthalpyLoads(result, tIn, tOut, xIn, airFlowRate);
     return result;
 }
 
