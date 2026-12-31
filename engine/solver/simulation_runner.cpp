@@ -407,6 +407,17 @@ bool canRejectAirflowTrial(const simulation::Error& error) {
 
 enum class AttemptResult { Committed, Reselect };
 
+// Re-solve a physically rejected moisture-coupled estimate with the
+// existing stricter boundary scale. A provisional control-only trial
+// still requires a changed control, not a looser acceptance gate.
+static void refineRejectedAcceptance(simulation::InnerCouplingContext& inner,
+                                     const CoupledStepData& step, unsigned previousRejections) {
+    if (previousRejections == 0 && !step.controlOnly && inner.constants.needsCoupledHumidity()) {
+        inner.refineMoistureBoundary(1e-6, false);
+        inner.changedBoundary = "acceptance_recheck";
+    }
+}
+
 static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult& timestepResultOut,
                                std::optional<double> heatingRestartBandK,
                                bool dampDuctRetry, AutoBandControl& band) {
@@ -514,6 +525,7 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
             const auto accepted = evaluateAcceptedState(ctx, initial, heatSources, step);
             if (!accepted) {
                 consecutiveRejections = previousRejections + 1;
+                refineRejectedAcceptance(innerCtx, step, previousRejections);
                 recordPass("acceptance_rejected");
                 continue;
             }
