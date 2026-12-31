@@ -14,11 +14,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 1ad6fb01fd41db85587a0132dab513a5c9922931
+          ref: 13c2aba4d769f19f2441a6ec1d1566e45d63dbd7
       - name: Build isolated production candidate
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 1ad6fb01fd41db85587a0132dab513a5c9922931
+          test "$(git rev-parse HEAD)" = 13c2aba4d769f19f2441a6ec1d1566e45d63dbd7
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
           cmake --build engine/build-solver -j"$(nproc)"
@@ -117,7 +117,7 @@ jobs:
           chmod +x binaries/{release,probe}/vtsimnx_solver
           mkdir -p reports
           { git rev-parse HEAD; uname -a; lscpu; sha256sum binaries/{release,probe}/vtsimnx_solver; } > reports/environment.txt
-          printf "%s\n" "Exact production candidate: 1ad6fb01fd41db85587a0132dab513a5c9922931" > reports/candidate-sha.txt
+          printf "%s\n" "Exact production candidate: 13c2aba4d769f19f2441a6ec1d1566e45d63dbd7" > reports/candidate-sha.txt
           git ls-files engine/solver | grep -E '\.(cpp|h|inc)$' | xargs wc -l > reports/source-lines.txt
           python validation/${{ matrix.script }} ${{ matrix.args }} --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --reports reports --grade "$GRADE" --transport "$TRANSPORT"
       - uses: actions/upload-artifact@v4
@@ -160,7 +160,7 @@ jobs:
           python -m pip install ".[dev,engine]"
           chmod +x binaries/{release,probe}/vtsimnx_solver
           mkdir -p reports
-          printf "%s\n" "1ad6fb01fd41db85587a0132dab513a5c9922931" > reports/candidate-sha.txt
+          printf "%s\n" "13c2aba4d769f19f2441a6ec1d1566e45d63dbd7" > reports/candidate-sha.txt
           python validation/1022_synthetic_compare.py --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --case synthetic-duct-1-1-60 --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
@@ -274,7 +274,7 @@ jobs:
           python -m pip install ".[dev,engine]"
           chmod +x binaries/strict/vtsimnx_solver
           mkdir -p reports
-          printf "%s\n" "Production candidate: 1ad6fb01fd41db85587a0132dab513a5c9922931; validation-only entry trap" > reports/candidate-sha.txt
+          printf "%s\n" "Production candidate: 13c2aba4d769f19f2441a6ec1d1566e45d63dbd7; validation-only entry trap" > reports/candidate-sha.txt
           python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --group "$GROUP" --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
@@ -283,3 +283,29 @@ jobs:
           path: reports/
           if-no-files-found: warn
           retention-days: 30
+
+  strict-mixed:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 13c2aba4d769f19f2441a6ec1d1566e45d63dbd7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: strict-direct-probe
+          path: engine/build
+      - name: Mixed heating and wet capacity with legacy entry prohibited
+        env:
+          PYTHONPATH: .:..
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          python -m pip install -e "..[dev,engine]"
+          chmod +x build/vtsimnx_solver
+          python -m pytest -q tests_py/physics/test_rac_capacity_retry.py -k test_mixed_heating_and_wet_capacity_limit
