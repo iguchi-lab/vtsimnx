@@ -14,11 +14,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: d0dee2d3688e55dfac32e98675d08d95276a95b2
+          ref: 39023e34cc79515eb91b4cd3e946c45beafb3d99
       - name: Build isolated production candidate
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = d0dee2d3688e55dfac32e98675d08d95276a95b2
+          test "$(git rev-parse HEAD)" = 39023e34cc79515eb91b4cd3e946c45beafb3d99
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
           cmake --build engine/build-solver -j"$(nproc)"
@@ -83,7 +83,7 @@ jobs:
           chmod +x binaries/{release,probe}/vtsimnx_solver
           mkdir -p reports
           { git rev-parse HEAD; uname -a; lscpu; sha256sum binaries/{release,probe}/vtsimnx_solver; } > reports/environment.txt
-          printf "%s\n" "Exact production candidate: d0dee2d3688e55dfac32e98675d08d95276a95b2" > reports/candidate-sha.txt
+          printf "%s\n" "Exact production candidate: 39023e34cc79515eb91b4cd3e946c45beafb3d99" > reports/candidate-sha.txt
           git ls-files engine/solver | grep -E '\.(cpp|h|inc)$' | xargs wc -l > reports/source-lines.txt
           python validation/${{ matrix.script }} ${{ matrix.args }} --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --reports reports --grade "$GRADE" --transport "$TRANSPORT"
       - uses: actions/upload-artifact@v4
@@ -126,7 +126,7 @@ jobs:
           python -m pip install ".[dev,engine]"
           chmod +x binaries/{release,probe}/vtsimnx_solver
           mkdir -p reports
-          printf "%s\n" "d0dee2d3688e55dfac32e98675d08d95276a95b2" > reports/candidate-sha.txt
+          printf "%s\n" "39023e34cc79515eb91b4cd3e946c45beafb3d99" > reports/candidate-sha.txt
           python validation/1022_synthetic_compare.py --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --case synthetic-duct-1-1-60 --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
