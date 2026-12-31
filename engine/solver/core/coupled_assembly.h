@@ -51,6 +51,7 @@ struct CoupledAssembly {
     std::vector<TemperatureNode> nodes;
     std::vector<bool> extra;
     int np = 0;
+    bool pressureEnabled = true;
     bool valid = false;
 
     // Reduced PTX only. Wall rows hold conduction alone, so their matrix and
@@ -77,12 +78,13 @@ struct CoupledAssembly {
 
     // Extra HRV rows are resolved from the current configuration by the
     // caller. A different OA/RA or efficiency only changes the control rows.
-    bool matchesTopology(const Graph& vg, const Graph& tg, const std::vector<bool>& auxiliary) const {
-        if (!valid || extra != auxiliary || row.size() != tg.vertexCount() ||
+    bool matchesTopology(const Graph& vg, const Graph& tg, const std::vector<bool>& auxiliary,
+                         bool solvePressure = true) const {
+        if (!valid || pressureEnabled != solvePressure || extra != auxiliary || row.size() != tg.vertexCount() ||
             pi.size() != vg.vertexCount() ||
             ventilationLinks.size() != vg.edgeCount()) return false;
         for (auto v : vg.vertices()) {
-            if (vg[v].calc_p != (pi[v] >= 0) || vg[v].key != tg[thermalIndex[v]].key)
+            if ((solvePressure && vg[v].calc_p) != (pi[v] >= 0) || vg[v].key != tg[thermalIndex[v]].key)
                 return false;
         }
         std::size_t k = 0;

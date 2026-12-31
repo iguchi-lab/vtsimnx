@@ -612,9 +612,12 @@ coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::s
     const auto boundary = ctx.changedBoundary;
     ctx.changedBoundary = {};
     const bool initial = outerIteration == 0 || ctx.refreshDuctLimit;
-    if (!initial && boundary.empty()) return coupled_solver::TrialMode{};
+    // With prescribed transport, each outer update can use the same
+    // reduced T/X equations with its new equipment boundary.
+    const bool prescribedWater = !ctx.constants.pressureCalc && ctx.constants.moistEnthalpyEnabled;
+    if (!initial && boundary.empty() && !prescribedWater) return coupled_solver::TrialMode{};
     const coupled_solver::TrialMode mode(coupled_solver::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
-    if (initial) return mode;
+    if (initial || (prescribedWater && mode.moist())) return mode;
     // A water-only update belongs to the ongoing coil boundary search.
     if (mode.moist() && boundary == "humidity" && coupled_solver::fixedHumidityDuct(ctx.thermal))
         return coupled_solver::TrialMode{};
