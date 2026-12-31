@@ -514,6 +514,15 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
             const auto accepted = evaluateAcceptedState(ctx, initial, heatSources, step);
             if (!accepted) {
                 consecutiveRejections = previousRejections + 1;
+                // A settled sequential estimate can be a better starting
+                // point than the failed initial trial. On the first physical
+                // acceptance rejection, re-solve from that state with an
+                // existing stricter boundary scale, never relaxing a check.
+                if (previousRejections == 0 && !step.controlOnly &&
+                    innerCtx.constants.needsCoupledHumidity()) {
+                    innerCtx.refineMoistureBoundary(1e-6, false);
+                    innerCtx.changedBoundary = "acceptance_recheck";
+                }
                 recordPass("acceptance_rejected");
                 continue;
             }
