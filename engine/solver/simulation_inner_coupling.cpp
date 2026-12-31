@@ -28,6 +28,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <iostream>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -414,9 +415,8 @@ bool recoveryBoundarySettled(InnerCouplingContext& ctx,
 // solution. The outer controller owns fan and equipment acceptance.
 bool tryCoupledPrediction(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                           coupled_solver::TrialMode mode, const SeparatedHeatSources& heatSources,
-                          bool& controlOnly) {
+                          bool& controlOnly, const char*& rejection) {
     auto* trial = mode.automatic() ? ctx.automatic : nullptr;
-    const char* rejection = nullptr;
     const auto tryNewton = [&] {
         return coupled_solver::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode,
             &rejection, state.solveDuct,
@@ -436,12 +436,13 @@ bool tryCoupledPrediction(InnerCouplingContext& ctx, detail::InnerCouplingState&
 bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                        detail::CouplingObserver& observer, CoupledStepData& step,
                        const std::string& loopMeta, coupled_solver::TrialMode mode, bool attempt,
-                       const SeparatedHeatSources& heatSources) {
+                       const SeparatedHeatSources& heatSources,
+                       std::string_view probeBoundary, const char* rejection, bool directAttempt) {
     auto* metrics = ctx.metrics;
     // Unlike a dry shortcut this trial must pass through the fan search,
     // humidity/latent iteration and outer controls. Snapshot before solving.
     bool controlOnly = false;
-    const bool hvacSolved = attempt && tryCoupledPrediction(ctx, state, mode, heatSources, controlOnly);
+    const bool hvacSolved = attempt && tryCoupledPrediction(ctx, state, mode, heatSources, controlOnly, rejection);
     if (state.history.reuseTransportState) {
         // Humidity still evolves. Refresh HRV return/supply humidity before
         // rebuilding the moisture terms; pressure and dry heat are unchanged.
@@ -451,6 +452,28 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
         step = CoupledStepData{};
         step.controlOnly = controlOnly;
     } else {
+        // Validation branch only: enumerate the actual legacy orchestration entry.
+        // No equation, candidate acceptance, or recovery is altered in trace/off.
+        const char* flag = std::getenv("VTSIMNX_PROBE_SEQUENTIAL");
+        if (flag && (std::string_view(flag) == "trace" || std::string_view(flag) == "strict")) {
+            const auto* policy = coupled_solver::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants);
+            std::cerr << "SEQ_PROBE\t" << loopMeta
+                      << '\t' << (mode.name.empty() ? "-" : mode.name)
+                      << '\t' << (policy ? policy : "-")
+                      << '\t' << (probeBoundary.empty() ? "-" : probeBoundary)
+                      << '\t' << (attempt || directAttempt ? "attempted" : "not_attempted")
+                      << '\t' << (rejection ? rejection : "-")
+                      << '\t' << state.refinePressure
+                      << '\t' << ctx.constants.pressureCalc << ctx.constants.temperatureCalc
+                      << ctx.constants.humidityCalc
+                      << '\t' << (ctx.automatic ? ctx.automatic->outcome() : "-") << '\n';
+            if (std::string_view(flag) == "strict") {
+                // Deliberate process stop with a distinct code, before the legacy
+                // call; no candidate is accepted and no AUTO retry can hide it.
+                std::cerr.flush();
+                std::exit(86);
+            }
+        }
         ScopedTimer timer(ctx.timings, "performCoupledCalculation", loopMeta);
         step = performCoupledStepCalculation(ctx.ventilation, ctx.thermal, ctx.constants,
                                              ctx.logs, ctx.timings, loopMeta, metrics, state.refinePressure);
@@ -804,6 +827,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
     // Only a supply humidity update can reopen our own active cooling
     // constraint. Never override a controller bracket or a rejected state.
+    const auto probeBoundary = ctx.changedBoundary;
     const auto mode = selectInnerTrialMode(ctx, outerIteration);
     initializeNewtonTrial(ctx, state, mode);
 
@@ -816,8 +840,10 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         // take the shortcut. A failed final state check still restarts
         // with the ordinary coupled solver.
         const bool hvacTrial = state.takeNewtonTrial();
-        if (coupledIter == 1 && !mode.name.empty() && !mode.coupled() &&
-            coupled_solver::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode)) {
+        const char* rejection = nullptr;
+        const bool directAttempt = coupledIter == 1 && !mode.name.empty() && !mode.coupled();
+        if (directAttempt &&
+            coupled_solver::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode, &rejection)) {
             step = CoupledStepData{};
             if (metrics) metrics->lastCoupled = true;
             return;
@@ -839,7 +865,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         const std::string loopMeta =
             appendLoopMeta(meta, outerLogIndex, static_cast<int>(coupledIter));
         const bool hvacSolved = solveCoupledTrial(ctx, state, observer, step, loopMeta,
-                                                  mode, hvacTrial, heatSources);
+                                                  mode, hvacTrial, heatSources, probeBoundary, rejection, directAttempt);
 
         auto trial = evaluateFanTrial(ctx, state, observer, fanPolicy, hvacSolved, logEnabled);
         if (!trial) continue;
