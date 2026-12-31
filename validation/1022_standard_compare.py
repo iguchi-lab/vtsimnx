@@ -1,4 +1,4 @@
-"""Water-boundary retry experiment; compare traced builds on the same 500 h cases."""
+"""Compare release and isolated production candidate on identical Tokyo inputs."""
 import argparse
 from collections import Counter
 import hashlib
@@ -79,7 +79,7 @@ def main():
             for label, path in (("baseline",args.baseline),("candidate",args.candidate)):
                 report=args.reports/label
                 report.mkdir(exist_ok=True)
-                row[label]=probe.run(path.resolve(strict=True),data,model,kind,"trace",name,
+                row[label]=probe.run(path.resolve(strict=True),data,model,kind,"release",name,
                                      report,temp/label)
                 row[label]["counts"]=reason_counts(report,name)
             if row["baseline"]["status"]==row["candidate"]["status"]=="ok":
