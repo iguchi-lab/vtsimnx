@@ -139,8 +139,10 @@ static void setTrialRelaxation(simulation::Context& ctx, simulation::InnerCoupli
     // all tolerances and the independent balance check intact.
     innerCtx.constants.temperatureRelaxation = ctx.constants.temperatureRelaxation;
     const bool slowBoundary = wetDuct && budget.boundary > 3 * budget.maxBoundary / 4;
-    if (slowBoundary && coupled_solver::fixedHumidityDuct(ctx.thermal))
-        innerCtx.refineMoistureBoundary(1e-6, true);
+    // A converging coil boundary can be smaller than the noise from
+    // the room solve. Refine that solve before the boundary budget expires.
+    if (ctx.constants.moistEnthalpyEnabled && budget.boundary > budget.maxBoundary / 2)
+        innerCtx.refineMoistureBoundary(1e-6, ctx.constants.pressureCalc);
     if (dampDuctRetry || slowBoundary || (ctx.constants.moistEnthalpyEnabled && consecutiveRejections >= 4)) {
         auto& alpha = innerCtx.constants.temperatureRelaxation;
         alpha = std::min(alpha, 0.5);

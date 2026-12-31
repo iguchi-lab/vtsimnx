@@ -64,6 +64,14 @@ void AirconController::applyHumidistatOnOffOverride(
         humidityTrial, mayCool, timestep_.humidityFloorBlocked.count(airconKey), flowRates,
         configuredRestartFloorK);
     result.on = request.on();
+    // If the OFF network itself requested operation, dropping the fan
+    // because mixing met that demand would recreate the same OFF request.
+    // Keep solving duty and limits at this speed; a new trial clears the hold.
+    if (reheat && aircon::airflow::isDuctCentralModel(nodeProps)) {
+        auto& hold = timestep_.onOffHold[airconKey];
+        if (!nodeProps.on && result.on) hold.flippedThisTimestep = true;
+        if (nodeProps.on && hold.flippedThisTimestep) result.on = true;
+    }
     result.stateChanged = result.on != nodeProps.on;
     // A duct started by temperature demand can also satisfy that demand by
     // circulating colder return air. Resolve the same fan/coil trial before

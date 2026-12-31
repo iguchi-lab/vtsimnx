@@ -25,7 +25,7 @@ double currentRatio(const VentilationNetwork& network, const VertexProperties& n
 
 void AirconController::captureAirflowCandidate(ThermalNetwork& thermal,
         VentilationNetwork& ventilation, const std::string& key, double ratio) {
-    // Reuse storage only. Every candidate overwrites both networks and trial state.
+    // Save the networks and trial state together. Search history stays outside.
     if (!airflowCandidateSnapshot_) airflowCandidateSnapshot_.emplace();
     auto& snap = *airflowCandidateSnapshot_;
     snap.key=key; snap.ratio=ratio;
@@ -291,9 +291,18 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
             if (score.powerW) message << ", power_W=" << *score.powerW << ", requirements_met=" << score.feasible();
             writeDomainLog(logs, "空調運転点", message.str());
         }
-        captureAirflowCandidate(thermal, ventilation, key, search.ratio);
+        // Compare simultaneous-control candidates from one common network state.
+        if (simultaneous && solvedAlternative && airflowCandidateSnapshot_ && airflowCandidateSnapshot_->key == key) {
+            auto& snap = *airflowCandidateSnapshot_;
+            snap.network.restore(thermal.getGraph(), ventilation.getGraph());
+            timestep_.restoreTrial(snap.trial);
+            thermal.syncFlowRatesFromVentilationNetwork(ventilation);
+        } else {
+            captureAirflowCandidate(thermal, ventilation, key, search.ratio);
+        }
         search.ratio = next->ratio;
         timestep_.beginAirflowTrial(key, *next, getAirconKeys());
+        timestep_.onOffHold.erase(key);
         applyAirflowPoint(ventilation, node, *next, design);
         return true;
     }
