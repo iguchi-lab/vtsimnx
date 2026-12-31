@@ -290,6 +290,23 @@ struct AirconController::CapacityCandidate {
                needsHumiditySearch(unit, context.airFlowRate) && coupled_solver::fixedHumidityDuct(thermal);
     }
 
+    double requestedHumidityOutlet(const VertexProperties& unit, bool moist) const {
+        return unit.aircon_step.humidity_demand
+            ? aircon::latent::humidityRequestedOutletTemperature(
+                context.validData, unit, context.airFlowRate, moist)
+            : context.validData.indoorTemp;
+    }
+
+    bool canReduceBindingCooling(const VertexProperties& unit, bool moist) const {
+        // Capacity is an upper bound, not the demand. If the active limit
+        // already over-delivers moisture removal and the room can warm
+        // within the original comfort interval, reopen the humidistat.
+        return moist && unit.control_mode==AirconControlMode::HumidityPriority &&
+            aircon::airflow::isDuctCentralModel(unit) && aircon::latent::usesPhysicalCoil(unit) &&
+            unit.current_pre_temp < unit.current_requested_pre_temp-aircon::tol::kTempBandK &&
+            context.validData.airconTemp < requestedHumidityOutlet(unit,moist)-aircon::tol::kTempBandK;
+    }
+
     double totalW() const { return aircon::latent::totalHeatCapacity(loads); }
     double sensibleW() const { return std::max(0., loads.sensibleHeatCapacity); }
     double latentW() const { return std::max(0., loads.latentHeatCapacity); }
@@ -463,10 +480,13 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
     }
     if (serializeCapacitySearch && brackets.count(airconKey) && capacitySearchKey.empty())
         capacitySearchKey = airconKey;
-    if (!unitAdjusted && band == CapacityBand::Spare &&
-        canReopenHumiditySearch(nodeProps, context.airFlowRate, brackets, airconKey) &&
-        nodeProps.current_pre_temp > nodeProps.current_requested_pre_temp-nodeProps.max_overcooling+aircon::tol::kTempSearchK) {
-        pendingRecovery = *maxHeatCapacity;
+    if (!unitAdjusted && canReopenHumiditySearch(nodeProps, context.airFlowRate, brackets, airconKey)) {
+        const bool spare=band == CapacityBand::Spare &&
+            nodeProps.current_pre_temp > nodeProps.current_requested_pre_temp-nodeProps.max_overcooling+aircon::tol::kTempSearchK;
+        const bool excessCooling=band == CapacityBand::Within &&
+            candidate.canReduceBindingCooling(nodeProps,moistEnthalpyEnabled_) &&
+            timestep_.capacityRecoveryAttempted.insert(airconKey).second;
+        if (spare || excessCooling) pendingRecovery = *maxHeatCapacity;
     }
     if (logVerbosity_ > 0) writeDomainLog(logs, "空調", oss.str());
 
@@ -490,10 +510,7 @@ AirconController::HumidityRecoveryOutcome AirconController::recoverHumiditySpare
         }
         return outcome;
     };
-    const double desiredCoil = nodeProps.aircon_step.humidity_demand
-        ? aircon::latent::humidityRequestedOutletTemperature(
-            context.validData, nodeProps, context.airFlowRate, moistEnthalpyEnabled_)
-        : context.validData.indoorTemp;
+    const double desiredCoil = candidate.requestedHumidityOutlet(nodeProps,moistEnthalpyEnabled_);
     if (nodeProps.current_pre_temp <= nodeProps.current_requested_pre_temp+aircon::tol::kTempBandK &&
         context.validData.airconTemp <= desiredCoil+aircon::tol::kTempBandK) {
         // Demand has fallen below capacity. Return to the humidistat
