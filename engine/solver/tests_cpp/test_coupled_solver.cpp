@@ -562,6 +562,17 @@ void hvac(SimulationConstants c) {
           "opposite heating load is provisional for ON/OFF");
     check(!feasibleRacTrial(ac,20,.008,30,.2,true,&reason) &&
           reason && std::string(reason)=="rac_capacity","reject excessive enthalpy lift");
+    auto demand=ac;
+    demand.aircon_control_state=AirconControlState::SetpointControlled;
+    controlOnly=false;
+    check(handOffRacCapacity(demand,"rac_capacity",&controlOnly) && controlOnly &&
+          !handOffRacCapacity(demand,"rac_temperature_guard",&controlOnly) &&
+          !handOffRacCapacity(demand,"rac_capacity",nullptr),
+          "only excessive solved RAC demand may reach the outer capacity control");
+    demand.aircon_control_state=AirconControlState::CapacityLimited;
+    controlOnly=false;
+    check(!handOffRacCapacity(demand,"rac_capacity",&controlOnly) && !controlOnly,
+          "capacity-limited candidate must satisfy equipment bounds");
     check(!feasibleRacTrial(ac,20,.008,61,.01,true,&reason) &&
           reason && std::string(reason)=="rac_temperature_guard","separate numerical guard");
     check(feasibleRacTrial(ac,20,.008,30,.1,true) &&

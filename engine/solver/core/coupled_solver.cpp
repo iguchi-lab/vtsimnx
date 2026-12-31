@@ -1177,7 +1177,10 @@ struct TrialCandidate {
                 return reject("cooling_water");
         } else if (std::abs(xi-xo)>aircon::tol::kSupplyX) return reject("heating_water");
         if (!feasibleRacTrial(ac,model.x[inlet],xi,model.x[i],flow.equivalent,true,
-                              &result.rejection,controlOnly,checkedSupplyX)) return false;
+                              &result.rejection,controlOnly,checkedSupplyX)) {
+            if (!handOffRacCapacity(ac,result.rejection,controlOnly)) return false;
+            result.rejection = nullptr;
+        }
         const auto heat = duct ? thermal_moist_air::signedSensibleHeatW : thermal_moist_air::signedProcessedHeatW;
         duties.emplace_back(model.vertexAtRow[i],heat(model.x[inlet],xi,model.x[i],xo,
             duct && !model.moist.enabled ? flow.volume : flow.equivalent,model.moist.enabled));

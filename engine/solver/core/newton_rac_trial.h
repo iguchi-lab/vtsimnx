@@ -7,6 +7,8 @@
 #include "aircon/aircon_tolerances.h"
 #include "core/thermal/thermal_moist_air.h"
 
+#include <string_view>
+
 namespace coupled_solver {
 
 // #291: screen a frozen direct-return RAC trial, never clip either temperature.
@@ -61,6 +63,17 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
     if (!std::isfinite(watts)) return reject("rac_invalid_bound");
     if (aircon::capacity::runningState(heating ? watts : -watts, *limit) ==
         AirconControlState::CapacityLimited) return reject("rac_capacity");
+    return true;
+}
+
+// A PTX setpoint has already resolved the water-dependent duty. The
+// capacity controller can consume an excessive demand but cannot accept
+// it as a physical operating point. Never change the standalone gate.
+inline bool handOffRacCapacity(const VertexProperties& ac, const char* reason, bool* controlOnly) {
+    if (!controlOnly || !reason || std::string_view(reason) != "rac_capacity" ||
+        !aircon::capacity::directRoomTemperatureControl(ac) ||
+        ac.aircon_control_state != AirconControlState::SetpointControlled) return false;
+    *controlOnly = true;
     return true;
 }
 
