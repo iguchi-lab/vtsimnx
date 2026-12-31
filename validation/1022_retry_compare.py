@@ -15,9 +15,18 @@ probe = importlib.import_module("validation.1022_probe")
 def compare_series(base, candidate):
     assert json.loads((base/"schema.json").read_bytes()) == json.loads((candidate/"schema.json").read_bytes())
     diff = {}
-    for f in sorted(base.glob("*.f32.bin")):
+    baseline_files = sorted(base.glob("*.f32.bin"))
+    assert {f.name for f in baseline_files} == {f.name for f in candidate.glob("*.f32.bin")}
+    for f in baseline_files:
+        other = candidate/f.name
+        assert f.stat().st_size == other.stat().st_size
+        assert f.stat().st_size % 4 == 0
+        # Disabled result groups still have a zero-length artifact.
+        if f.stat().st_size == 0:
+            diff[f.name] = dict(changed=0, nonfinite_mismatch=0, max_abs=0., sum_abs=0., count=0)
+            continue
         a = np.memmap(f, "<f4", "r")
-        b = np.memmap(candidate/f.name, "<f4", "r")
+        b = np.memmap(other, "<f4", "r")
         assert a.shape == b.shape
         changed = nonfinite = 0
         maximum = total = 0.
@@ -73,7 +82,10 @@ def main():
                                      report,temp/label)
                 row[label]["counts"]=reason_counts(report,name)
             if row["baseline"]["status"]==row["candidate"]["status"]=="ok":
-                row["differences"]=compare_series(temp/"baseline",temp/"candidate")
+                try:
+                    row["differences"]=compare_series(temp/"baseline",temp/"candidate")
+                except (AssertionError, ValueError, OSError) as exc:
+                    row["comparison_error"]=f"{type(exc).__name__}: {exc}"
         result.append(row)
         (args.reports/"comparison.json").write_text(json.dumps(result,indent=2,ensure_ascii=False))
         print("CASE",name,"status",row["baseline"]["status"],row["candidate"]["status"],
@@ -85,6 +97,7 @@ def main():
               flush=True)
     assert len(result)==2,len(result)
     assert all(r["baseline"]["status"]==r["candidate"]["status"]=="ok"
+               and "differences" in r
                and all(not v["nonfinite_mismatch"] for v in r["differences"].values())
                for r in result), "Physical audit or finite-series comparison failed"
 
