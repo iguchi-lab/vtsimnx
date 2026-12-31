@@ -967,7 +967,8 @@ bool seedPressure(const CoupledSystem& model, Vec& y, const std::vector<double>&
     const auto rows=model.pressureRows();
     auto p=rows.pressureSeed(trial,humidity,result);
     while (std::isfinite(p.mass) && p.mass>massTol && iterations<limit) {
-        const Vec d=newton::direction(p.jac,p.residual);
+        Vec d=newton::direction(p.jac,p.residual);
+        if (!d.size() && model.water) d=newton::recoveryDirection(p.jac,p.residual);
         if (!d.size() || !tryDirection(model,trial,p,d,
                 [&](const Vec& z) { return rows.pressureSeed(z,humidity,result); },
                 [&](const Evaluation& e) { return e.mass<p.mass; })) return false;
@@ -1002,7 +1003,8 @@ bool recoverThermalBlock(const CoupledSystem& model, Vec& y, Evaluation& ev,
 }
 
 bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result, int& iteration, int budget) {
-    const Vec d=newton::direction(ev.jac,ev.residual);
+    Vec d=newton::direction(ev.jac,ev.residual);
+    if (!d.size() && model.water) d=newton::recoveryDirection(ev.jac,ev.residual);
     if (d.size() && tryDirection(model,y,ev,d,
         [&](const Vec& trial) { return model.evaluate(trial,result,ev.norm()); },
         [&](const Evaluation& trial) { return trial.norm() < ev.norm(); })) return true;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Eigen/LU>
+#include <Eigen/QR>
 #include <cmath>
 
 namespace coupled_solver::newton {
@@ -19,6 +20,31 @@ inline Eigen::VectorXd direction(const Eigen::MatrixXd& jac, const Eigen::Vector
     const Eigen::FullPivLU<Eigen::MatrixXd> full(jac);
     if (!full.isInvertible()) return {};
     return full.solve(-residual);
+}
+
+// An intermediate flow switch can make the Newton Jacobian rank
+// deficient. Equilibrate rows and columns, then form a recoverable
+// least-squares direction. This does NOT establish a solution: the
+// unscaled residual line search and final full-rank gate still apply.
+inline Eigen::VectorXd recoveryDirection(const Eigen::MatrixXd& jac, const Eigen::VectorXd& residual) {
+    if (!jac.rows() || !jac.cols() || !jac.allFinite() || !residual.allFinite()) return {};
+    Eigen::MatrixXd a=jac;
+    Eigen::VectorXd rhs=-residual;
+    for (Eigen::Index i=0;i<a.rows();++i) {
+        const double scale=a.row(i).cwiseAbs().maxCoeff();
+        if (scale>0.) { a.row(i)/=scale; rhs[i]/=scale; }
+    }
+    Eigen::VectorXd columns=Eigen::VectorXd::Ones(a.cols());
+    for (Eigen::Index j=0;j<a.cols();++j) {
+        const double scale=a.col(j).cwiseAbs().maxCoeff();
+        if (scale>0.) { columns[j]=scale; a.col(j)/=scale; }
+    }
+    if (!rhs.allFinite()) return {};
+    const Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd> qr(a);
+    if (!qr.rank()) return {};
+    Eigen::VectorXd step=qr.solve(rhs).cwiseQuotient(columns);
+    if (!step.allFinite()) return {};
+    return step;
 }
 
 // Each probe starts from the same state. The caller can project the trial

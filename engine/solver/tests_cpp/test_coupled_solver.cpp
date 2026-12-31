@@ -38,6 +38,19 @@ void testReducedNewton() {
     check(newton::direction(jac,r).isApprox(d), "small pivot with full rank");
     jac << 1., 2., 2., 4.;
     check(newton::direction(jac,r).size()==0, "singular Jacobian");
+    Eigen::MatrixXd singular=Eigen::MatrixXd::Zero(2,2);
+    singular(0,0)=1.;
+    Eigen::VectorXd residual(2); residual<<1.,1.;
+    const auto recovery=newton::recoveryDirection(singular,residual);
+    check(recovery.size()==2 && recovery[0]==-1. && recovery[1]==0. &&
+          (singular*recovery+residual).norm()<residual.norm(),
+          "rank deficient candidate direction reduces but does not solve residual");
+    Eigen::MatrixXd scaled=Eigen::MatrixXd::Zero(2,2);
+    scaled(0,0)=1e-18; scaled(1,1)=1e18;
+    residual<<1e-18,1e18;
+    const auto scaledStep=newton::recoveryDirection(scaled,residual);
+    check(scaledStep.size()==2 && scaledStep.isApprox(Eigen::VectorXd::Constant(2,-1.)),
+          "scaled equivalent system retains both directions");
 
     Eigen::VectorXd y(3);
     y << 0., 0., 23.;
