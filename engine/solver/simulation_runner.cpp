@@ -514,6 +514,13 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
             const auto accepted = evaluateAcceptedState(ctx, initial, heatSources, step);
             if (!accepted) {
                 consecutiveRejections = previousRejections + 1;
+                // The ordinary humidity update has now assembled the final
+                // boundaries. Refresh a settled PTX state once; a second
+                // rejection or a provisional control-only state still uses
+                // the existing independent recovery.
+                if (previousRejections == 0 && metrics->lastCoupled && !step.controlOnly &&
+                    innerCtx.constants.needsCoupledHumidity())
+                    innerCtx.changedBoundary = "acceptance_recheck";
                 recordPass("acceptance_rejected");
                 continue;
             }
