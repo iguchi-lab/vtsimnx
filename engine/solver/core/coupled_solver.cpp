@@ -189,8 +189,25 @@ struct CoupledSystem {
           plan(workspace(thermal,eliminateWater)),
           pi(plan.pi), ti(plan.ti), vertexAtRow(plan.vertexAtRow), full(plan.full) {}
 
+    // TX is the same reduced system with an empty pressure block. When P
+    // is disabled, do not evaluate a pressure-driven branch or introduce
+    // an air-balance unknown that the input did not request.
+    bool prescribedTransport() const {
+        for (auto v : vg.vertices()) if (vg[v].calc_p) return false;
+        for (auto e : vg.edges()) {
+            const auto law=FlowCalculation::resolveFlowLaw(vg[e]);
+            if (law!=FlowCalculation::FlowLaw::FixedVolume && law!=FlowCalculation::FlowLaw::Disabled)
+                return false;
+            if (law==FlowCalculation::FlowLaw::FixedVolume &&
+                (vg[e].flow_rate!=FlowCalculation::calculateUnifiedFlow(0.,vg[e]) ||
+                 vg[e].advection_density_ratio!=1.)) return false;
+        }
+        return true;
+    }
+
     bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants, bool refreshDuctLimit = false) {
         if (!(constants.timestep > 0) || !eligibleMoistState(net, refreshDuctLimit)) return false;
+        if (!constants.pressureCalc && !prescribedTransport()) return false;
         if (constants.ventilationMoistDensity &&
             !ventilation::flow_curve::runtimeTuning().massBalance) return false;
         auto& ctx = net.directTContext();
