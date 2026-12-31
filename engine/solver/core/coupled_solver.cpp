@@ -1191,11 +1191,14 @@ struct TrialCandidate {
             if (it==model.reducedCooling.end()) return reject("cooling_water_row");
             const auto& loads=ev.reducedCoolingLoads[it-model.reducedCooling.begin()];
             if (model.moist.enabled) checkedSupplyX=loads.supplyX;
-            if (std::abs(xo-loads.supplyX)>aircon::tol::kSupplyX ||
-                !aircon::latent::unsaturatedBeforeAndAfterSerialization(model.x[i],xo) ||
-                loads.reheatCapacity>0. || loads.humidityCapacityLimited ||
-                (aircon::latent::usesPhysicalCoil(ac) && loads.coilTemp<ac.min_coil_temperature))
-                return reject("cooling_water");
+            if (std::abs(xo-loads.supplyX)>aircon::tol::kSupplyX)
+                return reject("cooling_water_supply");
+            if (!aircon::latent::unsaturatedBeforeAndAfterSerialization(model.x[i],xo))
+                return reject("cooling_water_saturation");
+            if (loads.reheatCapacity>0. || loads.humidityCapacityLimited)
+                return reject("cooling_water_capacity");
+            if (aircon::latent::usesPhysicalCoil(ac) && loads.coilTemp<ac.min_coil_temperature)
+                return reject("cooling_water_surface");
         } else if (std::abs(xi-xo)>aircon::tol::kSupplyX) return reject("heating_water");
         if (!feasibleRacTrial(ac,model.x[inlet],xi,model.x[i],flow.equivalent,true,
                               &result.rejection,controlOnly,checkedSupplyX)) return false;

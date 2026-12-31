@@ -48,15 +48,16 @@ bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bo
     // In a TX problem the direct unit prescribes circulation and the
     // effective room temperature; the outer humidity controller still
     // owns different targets and capacity changes.
-    const bool directHumidity = prescribedTransport &&
-        node.control_mode == AirconControlMode::HumidityPriority && aircon::capacity::directRoomUnit(node);
+    const bool prescribedDirect = prescribedTransport && aircon::capacity::directRoomUnit(node);
+    const bool directHumidity = prescribedDirect &&
+        node.control_mode == AirconControlMode::HumidityPriority;
     if (!node.calc_t || node.v != 0. || node.moisture_capacity != 0. ||
         (node.control_mode != AirconControlMode::TemperaturePriority && !fixedFan && !directHumidity)) return false;
 
     const bool duct = aircon::airflow::isDuctCentralModel(node);
     const bool refresh = duct && refreshDuctLimit && node.on;
     const bool cooling = node.current_mode == AirconRequestedMode::Cooling;
-    if (!validMoistControlState(node, refresh, fixedFan || directHumidity)) return false;
+    if (!validMoistControlState(node, refresh, fixedFan || prescribedDirect)) return false;
     if (!(node.on && cooling) && node.aircon_moisture_removal_kg_s != 0.) return false;
 
     // A duct needs an established fan setting. A direct unit has fixed flow.

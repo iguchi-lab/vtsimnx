@@ -15,18 +15,26 @@ def main():
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--rh", type=int, required=True)
     parser.add_argument("--fixed", type=int, choices=(0, 1), required=True)
+    parser.add_argument("--method", choices=("humidity", "rh95", "bf", "coil_aoaf"), required=True)
     parser.add_argument("--reports", type=Path, required=True)
     args = parser.parse_args()
     args.reports.mkdir(parents=True, exist_ok=True)
     name, model, kind = next(row for row in probe.synthetic_cases("ac4") if row[0] == f"synthetic-ac4-{args.fixed}-1-{args.rh}")
     assert not model["simulation"]["calc_flag"]["p"]
-    name = f"tx-humidity-{args.fixed}-{args.rh}"
+    if args.method != "humidity":
+        for unit in model["nodes"]:
+            if unit["type"] == "aircon":
+                unit["control_mode"] = "temperature_priority"
+                unit["ac_spec"]["latent_method"] = args.method
+                if args.method == "coil_aoaf":
+                    unit["ac_spec"]["Ao"] = 2.0
+    name = f"tx-{args.fixed}-{args.rh}-{args.method}"
     data = probe.dump(model)
     result = {"case": name, "input_sha256": hashlib.sha256(data).hexdigest(),
               "steps": model["simulation"]["index"]["length"]}
     with tempfile.TemporaryDirectory() as tmp:
         temp = Path(tmp)
-        for label, mode, exe in (("baseline", "release", args.baseline),
+        for label, mode, exe in (("baseline", "trace", args.baseline),
                                   ("candidate", "trace", args.candidate),
                                   ("strict", "strict", args.candidate)):
             d = args.reports / label

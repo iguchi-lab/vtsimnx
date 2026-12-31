@@ -1,7 +1,7 @@
-name: 1022 fixed-flow TX humidity priority regression
+name: 1022 fixed-flow TX capacity boundary retry
 on:
   push:
-    branches: [validation/1022-fixed-flow-tx-humidity]
+    branches: [validation/1022-tx-capacity-recheck]
   workflow_dispatch:
 permissions:
   contents: read
@@ -39,10 +39,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {fixed: 0, rh: 50}
-          - {fixed: 0, rh: 55}
-          - {fixed: 0, rh: 60}
-          - {fixed: 1, rh: 60}
+          - {fixed: 0, rh: 50, method: humidity}
+          - {fixed: 0, rh: 55, method: humidity}
+          - {fixed: 0, rh: 60, method: humidity}
+          - {fixed: 1, rh: 60, method: humidity}
+          - {fixed: 0, rh: 60, method: rh95}
+          - {fixed: 0, rh: 60, method: bf}
+          - {fixed: 0, rh: 60, method: coil_aoaf}
+          - {fixed: 1, rh: 60, method: rh95}
+          - {fixed: 1, rh: 60, method: bf}
+          - {fixed: 1, rh: 60, method: coil_aoaf}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,7 +59,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52876924587
+          run-id: 52905835617
           name: sequential-probe
           path: binaries/release
       - uses: actions/download-artifact@v4
@@ -68,17 +74,18 @@ jobs:
           MKL_NUM_THREADS: '1'
           FIXED: ${{ matrix.fixed }}
           RH: ${{ matrix.rh }}
+          METHOD: ${{ matrix.method }}
         run: |
           set -euo pipefail
           python -m pip install ".[dev,engine]"
           chmod +x binaries/{release,probe}/vtsimnx_solver
           mkdir -p reports
           { git rev-parse HEAD; uname -a; lscpu; sha256sum binaries/{release,probe}/vtsimnx_solver; } > reports/environment.txt
-          python validation/1022_tx_compare.py --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --fixed "$FIXED" --rh "$RH" --reports reports
+          python validation/1022_tx_compare.py --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --fixed "$FIXED" --rh "$RH" --method "$METHOD" --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: tx-humidity-${{ matrix.fixed }}-${{ matrix.rh }}
+          name: tx-capacity-${{ matrix.fixed }}-${{ matrix.rh }}-${{ matrix.method }}
           path: reports
           if-no-files-found: error
           retention-days: 7
