@@ -380,6 +380,33 @@ void testCoolingFloorUsesCoilOnly() {
 
 // Check the enthalpy chain rule against direct differencing of the
 // complete forward equipment law (not of the analytic heat partials).
+// Independent central differences of the surface temperature, not of
+// the load/supply derivative. Sample smooth dry/wet regimes and flows.
+void testSurfaceTemperaturePartials() {
+    using namespace aircon::latent;
+    constexpr double ti=30., ht=1e-4, hx=1e-7, hm=1e-5;
+    for (const std::string method : {"bf","coil_aoaf","rh95","ideal_coil"})
+        for (double to : {12.,18.})
+            for (double x : {.004,.010,.018})
+                for (double mass : {.22,.31,.43}) {
+                    VertexProperties ac{};
+                    ac.control_mode=AirconControlMode::HumidityPriority;
+                    ac.ac_spec={{"latent_method",method},{"bf",.2},{"bf_reference_flow_rate",.24},{"Af",.133},{"Ao",4.84}};
+                    CoilPartials supply;
+                    const auto center=evaluateCoolingCoil(ac,ti,to,x,mass,true,&supply);
+                    const auto t=[&](double a,double b,double h,double m) {
+                        return evaluateCoolingCoil(ac,a,b,h,m,true).coilTemp;
+                    };
+                    const auto check=[&](double actual,double reference,const std::string& name) {
+                        expectNear(actual,reference,1e-4+2e-5*std::abs(reference),method+" surface "+name);
+                    };
+                    check(center.surfacePartials.dInT,(t(ti+ht,to,x,mass)-t(ti-ht,to,x,mass))/(2*ht),"Tin");
+                    check(center.surfacePartials.dOutT,(t(ti,to+ht,x,mass)-t(ti,to-ht,x,mass))/(2*ht),"Tout");
+                    check(center.surfacePartials.dInX,(t(ti,to,x+hx,mass)-t(ti,to,x-hx,mass))/(2*hx),"Xin");
+                    check(center.surfacePartials.dMass,(t(ti,to,x,mass+hm)-t(ti,to,x,mass-hm))/(2*hm),"mass");
+                }
+}
+
 void testCoilEnthalpyPartials() {
     using namespace core::humidity;
     constexpr double ti=30.,to=12.,mass=.24;
@@ -889,6 +916,7 @@ int main() {
     testCoilWaterResponseAndRoot();
     testReducedCoilSensitivity();
     testCoilEnthalpyPartials();
+    testSurfaceTemperaturePartials();
     testOneSidedCoilPartials();
     testAoafHumiditySwitches();
     testSurfacePartials();
