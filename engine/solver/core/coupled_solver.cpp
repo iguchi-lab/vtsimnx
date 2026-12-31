@@ -214,6 +214,9 @@ struct CoupledSystem {
         const int coil = outlets.front();
         duct = selectDuct(vg,tg,plan,coil,refresh,humidity);
         if (!duct) return false;
+        // The variable fan has its own flow/speed equations. Only
+        // fixed-command trials need provisional zero-flow temperature rows.
+        unconstrainedRows.clear();
         // The control row has no wall columns, so reduction leaves it unchanged.
         if (refresh) walls.load[coil] = full.b[coil] = tg[vertexAtRow[coil]].current_requested_pre_temp;
         return true;
@@ -646,7 +649,7 @@ struct CoupledSystem {
                 if (coupled && full.A[i].empty() && ac.type!="hrv") {
                     auto reference = net.directTContext().unconstrainedTemperature(tg, vertexAtRow[i], full.b[i], 0.);
                     if (reference) {
-                        heatRows[i]=HeatRow::Idle;
+                        if (ac.type=="aircon") heatRows[i]=HeatRow::Idle;
                         unconstrainedRows.emplace_back(i, *reference);
                     }
                 }
