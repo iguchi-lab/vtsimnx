@@ -763,9 +763,11 @@ struct CoupledSystem {
     // as the existing fixed-command humidity-priority duct.
     bool fixedCoilEligible(std::size_t k) const {
         const auto& ac=tg[vertexAtRow[reducedCooling[k].outlet]];
-        if (!aircon::latent::usesPhysicalCoil(ac)) return false;
+        const bool physical=aircon::latent::usesPhysicalCoil(ac);
         if (!pressureEnabled && aircon::capacity::directRoomUnit(ac))
-            return ac.control_mode==AirconControlMode::TemperaturePriority;
+            return ac.control_mode==AirconControlMode::HumidityPriority ||
+                   (physical && ac.control_mode==AirconControlMode::TemperaturePriority);
+        if (!physical) return false;
         return outlets.size()==1 && reducedCooling.size()==1 &&
             ac.control_mode==AirconControlMode::HumidityPriority &&
             aircon::airflow::isDuctCentralModel(ac);
