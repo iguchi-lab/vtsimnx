@@ -1,7 +1,7 @@
-name: Compare fixed-volume TX humidity priority 1022
+name: Compare fixed-volume TX outer retries 1022
 on:
   push:
-    branches: [validation/1022-tx-fixed-flow]
+    branches: [validation/1022-tx-retry]
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,7 +50,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52886915623
+          run-id: 52888239509
           name: sequential-probe
           path: binaries/release
       - uses: actions/download-artifact@v4
@@ -82,7 +82,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: tx-fixed-flow-${{ matrix.name }}
+          name: tx-retry-${{ matrix.name }}
           path: reports/
           if-no-files-found: warn
           retention-days: 30

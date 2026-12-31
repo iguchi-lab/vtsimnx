@@ -635,9 +635,13 @@ coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::s
     const auto boundary = ctx.changedBoundary;
     ctx.changedBoundary = {};
     const bool initial = outerIteration == 0 || ctx.refreshDuctLimit;
-    if (!initial && boundary.empty()) return coupled_solver::TrialMode{};
+    const bool prescribedWater= !ctx.constants.pressureCalc && ctx.constants.needsCoupledHumidity();
+    if (!initial && boundary.empty() && !prescribedWater) return coupled_solver::TrialMode{};
     const coupled_solver::TrialMode mode(coupled_solver::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
-    if (initial) return mode;
+    // A TX trial has no pressure/fan search to protect. Re-evaluate the
+    // current controlled rows on each outer pass, even if the controller
+    // did not change an explicitly named boundary.
+    if (initial || (prescribedWater && boundary.empty() && mode.moist())) return mode;
     const bool selected = ctx.automatic && ctx.automatic->enabled();
     const bool humidityControlRetry = mode.useNewton(selected) &&
         (boundary == "capacity" || boundary == "humidity_search") &&
