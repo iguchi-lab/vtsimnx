@@ -514,6 +514,13 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
             const auto accepted = evaluateAcceptedState(ctx, initial, heatSources, step);
             if (!accepted) {
                 consecutiveRejections = previousRejections + 1;
+                // A provisional solution cannot be accepted, even if the
+                // controller has finished. Rebuild the same coupled problem
+                // once from the settled boundary, with the unchanged checks.
+                // If it is still provisional, retain independent recovery.
+                if (previousRejections == 0 && metrics->lastCoupled && step.controlOnly &&
+                    innerCtx.constants.needsCoupledHumidity())
+                    innerCtx.changedBoundary = "acceptance_recheck";
                 recordPass("acceptance_rejected");
                 continue;
             }
