@@ -107,6 +107,11 @@ LatentProcessResult evaluateCoolingCoil(
                         mass/archenv::DENSITY_DRY_AIR,node,enthalpy,partials);
 }
 
+bool discontinuousCoolingLift(const VertexProperties& node) {
+    return !aircon::humidity_control::simultaneous(node) &&
+           selectedCoil(node,node.control_mode)==CoilLaw::Rh95;
+}
+
 bool usesPhysicalCoil(const VertexProperties& node) {
     return physicalCoil(selectedCoil(node, node.control_mode));
 }

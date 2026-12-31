@@ -138,6 +138,12 @@ struct CoupledSystem {
     const Graph& vg;
     const Graph& tg;
     const bool pressureEnabled;
+    const bool outerCooling;
+    bool outerCoolingBoundary(const VertexProperties& ac) const {
+        return outerCooling && aircon::capacity::directRoomUnit(ac) &&
+               ac.current_mode==AirconRequestedMode::Cooling &&
+               aircon::latent::discontinuousCoolingLift(ac);
+    }
     static Assembly& workspace(ThermalNetwork& net, bool wet) {
         auto& ctx = net.directTContext();
         auto& saved = wet ? ctx.moistAssembly : ctx.dryAssembly;
@@ -229,8 +235,9 @@ struct CoupledSystem {
     ThermalSolverLinearDirect::detail::LinearSystem& full;
 
     CoupledSystem(const VentilationNetwork& ventilation, ThermalNetwork& thermal,
-                  bool eliminateWater, bool solvePressure = true)
+                  bool eliminateWater, bool solvePressure = true, bool outerCoils = false)
         : vent(ventilation), vg(ventilation.getGraph()), tg(thermal.getGraph()), pressureEnabled(solvePressure),
+          outerCooling(outerCoils),
           plan(workspace(thermal,eliminateWater)),
           pi(plan.pi), ti(plan.ti), vertexAtRow(plan.vertexAtRow), full(plan.full) {}
 
@@ -665,7 +672,7 @@ struct CoupledSystem {
             if (j<0 || j>=nt || controlled[j] || extra[room->second]) return false;
             controlled[j] = true;
             outlets.push_back(i);
-            if (water && ac.current_mode==AirconRequestedMode::Cooling) {
+            if (water && ac.current_mode==AirconRequestedMode::Cooling && !outerCoolingBoundary(ac)) {
                 const int inlet=airconInlet(i,j);
                 if (inlet<0) return false;
                 reducedCooling.push_back({i,inlet,{}});
@@ -1002,9 +1009,19 @@ bool seedPressure(const CoupledSystem& model, Vec& y, const std::vector<double>&
 
 bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result, int& iteration, int budget) {
     const Vec d=newton::direction(ev.jac,ev.residual);
+    const auto merit=[&](const Evaluation& e) {
+        if (!std::isfinite(e.norm())) return std::numeric_limits<double>::infinity();
+        if (!model.water || model.duct) return e.norm();
+        // The fixed boundary has several competing weak-flow rows. A
+        // weighted Euclidean merit improves them together, while acceptance
+        // retains the original maximum mass and heat residual tolerances.
+        return std::hypot(e.residual.head(model.np).norm()/massTol,
+                          e.residual.tail(e.residual.size()-model.np).norm()/heatTol);
+    };
+    const double initial=merit(ev);
     if (d.size() && tryDirection(model,y,ev,d,
-        [&](const Vec& trial) { return model.evaluate(trial,result,ev.norm()); },
-        [&](const Evaluation& trial,double scale) { return newton::sufficientDecrease(ev.norm(),trial.norm(),scale); })) return true;
+        [&](const Vec& trial) { return model.evaluate(trial,result,initial); },
+        [&](const Evaluation& trial,double scale) { return newton::sufficientDecrease(initial,merit(trial),scale); })) return true;
 
     if (!model.np || ev.mass<=massTol) return false;
     // Recover pressure at fixed T,X on a singular or non-descent step,
@@ -1195,7 +1212,20 @@ struct TrialCandidate {
         const double xo = ev.humidityAt(model.tg,model.vertexAtRow[i]);
         std::optional<double> checkedSupplyX;
         const bool reheat=ac.current_mode==AirconRequestedMode::Cooling && aircon::humidity_control::simultaneous(ac);
-        if (ac.current_mode==AirconRequestedMode::Cooling) {
+        const bool external=model.outerCoolingBoundary(ac);
+        if (external) {
+            // Solve the whole P/T/X network at the current coil command.
+            // The common controller may update the discontinuous supply
+            // boundary afterwards; a provisional result cannot be final.
+            if (!controlOnly) return reject("external_cooling_control");
+            const auto loads=aircon::latent::evaluateCoolingCoil(ac,model.x[inlet],model.x[i],xi,
+                thermal_moist_air::massFlowKgPerS(flow.equivalent),model.moist.enabled);
+            if (!std::isfinite(loads.supplyX)) return reject("external_cooling_water");
+            checkedSupplyX=loads.supplyX;
+            if (std::abs(xo-loads.supplyX)>1e-8 ||
+                !aircon::latent::unsaturatedBeforeAndAfterSerialization(model.x[i],xo))
+                *controlOnly=true;
+        } else if (ac.current_mode==AirconRequestedMode::Cooling) {
             const auto it=std::find_if(model.reducedCooling.begin(),model.reducedCooling.end(),
                                       [i](const auto& r){return r.outlet==i;});
             if (it==model.reducedCooling.end()) return reject("cooling_water_row");
@@ -1209,7 +1239,7 @@ struct TrialCandidate {
             if (reheat && !verifyReheat(ac,loads,model.x[inlet])) return false;
         } else if (std::abs(xi-xo)>aircon::tol::kSupplyX) return reject("heating_water");
         if (!reheat && !feasibleRacTrial(ac,model.x[inlet],xi,model.x[i],flow.equivalent,true,
-                              &result.rejection,controlOnly,checkedSupplyX)) return false;
+                              &result.rejection,controlOnly,checkedSupplyX,external)) return false;
         const auto heat = duct ? thermal_moist_air::signedSensibleHeatW : thermal_moist_air::signedProcessedHeatW;
         duties.emplace_back(model.vertexAtRow[i],heat(model.x[inlet],xi,model.x[i],xo,
             duct && !model.moist.enabled ? flow.volume : flow.equivalent,model.moist.enabled));
@@ -1478,7 +1508,12 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
     auto& vg=inputs.vent.getGraph();
     std::optional<ventilation::PassiveDeadEndReduction> reduction;
     if (direct && constants.pressureCalc && !inputs.solveDuct) reduction.emplace(vg);
-    CoupledSystem model(inputs.vent, inputs.thermal, eliminateWater, constants.pressureCalc);
+    // RH95 fleet control can be discontinuous at zero lift. Give the
+    // existing outer equipment controller its supply boundary, not a
+    // second pressure/temperature solver.
+    const bool outerCoils=inputs.controlOnly && !inputs.solveDuct &&
+        inputs.thermal.nodeGroups().aircons.size()>1;
+    CoupledSystem model(inputs.vent, inputs.thermal, eliminateWater, constants.pressureCalc,outerCoils);
     if (auto reason = prepareTrial(inputs, model, result, eliminateWater)) return reject(reason);
     Vec y(model.unknownCount());
     DuctTrial ductTrial{model, y, result, inputs.refresh};

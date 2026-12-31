@@ -59,7 +59,8 @@ bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bo
     const bool refresh = duct && refreshDuctLimit && node.on;
     const bool cooling = node.current_mode == AirconRequestedMode::Cooling;
     const bool directCooling=aircon::capacity::directRoomTemperatureControl(node) &&
-        cooling && aircon::latent::usesPhysicalCoil(node);
+        cooling && (aircon::latent::usesPhysicalCoil(node) ||
+                    aircon::latent::discontinuousCoolingLift(node));
     if (!validMoistControlState(node, refresh, fixedFan || prescribedDirect || directCooling)) return false;
     if (!(node.on && cooling) && node.aircon_moisture_removal_kg_s != 0.) return false;
 

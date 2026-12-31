@@ -33,6 +33,8 @@ struct LatentProcessResult {
 double totalHeatCapacity(const LatentProcessResult& loads);
 
 bool usesPhysicalCoil(const VertexProperties& node);
+// RH95 can change its supply equation discontinuously at zero temperature lift.
+bool discontinuousCoolingLift(const VertexProperties& node);
 double effectiveBypassFactor(const VertexProperties& node, double actualFlowM3s);
 
 bool settledDryFanTrial(const VertexProperties& unit, const AirconValidationData& data,

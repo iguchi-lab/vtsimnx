@@ -14,7 +14,7 @@ namespace coupled_solver {
 inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xIn,
                              double outlet, double flow, bool humidity,
                              const char** rejection = nullptr, bool* controlOnly = nullptr,
-                             std::optional<double> checkedSupplyX = {}) {
+                             std::optional<double> checkedSupplyX = {}, bool externalCooling = false) {
     const auto reject = [rejection](const char* reason) {
         if (rejection) *rejection = reason;
         return false;
@@ -34,7 +34,7 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
         // Pass its balanced duty to the owning outer fan controller only.
         // The common acceptance gate refuses controlOnly; RAC retains the
         // original guard even when provisional results are requested.
-        if (!externalDuct && (!controlOnly || !aircon::airflow::remoteDuctTemperatureControl(ac)))
+        if (!externalDuct && !externalCooling && (!controlOnly || !aircon::airflow::remoteDuctTemperatureControl(ac)))
             return reject("rac_temperature_guard");
         *controlOnly = true;
     }
@@ -67,7 +67,7 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
         // Humidity-priority direct equipment has no dedicated temperature-
         // priority coil constraint. Its existing outer controller owns the
         // bounded setpoint; only that controller may use the over-limit demand.
-        if (!externalDuct && (!controlOnly || !aircon::capacity::directRoomUnit(ac) ||
+        if (!externalDuct && !externalCooling && (!controlOnly || !aircon::capacity::directRoomUnit(ac) ||
             aircon::capacity::directRoomTemperatureControl(ac))) return reject("rac_capacity");
         *controlOnly = true;
     }
