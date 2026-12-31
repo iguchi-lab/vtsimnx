@@ -985,7 +985,9 @@ bool seedPressure(const CoupledSystem& model, Vec& y, const std::vector<double>&
 // Charge the rejected full-direction attempt to the original Newton budget.
 bool recoverThermalBlock(const CoupledSystem& model, Vec& y, Evaluation& ev,
                          Result& result, int& iteration, int budget) {
-    if (!model.fixedCoilEligible() || iteration+1>=budget || ev.mass>massTol) return false;
+    // Any fixed-command PTX system can use this block direction. The
+    // variable-fan system has additional unknowns and stays on full Newton.
+    if (!model.water || model.duct || model.nt==0 || iteration+1>=budget || ev.mass>massTol) return false;
     ++iteration;
     const Vec dt=newton::direction(ev.jac.bottomRightCorner(model.nt,model.nt),ev.residual.tail(model.nt));
     if (dt.size()!=model.nt) return false;
