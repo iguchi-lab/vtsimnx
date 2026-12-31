@@ -43,14 +43,21 @@ bool validMoistControlState(const VertexProperties& node, bool refresh, bool fix
 }
 
 // CoupledSystem checks circulation, independent setpoint rows and physical heat limits.
-bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bool fixedFan) {
+bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bool fixedFan,
+                         bool prescribedTransport) {
+    // In a TX problem the direct unit prescribes circulation and the
+    // effective room temperature; the outer humidity controller still
+    // owns different targets and capacity changes.
+    const bool prescribedDirect = prescribedTransport && aircon::capacity::directRoomUnit(node);
+    const bool directHumidity = prescribedDirect &&
+        node.control_mode == AirconControlMode::HumidityPriority;
     if (!node.calc_t || node.v != 0. || node.moisture_capacity != 0. ||
-        (node.control_mode != AirconControlMode::TemperaturePriority && !fixedFan)) return false;
+        (node.control_mode != AirconControlMode::TemperaturePriority && !fixedFan && !directHumidity)) return false;
 
     const bool duct = aircon::airflow::isDuctCentralModel(node);
     const bool refresh = duct && refreshDuctLimit && node.on;
     const bool cooling = node.current_mode == AirconRequestedMode::Cooling;
-    if (!validMoistControlState(node, refresh, fixedFan)) return false;
+    if (!validMoistControlState(node, refresh, fixedFan || prescribedDirect)) return false;
     if (!(node.on && cooling) && node.aircon_moisture_removal_kg_s != 0.) return false;
 
     // A duct needs an established fan setting. A direct unit has fixed flow.
@@ -71,17 +78,19 @@ const char* moistPtMode(const SimulationConstants& c) {
 } // namespace
 
 bool supportsWaterElimination(const SimulationConstants& c) {
-    return c.pressureCalc && c.temperatureCalc && c.humidityCouplingActive() &&
+    return (c.pressureCalc || (c.moistEnthalpyEnabled && !c.ventilationMoistDensity)) && c.temperatureCalc && c.humidityCouplingActive() &&
            c.temperatureRelaxation == 1. && c.humidityRelaxation == 1.;
 }
 
-bool eligibleMoistState(const ThermalNetwork& thermal, bool refreshDuctLimit) {
+bool eligibleMoistState(const ThermalNetwork& thermal, bool refreshDuctLimit, bool prescribedTransport) {
+    // TX recovery boundaries require their own verified coupled heat/water rows.
+    if (prescribedTransport && hrv::hasRecovery(thermal)) return false;
     const bool fixedFan = !refreshDuctLimit && fixedHumidityDuct(thermal);
     const auto& graph = thermal.getGraph();
     for (auto v : graph.vertices()) {
         const auto& node = graph[v];
         if (!std::isfinite(node.current_x) || node.current_x < 0.) return false;
-        if (node.type == "aircon" && !eligibleMoistAircon(node, refreshDuctLimit, fixedFan)) return false;
+        if (node.type == "aircon" && !eligibleMoistAircon(node, refreshDuctLimit, fixedFan, prescribedTransport)) return false;
         if (node.type == "hrv" && (node.calc_t || node.calc_x)) return false;
         if (node.type == "layer" && (node.calc_x || node.calc_p || node.v != 0. ||
                                      node.moisture_capacity != 0.)) return false;
@@ -101,7 +110,8 @@ bool fixedHumidityDuct(const ThermalNetwork& thermal) {
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
                          const SimulationConstants& constants) {
     if (const char* mode = coupling_options::requestedMode()) return mode;
-    if (constants.needsCoupledHumidity()) return moistPtMode(constants);
+    if (constants.needsCoupledHumidity())
+        return !constants.pressureCalc && hrv::hasRecovery(thermal) ? nullptr : moistPtMode(constants);
     if (!constants.pressureCalc || !constants.temperatureCalc ||
         constants.concentrationCalc ||
         constants.ventilationMoistDensity || constants.temperatureRelaxation != 1.0)
@@ -132,3 +142,4 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
 }
 
 } // namespace coupled_solver
+

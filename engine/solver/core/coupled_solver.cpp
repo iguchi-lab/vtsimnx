@@ -136,6 +136,7 @@ struct CoupledSystem {
     const VentilationNetwork& vent;
     const Graph& vg;
     const Graph& tg;
+    const bool pressureEnabled;
     static Assembly& workspace(ThermalNetwork& net, bool wet) {
         auto& ctx = net.directTContext();
         auto& saved = wet ? ctx.moistAssembly : ctx.dryAssembly;
@@ -184,13 +185,14 @@ struct CoupledSystem {
     WallReduction walls;
     ThermalSolverLinearDirect::detail::LinearSystem& full;
 
-    CoupledSystem(const VentilationNetwork& ventilation, ThermalNetwork& thermal, bool eliminateWater)
-        : vent(ventilation), vg(ventilation.getGraph()), tg(thermal.getGraph()),
+    CoupledSystem(const VentilationNetwork& ventilation, ThermalNetwork& thermal,
+                  bool eliminateWater, bool solvePressure = true)
+        : vent(ventilation), vg(ventilation.getGraph()), tg(thermal.getGraph()), pressureEnabled(solvePressure),
           plan(workspace(thermal,eliminateWater)),
           pi(plan.pi), ti(plan.ti), vertexAtRow(plan.vertexAtRow), full(plan.full) {}
 
     bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants, bool refreshDuctLimit = false) {
-        if (!(constants.timestep > 0) || !eligibleMoistState(net, refreshDuctLimit)) return false;
+        if (!(constants.timestep > 0) || !eligibleMoistState(net, refreshDuctLimit, !pressureEnabled)) return false;
         if (constants.ventilationMoistDensity &&
             !ventilation::flow_curve::runtimeTuning().massBalance) return false;
         auto& ctx = net.directTContext();
@@ -470,7 +472,7 @@ struct CoupledSystem {
             auto it = keys.find(vg[v].key);
             if (it == keys.end()) return false;
             plan.thermalIndex.push_back(it->second);
-            if (vg[v].calc_p) pi[v] = np++;
+            if (pressureEnabled && vg[v].calc_p) pi[v] = np++;
         }
         for (auto e : vg.edges()) {
             touchesVent[plan.thermalIndex[vg.source(e)]] = true;
@@ -532,6 +534,7 @@ struct CoupledSystem {
             plan = Assembly{};
             if (!indexAssembly(net,extra)) return false;
             plan.np = np;
+            plan.pressureEnabled = pressureEnabled;
         }
         plan.valid = false;
         plan.links.clear();
@@ -551,9 +554,15 @@ struct CoupledSystem {
         return -1;
     }
 
+    bool eligibleTransport(const EdgeProperties& e) const {
+        using Law = FlowCalculation::FlowLaw;
+        const auto law = FlowCalculation::resolveFlowLaw(e);
+        return law != Law::Unknown && (pressureEnabled || law == Law::FixedVolume || law == Law::Disabled);
+    }
+
     bool prepareEquipment(ThermalNetwork& net, bool coupled, std::vector<bool>& extra) {
         for (auto e : vg.edges())
-            if (FlowCalculation::resolveFlowLaw(vg[e]) == FlowCalculation::FlowLaw::Unknown) return false;
+            if (!eligibleTransport(vg[e])) return false;
         const EquipmentTopology equipment{vg,tg};
         for (auto v : net.nodeGroups().air) {
             const auto& unit = tg[v];
@@ -569,7 +578,7 @@ struct CoupledSystem {
     }
 
     bool prepareThermalRows(ThermalNetwork& net, const std::vector<bool>& extra, Result& result) {
-        const bool indexed = plan.matchesTopology(vg,tg,extra);
+        const bool indexed = plan.matchesTopology(vg,tg,extra,pressureEnabled);
         if (indexed && plan.links.size() == tg.edgeCount()) {
             recordDimensions(result);
             result.reusedAssembly = !water ? plan.refresh(tg) && updateSourceColumns(0) :
@@ -1213,8 +1222,10 @@ struct TrialCandidate {
             // HRV outlet humidity is a boundary for the ordinary water
             // update; commit only these derived boundaries after all checks.
             commitRecoveryHumidity(vent,thermal);
-            vent.refreshDensityCache();
-            vent.setLastPressureConverged(true);
+            if (constants.pressureCalc) {
+                vent.refreshDensityCache();
+                vent.setLastPressureConverged(true);
+            }
             thermal.syncFlowRatesFromVentilationNetwork(vent);
             // A solved PTX coil is the boundary of the following water solve.
             // A conventional equipment deadband may exceed the requested
@@ -1251,7 +1262,8 @@ struct TrialCandidate {
 
 static bool supportsTrial(const SimulationConstants& c, Method method, bool duct) {
     if (c.needsCoupledHumidity())
-        return method == Method::CoupledNewton && (!duct || c.moistEnthalpyEnabled) && supportsWaterElimination(c);
+        return method == Method::CoupledNewton && (!duct || (c.pressureCalc && c.moistEnthalpyEnabled)) &&
+               supportsWaterElimination(c);
     return c.pressureCalc && c.temperatureCalc && (!c.humidityCalc || method == Method::CoupledNewton);
 }
 
@@ -1295,7 +1307,7 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
         return result;
     };
     const bool direct = isDirectMethod(inputs.method);
-    CoupledSystem model(inputs.vent, inputs.thermal, eliminateWater);
+    CoupledSystem model(inputs.vent, inputs.thermal, eliminateWater, constants.pressureCalc);
     if (auto reason = prepareTrial(inputs, model, result, eliminateWater)) return reject(reason);
     Vec y(model.unknownCount());
     DuctTrial ductTrial{model, y, result, inputs.refresh};

@@ -606,14 +606,28 @@ bool capacityDependsOnHumidity(InnerCouplingContext& ctx) {
     return false;
 }
 
+// Preserve the existing invalid-inflow diagnostic instead of allowing a
+// simultaneous T/X trial to hide an invalid first thermal candidate.
+bool validPrescribedHumidity(const ThermalNetwork& thermal) {
+    const auto& graph = thermal.getGraph();
+    for (auto v : graph.vertices())
+        if (detail::couplingHumidityUnphysical(graph[v].current_x)) return false;
+    return true;
+}
+
 // Final-state rejection still takes the sequential recovery path. A
 // changed physical boundary defines a new problem, even after a fallback.
 coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::size_t outerIteration) {
     const auto boundary = ctx.changedBoundary;
     ctx.changedBoundary = {};
     const bool initial = outerIteration == 0 || ctx.refreshDuctLimit;
-    if (!initial && boundary.empty()) return coupled_solver::TrialMode{};
+    // With prescribed transport, each outer update can use the same
+    // reduced T/X equations with its new equipment boundary.
+    const bool prescribedWater = !ctx.constants.pressureCalc && ctx.constants.moistEnthalpyEnabled;
+    if (!initial && boundary.empty() && !prescribedWater) return coupled_solver::TrialMode{};
     const coupled_solver::TrialMode mode(coupled_solver::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
+    if (prescribedWater && mode.moist())
+        return validPrescribedHumidity(ctx.thermal) ? mode : coupled_solver::TrialMode{};
     if (initial) return mode;
     // A water-only update belongs to the ongoing coil boundary search.
     if (mode.moist() && boundary == "humidity" && coupled_solver::fixedHumidityDuct(ctx.thermal))
@@ -887,3 +901,4 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 }
 
 } // namespace simulation
+
