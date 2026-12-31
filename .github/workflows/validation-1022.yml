@@ -1,7 +1,7 @@
-name: Exact draft PR 1025 scoped recovery annual regression
+name: Exact draft PR 1026 prescribed TX annual regression
 on:
   push:
-    branches: [validation/1022-product-scoped-exact]
+    branches: [validation/1022-product-tx-exact]
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,11 +14,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 743d7db6fbbe822176d985363555bcaefca84b47
+          ref: 462745ce61c77ae8767a7094446f3a83bd39af45
       - name: Build isolated production candidate
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 743d7db6fbbe822176d985363555bcaefca84b47
+          test "$(git rev-parse HEAD)" = 462745ce61c77ae8767a7094446f3a83bd39af45
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
           cmake --build engine/build-solver -j"$(nproc)"
@@ -56,7 +56,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52876924587
+          run-id: 52906452492
           name: sequential-probe
           path: binaries/release
       - uses: actions/download-artifact@v4
@@ -83,13 +83,13 @@ jobs:
           chmod +x binaries/{release,probe}/vtsimnx_solver
           mkdir -p reports
           { git rev-parse HEAD; uname -a; lscpu; sha256sum binaries/{release,probe}/vtsimnx_solver; } > reports/environment.txt
-          printf "%s\n" "Exact production candidate: 743d7db6fbbe822176d985363555bcaefca84b47" > reports/candidate-sha.txt
+          printf "%s\n" "Exact production candidate: 462745ce61c77ae8767a7094446f3a83bd39af45" > reports/candidate-sha.txt
           git ls-files engine/solver | grep -E '\.(cpp|h|inc)$' | xargs wc -l > reports/source-lines.txt
           python validation/${{ matrix.script }} ${{ matrix.args }} --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --reports reports --grade "$GRADE" --transport "$TRANSPORT"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: product-scoped-exact-${{ matrix.name }}
+          name: product-tx-exact-${{ matrix.name }}
           path: reports/
           if-no-files-found: warn
           retention-days: 30
@@ -108,7 +108,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52876924587
+          run-id: 52906452492
           name: sequential-probe
           path: binaries/release
       - uses: actions/download-artifact@v4
@@ -126,12 +126,71 @@ jobs:
           python -m pip install ".[dev,engine]"
           chmod +x binaries/{release,probe}/vtsimnx_solver
           mkdir -p reports
-          printf "%s\n" "743d7db6fbbe822176d985363555bcaefca84b47" > reports/candidate-sha.txt
+          printf "%s\n" "462745ce61c77ae8767a7094446f3a83bd39af45" > reports/candidate-sha.txt
           python validation/1022_synthetic_compare.py --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --case synthetic-duct-1-1-60 --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: product-scoped-exact-synthetic
+          name: product-tx-exact-synthetic
           path: reports/
           if-no-files-found: warn
           retention-days: 30
+
+  tx:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {fixed: 0, rh: 50, method: humidity}
+          - {fixed: 0, rh: 55, method: humidity}
+          - {fixed: 0, rh: 60, method: humidity}
+          - {fixed: 1, rh: 60, method: humidity}
+          - {fixed: 0, rh: 60, method: rh95}
+          - {fixed: 0, rh: 60, method: bf}
+          - {fixed: 0, rh: 60, method: coil_aoaf}
+          - {fixed: 1, rh: 60, method: rh95}
+          - {fixed: 1, rh: 60, method: bf}
+          - {fixed: 1, rh: 60, method: coil_aoaf}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52906452492
+          name: sequential-probe
+          path: binaries/release
+      - uses: actions/download-artifact@v4
+        with:
+          name: sequential-probe
+          path: binaries/probe
+      - name: Compare pressure-disabled TX on exact product binary
+        env:
+          PYTHONPATH: .:engine
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+          FIXED: ${{ matrix.fixed }}
+          RH: ${{ matrix.rh }}
+          METHOD: ${{ matrix.method }}
+        run: |
+          set -euo pipefail
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/{release,probe}/vtsimnx_solver
+          mkdir -p reports
+          { git rev-parse HEAD; uname -a; lscpu; sha256sum binaries/{release,probe}/vtsimnx_solver; } > reports/environment.txt
+          python validation/1022_tx_compare.py --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --fixed "$FIXED" --rh "$RH" --method "$METHOD" --reports reports
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: product-tx-fixed-${{ matrix.fixed }}-${{ matrix.rh }}-${{ matrix.method }}
+          path: reports
+          if-no-files-found: error
+          retention-days: 7
