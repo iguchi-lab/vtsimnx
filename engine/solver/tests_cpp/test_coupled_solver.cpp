@@ -571,8 +571,10 @@ void hvac(SimulationConstants c) {
           "only excessive solved RAC demand may reach the outer capacity control");
     demand.aircon_control_state=AirconControlState::CapacityLimited;
     controlOnly=false;
-    check(!handOffRacCapacity(demand,"rac_capacity",&controlOnly) && !controlOnly,
-          "capacity-limited candidate must satisfy equipment bounds");
+    check(handOffRacCapacity(demand,"rac_capacity",&controlOnly) && controlOnly,
+          "capacity bracket can consume excessive demand, never as final state");
+    check(!handOffRacCapacity(demand,"rac_capacity",nullptr),
+          "standalone capacity-limited candidate must satisfy equipment bounds");
     check(!feasibleRacTrial(ac,20,.008,61,.01,true,&reason) &&
           reason && std::string(reason)=="rac_temperature_guard","separate numerical guard");
     check(feasibleRacTrial(ac,20,.008,30,.1,true) &&

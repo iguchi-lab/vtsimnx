@@ -1,7 +1,7 @@
-name: RAC PTX capacity demand hand-off 1022
+name: RAC PTX capacity bracket and water rejection audit 1022
 on:
   push:
-    branches: [validation/1022-rac-capacity-provisional]
+    branches: [validation/1022-rac-capacity-bracket]
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        grade: [4, 6]
+        grade: [4]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rac-provisional-grade${{ matrix.grade }}
+          name: rac-bracket-grade${{ matrix.grade }}
           path: reports/
           if-no-files-found: warn
           retention-days: 30

@@ -72,7 +72,8 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
 inline bool handOffRacCapacity(const VertexProperties& ac, const char* reason, bool* controlOnly) {
     if (!controlOnly || !reason || std::string_view(reason) != "rac_capacity" ||
         !aircon::capacity::directRoomTemperatureControl(ac) ||
-        ac.aircon_control_state != AirconControlState::SetpointControlled) return false;
+        (ac.aircon_control_state != AirconControlState::SetpointControlled &&
+         ac.aircon_control_state != AirconControlState::CapacityLimited)) return false;
     *controlOnly = true;
     return true;
 }
