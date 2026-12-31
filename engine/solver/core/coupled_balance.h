@@ -184,6 +184,14 @@ struct PressureRows {
             f.ratio>0. && std::isfinite(f.ratio) && std::isfinite(f.speed);
     }
 
+    static Flow prescribedFlow(const EdgeProperties& e) {
+        // With pressure disabled, use the already scheduled transport state.
+        // Do not infer flows from pressure or density or add their derivatives.
+        Flow f{e.flow_rate, archenv::DENSITY_DRY_AIR * e.flow_rate * e.advection_density_ratio, 0., 0., 0.};
+        f.ratio = e.advection_density_ratio;
+        return f;
+    }
+
     // Evaluate mass transport first. Heat and water rows use these same
     // flows; pressure initialization needs no thermal or water assembly.
     bool evaluateFlows(const Vec& y, Evaluation& out, std::vector<HumidityBranchFlow>* moisture) const {
@@ -200,7 +208,7 @@ struct PressureRows {
             const double xa=humidity(a), xb=humidity(b);
             const bool trialFan = fan && e==*fan;
             const double speed = trialFan ? y[np+nt+1] : 0.;
-            const Flow f=branchFlow(vg[e],pa,pb,ta,tb,xa,xb,speed);
+            const Flow f=plan.pressureEnabled ? branchFlow(vg[e],pa,pb,ta,tb,xa,xb,speed) : prescribedFlow(vg[e]);
             if (trialFan && (!(speed>0. && f.volume>archenv::FLOW_RATE_MIN) || !std::isfinite(f.speed)))
                 return false;
             out.flows.push_back(f);

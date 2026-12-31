@@ -1070,6 +1070,59 @@ void zeroFlowWater(SimulationConstants c, const std::string& kind, bool isolated
     coupled_solver::test::checkZeroFlowWaterJacobian(vent,thermal,c,kind,inlet.current_vol);
 }
 
+// The global pressure switch, not the node flag, determines TX unknowns.
+void fixedFlowMoistTX(SimulationConstants c) {
+    c.pressureCalc = false;
+    c.humidityCalc = c.moistEnthalpyEnabled = c.moistureCouplingEnabled = true;
+    c.temperatureRelaxation = c.humidityRelaxation = 1.;
+    c.ventilationMoistDensity = c.ventilationMassBalance = false;
+    VertexProperties source{}, room{};
+    source.key = "OA"; source.type = "normal"; source.current_t = 24.;
+    source.current_x = .010;
+    room.key = "R"; room.type = "normal"; room.current_t = 20.;
+    room.current_x = .008; room.current_p = 7.;
+    room.calc_p = room.calc_t = room.calc_x = true;
+    auto supply = edge("fixed_flow","OA","R",0.);
+    auto exhaust = edge("fixed_flow","R","OA",0.);
+    supply.has_prescribed_vol = exhaust.has_prescribed_vol = true;
+    supply.current_vol = exhaust.current_vol = .02;
+    VentilationNetwork vent; ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData({source,room},{supply,exhaust},c,logs);
+    thermal.buildFromData({source,room},{},{supply,exhaust},c,logs);
+    std::vector<double> history(thermal.getGraph().vertexCount());
+    for (auto v : thermal.getGraph().vertices()) history[v] = thermal.getGraph()[v].current_x;
+    thermal.setMoistEnthalpyHumidityXn(history);
+    const auto r = predict(vent,thermal,c,Method::CoupledNewton);
+    check(r.accepted && r.pressures == 0 && r.humidities == 1 &&
+          r.fullHeatResidual < 1e-5, "fixed-flow reduced T/X solution");
+    check(vent.getNode("R").current_p == 7. &&
+          std::abs(thermal.getNode("R").current_t-24.)<1e-6,
+          "TX preserves prescribed pressure and solves enthalpy");
+    for (auto e : vent.getGraph().edges())
+        check(std::abs(vent.getGraph()[e].flow_rate-.02)<1e-12,
+              "TX does not recompute prescribed flow");
+    HumidityNetwork h;
+    check(tryPrediction(vent,thermal,c,logs,TrialMode(selectedMode(vent,thermal,c)),
+                        nullptr,false,nullptr,&h), "fixed-flow TX reuse");
+    auto& ctx = h.humiditySolverContext();
+    auto& terms = h.termsBuffer();
+    h.buildTerms(static_cast<const ThermalNetwork&>(thermal).nodeStateView(),vent,terms);
+    const auto solved = core::humidity::solveHumidityImplicitStep(
+        thermal.getGraph(),terms,c.timestep,c.humiditySolverTolerance,ctx);
+    check(solved.converged && std::abs(ctx.xSolved[thermal.getKeyToVertex().at("R")]-.010)<1e-12,
+          "independent TX water balance");
+    const auto unsupported = edge("gap","OA","R",0.);
+    VentilationNetwork v2; ThermalNetwork t2;
+    v2.buildFromData({source,room},{supply,exhaust,unsupported},c,logs);
+    t2.buildFromData({source,room},{},{supply,exhaust,unsupported},c,logs);
+    t2.setMoistEnthalpyHumidityXn(history);
+    check(!predict(v2,t2,c,Method::CoupledNewton).accepted &&
+          v2.getNode("R").current_p == 7. &&
+          t2.getNode("R").current_t == 20.,
+          "pressure-off unscheduled pressure law rejects without state changes");
+}
+
 void moistDirect(SimulationConstants c) {
     c.humidityCalc = c.moistEnthalpyEnabled = c.moistureCouplingEnabled = true;
     c.temperatureRelaxation = c.humidityRelaxation = 1.;
@@ -1202,6 +1255,7 @@ int main() {
         ventilation::flow_curve::applySimulationTuning(c);
         if (mode == 0) {
             roomSweep(c);
+            fixedFlowMoistTX(c);
             moistDirect(c); moistWorkspaceReuse(c);
             moistWallReuse(c); moistDuctFan(c);
             for (const std::string kind : {"gap", "pressure_loss", "simple_opening"}) {

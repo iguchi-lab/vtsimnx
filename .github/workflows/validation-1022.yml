@@ -1,7 +1,7 @@
-name: Integrated direct direction and fixed Newton recovery full annual trace and strict audit 1022
+name: 1022 fixed-flow TX numerical feasibility
 on:
   push:
-    branches: [validation/1022-integrated-strict-matrix]
+    branches: [validation/1022-fixed-flow-tx]
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,9 +14,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Build isolated production candidate
+      - name: Build and test
         run: |
           set -euo pipefail
+          git rev-parse HEAD
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
           cmake --build engine/build-solver -j"$(nproc)"
@@ -37,13 +38,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {name: standard-4-sensible, grade: 4, transport: sensible, script: 1022_standard_compare.py, args: '--annual'}
-          - {name: standard-4-enthalpy, grade: 4, transport: enthalpy, script: 1022_standard_compare.py, args: '--annual'}
-          - {name: standard-6-sensible, grade: 6, transport: sensible, script: 1022_standard_compare.py, args: '--annual'}
-          - {name: standard-6-enthalpy, grade: 6, transport: enthalpy, script: 1022_standard_compare.py, args: '--annual'}
-          - {name: humidity-4-enthalpy, grade: 4, transport: enthalpy, script: 1022_retry_compare.py, args: ''}
-          - {name: humidity-6-enthalpy, grade: 6, transport: enthalpy, script: 1022_retry_compare.py, args: ''}
+        fixed: [0, 1]
+        method: [rh95, bf, coil_aoaf]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,40 +50,32 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52900473049
+          run-id: 52876924587
           name: sequential-probe
           path: binaries/release
       - uses: actions/download-artifact@v4
         with:
           name: sequential-probe
           path: binaries/probe
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50784201444
-          name: pinned-tokyo-weather
-          path: .
-      - name: Compare release and isolated production candidate
+      - name: Compare TX annual case and strict prohibition
         env:
           PYTHONPATH: .:engine
           OPENBLAS_NUM_THREADS: '1'
           OMP_NUM_THREADS: '1'
           MKL_NUM_THREADS: '1'
-          GRADE: ${{ matrix.grade }}
-          TRANSPORT: ${{ matrix.transport }}
+          FIXED: ${{ matrix.fixed }}
+          METHOD: ${{ matrix.method }}
         run: |
           set -euo pipefail
           python -m pip install ".[dev,engine]"
           chmod +x binaries/{release,probe}/vtsimnx_solver
           mkdir -p reports
           { git rev-parse HEAD; uname -a; lscpu; sha256sum binaries/{release,probe}/vtsimnx_solver; } > reports/environment.txt
-          printf "%s\n" "Baseline direct-temperature extension: ad7f77463faf26728415707370d624c73ad6cb39" > reports/candidate-sha.txt
-          git ls-files engine/solver | grep -E '\.(cpp|h|inc)$' | xargs wc -l > reports/source-lines.txt
-          python validation/${{ matrix.script }} ${{ matrix.args }} --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --reports reports --grade "$GRADE" --transport "$TRANSPORT"
+          python validation/1022_tx_compare.py --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --fixed "$FIXED" --method "$METHOD" --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: integrated-strict-${{ matrix.name }}
-          path: reports/
-          if-no-files-found: warn
-          retention-days: 30
+          name: tx-${{ matrix.fixed }}-${{ matrix.method }}
+          path: reports
+          if-no-files-found: error
+          retention-days: 7
