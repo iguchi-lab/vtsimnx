@@ -15,4 +15,6 @@ void checkReducedJacobian(VentilationNetwork& vent, ThermalNetwork& thermal,
 // Verify one-sided sensitivity of an exactly stagnant pressure-driven branch.
 void checkZeroFlowWaterJacobian(VentilationNetwork& vent, ThermalNetwork& thermal,
                                 const SimulationConstants& constants, std::string_view kind, double flow);
+// Storage-free trace-flow mixing uses the inflow balance despite a small pressure defect.
+void checkTraceFlowMixing(VentilationNetwork&, ThermalNetwork&, const SimulationConstants&);
 }

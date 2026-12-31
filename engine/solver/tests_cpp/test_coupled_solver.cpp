@@ -1077,6 +1077,31 @@ void zeroFlowWater(SimulationConstants c, const std::string& kind, bool isolated
     coupled_solver::test::checkZeroFlowWaterJacobian(vent,thermal,c,kind,inlet.current_vol);
 }
 
+void traceFlowMixing(SimulationConstants c) {
+    c.humidityCalc=c.moistEnthalpyEnabled=c.moistureCouplingEnabled=true;
+    c.temperatureRelaxation=c.humidityRelaxation=1.;
+    c.ventilationMassBalance=c.ventilationMoistDensity=false;
+    VertexProperties oa{}, mixer{}, sink{};
+    oa.key="OA"; oa.type="normal"; oa.current_t=20.; oa.current_x=.012;
+    mixer.key="M"; mixer.type="normal"; mixer.current_t=40.; mixer.current_x=.004;
+    mixer.calc_p=mixer.calc_t=mixer.calc_x=true;
+    sink=oa; sink.key="OUT";
+    auto in=edge("fixed_flow","OA","M",0.);
+    auto out=edge("fixed_flow","M","OUT",0.);
+    in.has_prescribed_vol=out.has_prescribed_vol=true;
+    in.current_vol=2e-9; out.current_vol=2.5e-9;
+    std::vector<VertexProperties> nodes{oa,mixer,sink};
+    VentilationNetwork vent; ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData(nodes,{in,out},c,logs);
+    thermal.buildFromData(nodes,{},{in,out},c,logs);
+    ThermalSolverLinearDirect::captureUnconstrainedTemperatureReference(thermal);
+    std::vector<double> history(thermal.getGraph().vertexCount());
+    for (auto v:thermal.getGraph().vertices()) history[v]=thermal.getGraph()[v].current_x;
+    thermal.setMoistEnthalpyHumidityXn(history);
+    coupled_solver::test::checkTraceFlowMixing(vent,thermal,c);
+}
+
 // The global pressure switch, not the node flag, determines TX unknowns.
 void fixedFlowMoistTX(SimulationConstants c) {
     c.pressureCalc = false;
@@ -1334,6 +1359,7 @@ int main() {
         ventilation::flow_curve::applySimulationTuning(c);
         if (mode == 0) {
             roomSweep(c);
+            traceFlowMixing(c);
             fixedFlowMoistTX(c);
             directCoolingWater(c);
             for (const std::string latent : {"bf","coil_aoaf"}) {

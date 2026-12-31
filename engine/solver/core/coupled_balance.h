@@ -71,9 +71,9 @@ struct ReducedHumidity {
     }
     // For a pressure-unknown row, adding/subtracting X_i times the
     // air balance leaves the converged water equation unchanged.
-    // Choose the inflow diagonal only if it is larger outside the
-    // pressure tolerance; never reduce the existing diagonal. Preserve
-    // the special zero-outflow massless mixing row even at tiny flow.
+    // Pure mixing rows always use their physical positive inflow, even
+    // at trace flow. For storage and source rows only select a larger
+    // diagonal beyond the pressure tolerance.
     void prepareMixingRows(const Graph& vg, const Graph& tg, const Assembly& plan) {
         mixing.assign(tg.vertexCount(),false);
         for (auto v : vg.vertices()) {
@@ -82,10 +82,12 @@ struct ReducedHumidity {
             if (terms.inflow[i].empty() || terms.boundaryMix.count(i)) continue;
             double incoming=0.;
             for (const auto& link : terms.inflow[i]) incoming+=link.second;
-            const bool inletOnly=terms.outSum[i]==0. &&
-                !(tg[i].effectiveMoistureCapacity()>0.) &&
+            const bool pureMixing=!(tg[i].effectiveMoistureCapacity()>0.) &&
                 terms.moistureLinks[i].empty() && !terms.genByVertex.count(i);
-            if (!inletOnly && incoming<=terms.outSum[i]+massTol) continue;
+            // A storage-free mixing row is exact in the inflow basis even
+            // with a small pressure defect. This also keeps trace-flow
+            // humidity bounded between its physical inlet values.
+            if (!pureMixing && incoming<=terms.outSum[i]+massTol) continue;
             mixing[i]=true;
             terms.outSum[i]=incoming;
         }

@@ -67,7 +67,8 @@ bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bo
     if (duct)
         return node.calc_p && node.in_node != node.set_node &&
                (!node.on || refresh || node.current_pre_temp == node.current_requested_pre_temp ||
-                (fixedFan && node.aircon_step.humidity_overcool_hold));
+                (fixedFan && (node.aircon_step.humidity_overcool_hold ||
+                    node.aircon_control_state == AirconControlState::CapacityLimited)));
     return !node.calc_p && aircon::capacity::directRoomUnit(node);
 }
 
@@ -107,7 +108,8 @@ bool fixedHumidityDuct(const ThermalNetwork& thermal) {
     if (aircons.size() != 1) return false;
     const auto& unit = thermal.getGraph()[aircons.front()];
     return aircon::airflow::isDuctCentralModel(unit) &&
-           unit.control_mode == AirconControlMode::HumidityPriority;
+           (unit.control_mode == AirconControlMode::HumidityPriority ||
+            unit.control_mode == AirconControlMode::TemperatureHumidity);
 }
 
 // The selected numerical path does not change the equipment's load basis.

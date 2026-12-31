@@ -361,8 +361,11 @@ void guardDirectCoolingDirection(const VertexProperties& unit, double roomT,
 // controlled room. AUTO direction has already been selected by this point.
 bool reverseTemperatureSensibleDuty(const ThermalNetwork& thermal, const VertexProperties& unit,
                               const FlowRateMap* flows) {
+    // Humidistat settings do not change the physical heating direction.
+    const bool heatingDuct=unit.current_mode==AirconRequestedMode::Heating &&
+        unit.in_node!=unit.set_node && aircon::airflow::isDuctCentralModel(unit);
     if (!flows || unit.current_mode == AirconRequestedMode::Off ||
-        (!aircon::airflow::remoteDuctTemperatureControl(unit) &&
+        (!heatingDuct && !aircon::airflow::remoteDuctTemperatureControl(unit) &&
          !aircon::capacity::directRoomUnit(unit))) return false;
     double inlet;
     return aircon::network_utils::tryGetTempFromThermalNetwork(thermal, unit.in_node, inlet) &&

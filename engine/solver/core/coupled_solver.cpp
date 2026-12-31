@@ -155,19 +155,21 @@ struct CoupledSystem {
 
     std::vector<HeatRow> heatRows;
     std::vector<int> outlets;
-    struct DirectCoolingLimit {
+    struct CoolingLimit {
         double rating, target;
+        int room;
+        bool reheat;
         MassTerms intake;
     };
     struct CoolingRow {
         int outlet, inlet;
-        std::optional<DirectCoolingLimit> limit;
+        std::optional<CoolingLimit> limit;
     };
     std::vector<CoolingRow> reducedCooling;
 
     // A single MCP row replaces the setpoint equation of each direct
     // coil. Every room balance and every water row remains unchanged.
-    void bindDirectCooling() {
+    void bindCoolingConstraints() {
         if (!water || !aircon::capacity::directCapacityEnabled()) return;
         // RH95 has a discontinuous dry/wet boundary at zero lift. Keep
         // the established fleet policy until that shared water law is
@@ -179,7 +181,9 @@ struct CoupledSystem {
         for (auto& row : reducedCooling) {
             const auto& ac=tg[vertexAtRow[row.outlet]];
             const auto rating=aircon::capacity::resolveMaxHeatCapacity(ac,OperationMode::Cooling);
-            if (!aircon::capacity::directRoomTemperatureControl(ac) ||
+            const bool reheat=aircon::humidity_control::simultaneous(ac) &&
+                aircon::airflow::isDuctCentralModel(ac);
+            if ((!aircon::capacity::directRoomTemperatureControl(ac) && !reheat) ||
                 !rating || !(*rating>.01) ||
                 !std::isfinite(ac.current_requested_pre_temp) ||
                 (ac.aircon_control_state!=AirconControlState::CapacityLimited &&
@@ -189,7 +193,7 @@ struct CoupledSystem {
             // one return-to-room branch. Duty uses inlet mass, not net mass.
             intake.erase(std::remove_if(intake.begin(),intake.end(),
                 [](const auto& term){ return term.second<0.; }),intake.end());
-            row.limit=DirectCoolingLimit{*rating-.01,ac.current_requested_pre_temp,std::move(intake)};
+            row.limit=CoolingLimit{*rating-.01,ac.current_requested_pre_temp,full.colIndices[row.outlet].front(),reheat,std::move(intake)};
         }
     }
     std::vector<std::pair<int,double>> unconstrainedRows;
@@ -214,8 +218,7 @@ struct CoupledSystem {
         const int coil = outlets.front();
         duct = selectDuct(vg,tg,plan,coil,refresh,humidity);
         if (!duct) return false;
-        // The variable fan has its own flow/speed equations. Only
-        // fixed-command trials need provisional zero-flow temperature rows.
+        // Only fixed-command trials need provisional zero-flow rows.
         unconstrainedRows.clear();
         // The control row has no wall columns, so reduction leaves it unchanged.
         if (refresh) walls.load[coil] = full.b[coil] = tg[vertexAtRow[coil]].current_requested_pre_temp;
@@ -732,7 +735,7 @@ struct CoupledSystem {
     // Min formulation: unmet room temperature >= 0, all available
     // capacity margins >= 0, and at least one vanishes. Scale K to W
     // for the common residual test; reserve a feasible-side floor.
-    void addDirectCoolingRow(std::size_t k, const Vec& y, Evaluation& ev, const Mat& dx) const {
+    void addCoolingConstraintRow(std::size_t k, const Vec& y, Evaluation& ev, const Mat& dx) const {
         const auto& [i,j,limit]=reducedCooling[k];
         if (!limit) return;
         const auto& cap=*limit;
@@ -744,8 +747,9 @@ struct CoupledSystem {
                                      to,ev.humidity[vertexAtRow[i]],m);
         constexpr double scale=100.;
         constexpr double reserve=2.*heatTol/scale;
-        const std::array<double,4> margins{scale*(ti-cap.target),cap.rating+h.residualW,
-            ac.model=="RAC" ? scale*(to-5.-reserve) : INFINITY,
+        const std::array<double,4> margins{scale*(y[np+cap.room]-cap.target),cap.rating+h.residualW,
+            (ac.model=="RAC" || (cap.reheat && ti>ac.min_coil_temperature))
+                ? scale*(to-(cap.reheat ? ac.min_coil_temperature : 5.)-reserve) : INFINITY,
             aircon::latent::usesPhysicalCoil(ac) ? scale*(loads.coilTemp-ac.min_coil_temperature-reserve) : INFINITY};
         const int active=static_cast<int>(std::min_element(margins.begin(),margins.end())-margins.begin());
         const int r=np+i;
@@ -753,7 +757,7 @@ struct CoupledSystem {
         ev.frozen.row(i).setZero();
         ev.jac.row(r).setZero();
         const auto heat=moistHeat();
-        if (active==0) ev.jac(r,np+j)=scale;
+        if (active==0) ev.jac(r,np+cap.room)=scale;
         else if (active==1) {
             ev.jac(r,np+j)=h.dSourceT;
             ev.jac(r,np+i)=h.dTargetT;
@@ -770,9 +774,9 @@ struct CoupledSystem {
         }
     }
 
-    void addDirectCoolingRows(const Vec& y, Evaluation& out, const Mat& dx) const {
+    void addCoolingConstraintRows(const Vec& y, Evaluation& out, const Mat& dx) const {
         for (std::size_t k=0;k<reducedCooling.size();++k)
-            addDirectCoolingRow(k,y,out,dx);
+            addCoolingConstraintRow(k,y,out,dx);
     }
 
     // Pressure, heat, moisture and equipment rows share dm/d(P,T,X,speed).
@@ -860,7 +864,7 @@ struct CoupledSystem {
         for (std::size_t k=0;k<plan.ventilationLinks.size();++k)
             addTransport(rows,k,y,out,dx);
         recoveryRows().addRecoveryRows(y,out,dx);
-        addDirectCoolingRows(y,out,sensitivity);
+        addCoolingConstraintRows(y,out,sensitivity);
         return evaluateDuctFan(y,out,dx);
     }
 
@@ -978,19 +982,20 @@ bool needsPressureSeed(const CoupledSystem& model, const Evaluation& ev) {
 // Restore pressure at fixed T,X before retrying the same coupled system.
 // Both initialization and recovery spend the remaining Newton budget.
 bool seedPressure(const CoupledSystem& model, Vec& y, const std::vector<double>& humidity,
-                  Result& result, int& iterations, int budget) {
+                  Result& result, int& iterations, int budget, bool partial=false) {
     const int limit=std::min(32,budget);
     Vec trial=y;
     const auto rows=model.pressureRows();
     auto p=rows.pressureSeed(trial,humidity,result);
+    const double initial=p.mass;
     while (std::isfinite(p.mass) && p.mass>massTol && iterations<limit) {
         const Vec d=newton::direction(p.jac,p.residual);
         if (!d.size() || !tryDirection(model,trial,p,d,
                 [&](const Vec& z) { return rows.pressureSeed(z,humidity,result); },
-                [&](const Evaluation& e,double scale) { return newton::sufficientDecrease(p.mass,e.mass,scale); })) return false;
+                [&](const Evaluation& e,double scale) { return newton::sufficientDecrease(p.mass,e.mass,scale); })) break;
         ++iterations;
     }
-    if (!(p.mass<=massTol)) return false;
+    if (!(p.mass<=massTol) && !(partial && p.mass<initial)) return false;
     y.swap(trial);
     return true;
 }
@@ -1160,6 +1165,26 @@ struct TrialCandidate {
     // Stage duty with the verified flow. A rejected trial never mutates equipment.
     std::vector<std::pair<Vertex,double>> duties{};
 
+    bool verifyReheat(const VertexProperties& ac, const aircon::latent::LatentProcessResult& loads,
+                      double inlet) {
+        const auto limit=aircon::capacity::resolveMaxHeatCapacity(ac,OperationMode::Cooling);
+        const double gross=aircon::latent::totalHeatCapacity(loads);
+        if (!limit || !std::isfinite(gross) || !std::isfinite(loads.reheatCapacity))
+            return reject("reheat_invalid_duty");
+        const bool active=loads.sensibleHeatCapacity>1. || loads.condensationRateKgPerS>0.;
+        // The simultaneous control model explicitly accounts for the
+        // heater even when the cooling coil is dry. This is not an
+        // unreported reverse duty: gross coil and reheat are separate.
+        const bool feasible=gross<=*limit && loads.reheatCapacity>=0. &&
+            (!active || inlet<=ac.min_coil_temperature || loads.coilTemp>=ac.min_coil_temperature);
+        if (feasible) return true;
+        // A balanced fixed-fan proposal can inform the existing controller,
+        // but the common final gate must never accept its infeasible duty.
+        if (!controlOnly || !aircon::airflow::isDuctCentralModel(ac)) return reject("reheat_capacity");
+        *controlOnly=true;
+        return true;
+    }
+
     bool verifyMoistAircon(int i, int room, const CoilFlow& flow) {
         const auto& ac = model.tg[model.vertexAtRow[i]];
         const int inlet=model.airconInlet(i,room);
@@ -1169,6 +1194,7 @@ struct TrialCandidate {
         const double xi = ev.humidityAt(model.tg,model.vertexAtRow[inlet]);
         const double xo = ev.humidityAt(model.tg,model.vertexAtRow[i]);
         std::optional<double> checkedSupplyX;
+        const bool reheat=ac.current_mode==AirconRequestedMode::Cooling && aircon::humidity_control::simultaneous(ac);
         if (ac.current_mode==AirconRequestedMode::Cooling) {
             const auto it=std::find_if(model.reducedCooling.begin(),model.reducedCooling.end(),
                                       [i](const auto& r){return r.outlet==i;});
@@ -1177,11 +1203,12 @@ struct TrialCandidate {
             if (model.moist.enabled) checkedSupplyX=loads.supplyX;
             if (std::abs(xo-loads.supplyX)>aircon::tol::kSupplyX ||
                 !aircon::latent::unsaturatedBeforeAndAfterSerialization(model.x[i],xo) ||
-                loads.reheatCapacity>0. || loads.humidityCapacityLimited ||
-                (aircon::latent::usesPhysicalCoil(ac) && loads.coilTemp<ac.min_coil_temperature))
+                (!reheat && (loads.reheatCapacity>0. || loads.humidityCapacityLimited ||
+                (aircon::latent::usesPhysicalCoil(ac) && loads.coilTemp<ac.min_coil_temperature))))
                 return reject("cooling_water");
+            if (reheat && !verifyReheat(ac,loads,model.x[inlet])) return false;
         } else if (std::abs(xi-xo)>aircon::tol::kSupplyX) return reject("heating_water");
-        if (!feasibleRacTrial(ac,model.x[inlet],xi,model.x[i],flow.equivalent,true,
+        if (!reheat && !feasibleRacTrial(ac,model.x[inlet],xi,model.x[i],flow.equivalent,true,
                               &result.rejection,controlOnly,checkedSupplyX)) return false;
         const auto heat = duct ? thermal_moist_air::signedSensibleHeatW : thermal_moist_air::signedProcessedHeatW;
         duties.emplace_back(model.vertexAtRow[i],heat(model.x[inlet],xi,model.x[i],xo,
@@ -1241,13 +1268,13 @@ struct TrialCandidate {
         for (const auto& [v,heat] : duties) tg[v].required_heat_w = heat;
     }
 
-    void commitDirectCooling(Graph& tg) const {
+    void commitCoolingConstraints(Graph& tg) const {
         for (const auto& [i,j,limit] : model.reducedCooling) {
             if (!limit) continue;
             auto& ac=tg[model.vertexAtRow[i]];
             const auto target=limit->target;
-            const bool limited=model.x[j]-target>aircon::tol::kSetpointK;
-            ac.current_pre_temp=limited ? model.x[j] : target;
+            const bool limited=model.x[limit->room]-target>aircon::tol::kSetpointK;
+            ac.current_pre_temp=limited ? model.x[limit->room] : target;
             ac.aircon_control_state=limited ? AirconControlState::CapacityLimited : AirconControlState::SetpointControlled;
         }
     }
@@ -1276,7 +1303,7 @@ struct TrialCandidate {
         for (std::size_t i = 0; i < model.x.size(); ++i)
             tg[model.vertexAtRow[i]].current_t = model.x[i];
         commitMoistAirconDuty(tg,ctx.topology.airconVertices);
-        commitDirectCooling(tg);
+        commitCoolingConstraints(tg);
         if (model.duct && model.duct->limited) {
             const int coil = model.outlets.front();
             auto& ac = tg[model.vertexAtRow[coil]];
@@ -1413,7 +1440,7 @@ static const char* prepareTrial(const TrialInputs& in, CoupledSystem& model,
             return "humidity_elimination_ineligible";
     }
     if (!model.build(in.thermal, result, coupled, in.profile)) return "model_build";
-    if (!in.solveDuct && coupled) model.bindDirectCooling();
+    if (!in.solveDuct && coupled) model.bindCoolingConstraints();
     if (in.profile) in.profile->enter(NewtonProfile::Iteration);
     if (in.solveDuct && (!coupled || !model.bindDuct(in.refresh, in.constants.humidityCalc)))
         return "duct_ineligible";
@@ -1459,11 +1486,17 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
     if (!valid(y, model.nt, inputs.solveDuct)) return reject("initial_state");
     ductTrial.warmStart();
     auto ev = model.evaluate(y,result);
-    int initialized=0;
-    if (needsPressureSeed(model, ev) && seedPressure(model, y, model.water->base, result, initialized, budget))
-        ev = model.evaluate(y, result);
-    for (int it=initialized; it<=budget; ++it) {
+    for (int it=0; it<=budget; ++it) {
         result.iterations = it;
+        if (needsPressureSeed(model,ev) && it<budget) {
+            int used=0;
+            if (seedPressure(model,y,model.water->base,result,used,budget-it,true)) {
+                it+=used;
+                result.iterations=it;
+                ev=model.evaluate(y,result);
+                if (needsPressureSeed(model,ev) && used>0) { --it; continue; }
+            }
+        }
         result.massResidual = ev.mass;
         result.heatResidual = ev.heat;
         if (ev.assemblyFailure) return reject(ev.assemblyFailure);
@@ -1511,12 +1544,14 @@ static Result solveWithHumidityPolicy(const TrialInputs& inputs) {
     // depends on the return humidity even with sensible heat transport.
     const auto& units = inputs.thermal.nodeGroups().aircons;
     const auto& graph = inputs.thermal.getGraph();
-    const bool directCooling = std::any_of(units.begin(),units.end(),[&](auto v) {
+    const bool coolingNeedsWater = std::any_of(units.begin(),units.end(),[&](auto v) {
         const auto& ac=graph[v];
-        return ac.on && ac.current_mode==AirconRequestedMode::Cooling && aircon::capacity::directRoomUnit(ac);
+        return ac.on && ac.current_mode==AirconRequestedMode::Cooling &&
+            (aircon::capacity::directRoomUnit(ac) ||
+             (aircon::airflow::isDuctCentralModel(ac) && aircon::humidity_control::simultaneous(ac)));
     });
     const bool coupledWater = c.needsCoupledHumidity() || !c.pressureCalc ||
-        (directCooling && inputs.humidity && inputs.method == Method::CoupledNewton && !inputs.solveDuct &&
+        (coolingNeedsWater && inputs.humidity && inputs.method == Method::CoupledNewton && !inputs.solveDuct &&
          supportsWaterElimination(c) && eligibleMoistState(inputs.thermal));
     return solveTrial(inputs, coupledWater, maxIterations);
 }

@@ -24,6 +24,9 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
         ac.current_mode == AirconRequestedMode::Off) return reject("rac_invalid_state");
     const auto mode = resolveOperationModeForRuntime(ac.current_mode,inlet,outlet);
     const bool heating = mode == OperationMode::Heating;
+    const bool externalDuct=controlOnly && ac.in_node != ac.set_node &&
+        aircon::airflow::isDuctCentralModel(ac) &&
+        ac.control_mode==AirconControlMode::TemperatureHumidity;
     // Keep #286 as a separate numerical guard, not an equipment rating.
     if ((heating && outlet>60.) || (!heating && outlet<5.)) {
         // At an existing duct fan command, the room-setpoint trial can
@@ -31,7 +34,7 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
         // Pass its balanced duty to the owning outer fan controller only.
         // The common acceptance gate refuses controlOnly; RAC retains the
         // original guard even when provisional results are requested.
-        if (!controlOnly || !aircon::airflow::remoteDuctTemperatureControl(ac))
+        if (!externalDuct && (!controlOnly || !aircon::airflow::remoteDuctTemperatureControl(ac)))
             return reject("rac_temperature_guard");
         *controlOnly = true;
     }
@@ -64,8 +67,8 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
         // Humidity-priority direct equipment has no dedicated temperature-
         // priority coil constraint. Its existing outer controller owns the
         // bounded setpoint; only that controller may use the over-limit demand.
-        if (!controlOnly || !aircon::capacity::directRoomUnit(ac) ||
-            aircon::capacity::directRoomTemperatureControl(ac)) return reject("rac_capacity");
+        if (!externalDuct && (!controlOnly || !aircon::capacity::directRoomUnit(ac) ||
+            aircon::capacity::directRoomTemperatureControl(ac))) return reject("rac_capacity");
         *controlOnly = true;
     }
     return true;
