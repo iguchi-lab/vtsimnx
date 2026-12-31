@@ -1364,11 +1364,16 @@ static Result solveWithHumidityPolicy(const TrialInputs& inputs) {
         return rejected;
     }
     ventilation::flow_curve::applySimulationTuning(c);
-    // Choose the equation set once. Cooling duty depends on return X
-    // even in sensible heat transport; an eligible direct unit therefore
-    // uses the same reduced water rows instead of first trying frozen X.
+    // Choose once, for a running direct cooling coil whose total duty
+    // depends on the return humidity even with sensible heat transport.
+    const auto& units = inputs.thermal.nodeGroups().aircons;
+    const auto& graph = inputs.thermal.getGraph();
+    const bool directCooling = std::any_of(units.begin(),units.end(),[&](auto v) {
+        const auto& ac=graph[v];
+        return ac.on && ac.current_mode==AirconRequestedMode::Cooling && aircon::capacity::directRoomUnit(ac);
+    });
     const bool coupledWater = c.needsCoupledHumidity() ||
-        (inputs.method == Method::CoupledNewton && !inputs.solveDuct &&
+        (directCooling && inputs.humidity && inputs.method == Method::CoupledNewton && !inputs.solveDuct &&
          supportsWaterElimination(c) && eligibleMoistState(inputs.thermal));
     return solveTrial(inputs, coupledWater, maxIterations);
 }
