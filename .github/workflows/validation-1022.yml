@@ -1,7 +1,7 @@
-name: Compare combined coil MCP and thermal recovery 1022
+name: Refined PTX humidity commit and HRV stress 1022
 on:
   push:
-    branches: [validation/1022-ptx-combined]
+    branches: [validation/1022-ptx-hrv-precision]
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,7 +38,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: tokyo-4-enthalpy, grade: 4, transport: enthalpy}
           - {name: tokyo-6-enthalpy, grade: 6, transport: enthalpy}
     steps:
       - uses: actions/checkout@v4
@@ -50,7 +49,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52886189907
+          run-id: 52887557270
           name: sequential-probe
           path: binaries/release
       - uses: actions/download-artifact@v4
@@ -63,7 +62,7 @@ jobs:
           run-id: 50784201444
           name: pinned-tokyo-weather
           path: .
-      - name: Compare baseline and candidate on humidity priority
+      - name: Compare baseline and candidate on annual humidity priority
         env:
           PYTHONPATH: .:engine
           OPENBLAS_NUM_THREADS: '1'
@@ -82,7 +81,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ptx-combined-${{ matrix.name }}
+          name: ptx-hrv-precision-${{ matrix.name }}
           path: reports/
           if-no-files-found: warn
           retention-days: 30

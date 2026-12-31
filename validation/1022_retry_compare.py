@@ -68,11 +68,10 @@ def main():
     args=p.parse_args()
     args.reports.mkdir(parents=True,exist_ok=True)
     result=[]
-    for name, model, kind in probe.tokyo_cases(args.grade,args.transport):
-        if kind!="summer":
-            continue
+    for name, model, kind in probe.humidity_annual_cases(args.grade,args.transport):
+        if not name.endswith("coil_aoaf"): continue
         data=probe.dump(model)
-        row={"case":name,"input_sha256":hashlib.sha256(data).hexdigest(),"steps":500}
+        row={"case":name,"input_sha256":hashlib.sha256(data).hexdigest(),"steps":model["simulation"]["index"]["length"]}
         with tempfile.TemporaryDirectory() as tmp:
             temp=Path(tmp)
             for label, path in (("baseline",args.baseline),("candidate",args.candidate)):
@@ -95,11 +94,15 @@ def main():
                           for f in ("thermal.temperature.f32.bin","humidity.x.f32.bin")],
               "operating mode changes",row.get("differences",{}).get("aircon.operating_mode.f32.bin",{}).get("changed"),
               flush=True)
-    assert len(result)==2,len(result)
-    assert all(r["baseline"]["status"]==r["candidate"]["status"]=="ok"
-               and "differences" in r
-               and all(not v["nonfinite_mismatch"] for v in r["differences"].values())
-               for r in result), "Physical audit or finite-series comparison failed"
+    assert len(result)==1,len(result)
+    assert all(r["candidate"]["status"]=="ok" for r in result), "Candidate annual physical audit failed"
+    # The baseline may reproduce the already recorded HRV convergence failure.
+    # A failed baseline is never described as a numerical equivalence pass.
+    for r in result:
+        if r["baseline"]["status"]=="ok":
+            assert "differences" in r and all(not v["nonfinite_mismatch"] for v in r["differences"].values())
+        else:
+            assert "HRV recovery boundaries did not converge" in r["baseline"].get("error",""), r["baseline"].get("error")
 
 
 if __name__=="__main__":

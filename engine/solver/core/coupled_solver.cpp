@@ -1320,8 +1320,14 @@ struct TrialCandidate {
             thermal.syncFlowRatesFromVentilationNetwork(vent);
             for (std::size_t k=0;k<model.reducedCooling.size();++k) {
                 const auto& ac=model.tg[model.vertexAtRow[model.reducedCooling[k].outlet]];
+                // A fully solved PTX coil is a boundary for the subsequent
+                // water solve. Do not keep an older value within the usual
+                // equipment deadband when a refined water boundary is needed.
+                const double boundaryTol=constants.couplingHumidityTolerance;
+                const double supplyTol=boundaryTol>0. && boundaryTol<aircon::tol::kSupplyX
+                    ? std::numeric_limits<double>::epsilon() : aircon::tol::kSupplyX;
                 aircon::latent::applySupplyHumidityToAirconNode(
-                    thermal,ac.key,ev.reducedCoolingLoads[k],aircon::tol::kSupplyX,1.);
+                    thermal,ac.key,ev.reducedCoolingLoads[k],supplyTol,1.);
             }
             if (result.ductCoolingLimited && !model.water && !constants.moistureCouplingEnabled) {
                 // Feed the solved boundary into the upcoming moisture

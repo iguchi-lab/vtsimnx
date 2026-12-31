@@ -79,6 +79,79 @@ def tokyo_cases(grade, transport):
             yield f"{op}-{grade}-{transport}-{system}-{method}", model, op
 
 
+def humidity_annual_cases(grade, transport):
+    """Seasonal prescribed operation on the actual pinned annual weather."""
+    verify_weather()
+    weather=tokyo.tokyo_annual.weather()
+    for method in ("bf","coil_aoaf"):
+        model=tokyo.prepare(weather,"05p",grade,1)
+        sim=model["simulation"]
+        sim.setdefault("coupling",{})["moist_enthalpy_enabled"]=transport=="enthalpy"
+        sim.setdefault("log",{})["verbosity"]=0
+        unit,=(u for u in model["nodes"] if u["type"]=="aircon")
+        unit.update(control_mode="humidity_priority",pre_rh=[60.]*sim["index"]["length"],max_overcooling=2.)
+        unit["ac_spec"]["latent_method"]=method
+        if method=="coil_aoaf":
+            unit["ac_spec"]["Ao"]=2.
+        yield f"humidity-year-{grade}-{transport}-{method}",model,"humidity-year"
+
+
+def surface_audit(unit, mass, tin, tout, xin, active):
+    """Independent f32 surface reconstruction, not an engine tolerance change."""
+    from vtsimnx.archenv.archenv import humidity_ratio_from_rh
+    spec=unit["ac_spec"]
+    active=active & (mass>0) & (tin>tout)
+    m,ti,to,xi=mass[active],tin[active],tout[active],xin[active]
+    flow=m/1.2
+    if spec["latent_method"]=="bf":
+        bf=np.clip(spec.get("bf",spec.get("BF",spec.get("bypass_factor",.1))),0,.99)
+        ref=spec.get("bf_reference_flow_rate") or spec.get("V_inner",{}).get("cooling",{}).get("rtd")
+        if ref and spec.get("bf_flow_correction",True) and bf>0.:
+            bf=np.exp(np.log(bf)*ref/flow)
+        tc=ti-(ti-to)/np.maximum(1-bf,1e-12)
+    else:
+        kx=np.maximum(0.,.037*np.log(flow/spec.get("Af",.133))+.0637)
+        xs=.5*(xi+np.minimum(xi,humidity_ratio_from_rh(np.maximum(-80.,to),100.)))
+        alpha=kx*(1006+1846*xs)
+        tc=np.where(alpha>0,.5*(ti+to)-m*1006*(ti-to)/(alpha*spec.get("Ao",4.84)),to)
+    lower=unit.get("min_coil_temperature",5.)
+    return {"active_surface_h":int(active.sum()),"min_surface_C":float(tc.min()) if len(tc) else None,
+            "below_surface_floor_0p001K":int((tc<lower-.001).sum()),
+            "at_surface_floor_0p001K":int((abs(tc-lower)<=.001).sum())}
+
+
+def audit_humidity_year(model, output, root, schema):
+    n=model["simulation"]["index"]["length"]
+    start=model["simulation"]["warmup"]["steps"]
+    unit,=(u for u in model["nodes"] if u["type"]=="aircon")
+    key=unit["key"]
+    col=lambda field,k=key:series(root,schema,field,n,k)
+    op=col("aircon.operating_mode").astype(int)
+    actual=dict(model,nodes=[dict(u,mode=op.tolist()) if u["key"]==key else u for u in model["nodes"]])
+    a=tokyo.audit(actual,output)
+    over=sum(e[k]["above_rating_plus_1mW_h"] for e in a["hvac"]["equipment"].values() for k in ("heating","cooling"))
+    off=max(e["off_max_W"] for e in a["hvac"]["equipment"].values())
+    edge,=[e for e in schema["vent_mass_flow_rate"]["keys"] if e.endswith("->"+key)]
+    inlet=edge.split("->")[0]
+    mass=abs(col("vent.mass_flow_rate",edge))[start:]
+    tin,tout,xin=col("thermal.temperature",inlet)[start:],col("thermal.temperature")[start:],col("humidity.x",inlet)[start:]
+    cool=op[start:]==2
+    roomT=col("thermal.temperature",unit["set_node"])[start:]
+    floor=np.asarray(unit["pre_temp"])[start:]-unit["max_overcooling"]
+    floor_fail=int((cool & (roomT<floor-.001)).sum())
+    reverse=int((cool & (tout-tin>1e-4+2*np.spacing(np.float32(np.max(abs(tout)))))).sum())
+    reheat=float(col("aircon.reheat")[start:].max(initial=0))
+    surface=surface_audit(unit,mass,tin,tout,xin,cool)
+    passed=(a["coil_W"]<=.1 and not(over or off or a["supersat"] or a["air_excess"] or floor_fail or reverse or reheat or surface["below_surface_floor_0p001K"])
+            and all(v<=lim for v,lim in zip(a["balances"],(.01,1e-8,1e-6))))
+    return {"balances":a["balances"],"coil_W":a["coil_W"],"over":over,"off_W":off,
+            "supersat":a["supersat"],"air_excess":a["air_excess"],"room_floor_fail":floor_fail,
+            "reverse":reverse,"reheat_W":reheat,"energy_kWh":sum(e["power_kWh"] for e in a["hvac"]["equipment"].values()),
+            "cooling_h":int(cool.sum()),"heating_h":int((op[start:]==1).sum()),
+            "humidity_unmet_h":int((cool & (col("aircon.room_rh")[start:]>60.1)).sum()),
+            "temperature_unmet_h":a["unmet"],**surface,"passed":passed}
+
+
 def synthetic_cases(name):
     house = annual.ac4 if name == "ac4" else annual.duct
     for fixed, moist in itertools.product((False, True), repeat=2):
@@ -99,6 +172,8 @@ def series(root, schema, field, n, key):
 
 def audit_success(model, output, meta, kind, root, schema):
     n = model["simulation"]["index"]["length"]
+    if kind == "humidity-year":
+        return audit_humidity_year(model,output,root,schema)
     if kind == "synthetic":
         result = annual.check(model, output)
         return {"balances": result[:3], "coil_W": result[3], "passed": True}
