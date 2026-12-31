@@ -1,37 +1,13 @@
-name: Compare coil-floor MCP and humidity retry 1022
+name: Annual humidity-priority fixed-fan PTX 1022
 on:
   push:
-    branches: [validation/1022-ptx-coil-floor-retry]
+    branches: [validation/1022-ptx-humidity-year]
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Build probe
-        run: |
-          set -euo pipefail
-          bash engine/scripts/install_solver_apt_deps.sh
-          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
-          cmake --build engine/build-solver --target vtsimnx_solver vtsimnx_solver_cpp_test_aircon_latent -j"$(nproc)"
-          ctest --test-dir engine/build-solver --output-on-failure -R aircon_latent
-          mkdir -p binaries/probe
-          cp engine/build/vtsimnx_solver binaries/probe/
-          sha256sum binaries/probe/vtsimnx_solver
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sequential-probe
-          path: binaries/probe/vtsimnx_solver
-          if-no-files-found: error
-          retention-days: 3
   compare:
-    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -50,11 +26,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52881781986
+          run-id: 52876924587
           name: sequential-probe
           path: binaries/release
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: 52882976164
           name: sequential-probe
           path: binaries/probe
       - uses: actions/download-artifact@v4
@@ -63,7 +41,7 @@ jobs:
           run-id: 50784201444
           name: pinned-tokyo-weather
           path: .
-      - name: Compare baseline and candidate on humidity priority
+      - name: Compare baseline and candidate on annual humidity priority
         env:
           PYTHONPATH: .:engine
           OPENBLAS_NUM_THREADS: '1'
@@ -82,7 +60,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ptx-coil-floor-retry-${{ matrix.name }}
+          name: ptx-humidity-year-${{ matrix.name }}
           path: reports/
           if-no-files-found: warn
           retention-days: 30

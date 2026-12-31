@@ -68,11 +68,9 @@ def main():
     args=p.parse_args()
     args.reports.mkdir(parents=True,exist_ok=True)
     result=[]
-    for name, model, kind in probe.tokyo_cases(args.grade,args.transport):
-        if kind!="summer":
-            continue
+    for name, model, kind in probe.humidity_annual_cases(args.grade,args.transport):
         data=probe.dump(model)
-        row={"case":name,"input_sha256":hashlib.sha256(data).hexdigest(),"steps":500}
+        row={"case":name,"input_sha256":hashlib.sha256(data).hexdigest(),"steps":model["simulation"]["index"]["length"]}
         with tempfile.TemporaryDirectory() as tmp:
             temp=Path(tmp)
             for label, path in (("baseline",args.baseline),("candidate",args.candidate)):
