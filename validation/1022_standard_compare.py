@@ -109,11 +109,12 @@ def main():
     p.add_argument("--transport",required=True)
     p.add_argument("--reports",type=Path,required=True)
     p.add_argument("--annual",action="store_true")
+    p.add_argument("--case")
     args=p.parse_args()
     args.reports.mkdir(parents=True,exist_ok=True)
     result=[]
     for name, model, kind in probe.tokyo_cases(args.grade,args.transport):
-        if (kind=="summer")==args.annual:
+        if (kind=="summer")==args.annual or (args.case and name!=args.case):
             continue
         data=probe.dump(model)
         row={"case":name,"input_sha256":hashlib.sha256(data).hexdigest(),"steps":model["simulation"]["index"]["length"]}
@@ -154,7 +155,7 @@ def main():
                           for f in ("thermal.temperature.f32.bin","humidity.x.f32.bin")],
               "operating mode changes",row.get("differences",{}).get("aircon.operating_mode.f32.bin",{}).get("changed"),
               flush=True)
-    assert len(result)==(8 if args.annual else 2),len(result)
+    assert len(result)==(1 if args.case else (8 if args.annual else 2)),len(result)
     assert all(r["baseline"]["status"]==r["candidate"]["status"]=="ok"
                and "differences" in r
                and all(not v["nonfinite_mismatch"] for v in r["differences"].values())

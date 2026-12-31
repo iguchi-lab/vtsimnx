@@ -764,10 +764,13 @@ struct CoupledSystem {
     bool fixedCoilEligible(std::size_t k) const {
         const auto& ac=tg[vertexAtRow[reducedCooling[k].outlet]];
         const bool physical=aircon::latent::usesPhysicalCoil(ac);
-        if (!pressureEnabled && aircon::capacity::directRoomUnit(ac))
-            return ac.control_mode==AirconControlMode::HumidityPriority ||
+        // A direct unit's recirculation is prescribed even if the rest
+        // of the network solves pressure. Its coil duty uses enthalpy in
+        // both room-energy formulations. Test the sensible PTX retry only.
+        if (aircon::capacity::directRoomUnit(ac) && (!pressureEnabled || !moist.enabled))
+            return (!pressureEnabled && ac.control_mode==AirconControlMode::HumidityPriority) ||
                    (physical && ac.control_mode==AirconControlMode::TemperaturePriority);
-        if (!physical) return false;
+        if (!physical || !moist.enabled) return false;
         return outlets.size()==1 && reducedCooling.size()==1 &&
             ac.control_mode==AirconControlMode::HumidityPriority &&
             aircon::airflow::isDuctCentralModel(ac);
@@ -841,7 +844,7 @@ struct CoupledSystem {
     }
 
     bool applyFixedCoilLimits(const Vec& y, Evaluation& out, const Mat* dx) const {
-        if (!water || !moist.enabled || duct) return true;
+        if (!water || duct) return true;
         if (out.reducedCoolingLoads.size()!=reducedCooling.size()) return false;
         for (std::size_t k=0; k<reducedCooling.size(); ++k)
             if (fixedCoilEligible(k) && !applyFixedCoilLimit(k,y,out,dx)) return false;
