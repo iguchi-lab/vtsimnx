@@ -1,7 +1,7 @@
-name: 1022 fixed-flow TX capacity boundary retry
+name: 1022 fixed-flow TX common multi-coil constraints
 on:
   push:
-    branches: [validation/1022-tx-capacity-recheck]
+    branches: [validation/1022-tx-multi-coil-mcp]
   workflow_dispatch:
 permissions:
   contents: read

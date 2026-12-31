@@ -27,7 +27,7 @@ struct Evaluation {
     double coilHeat = 0.;
     bool coolingFeasible = true;
     enum class FixedLimit { None, Surface, Capacity };
-    FixedLimit fixedLimit = FixedLimit::None;
+    std::vector<FixedLimit> fixedLimits; // Indexed by reduced cooling row; allocated only when active.
     bool fixedLimitFeasible = true;
     aircon::latent::LatentProcessResult coolingLoads{};
     std::vector<double> humidity; // local, never committed during line search
