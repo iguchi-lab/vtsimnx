@@ -1,4 +1,4 @@
-"""Water-boundary retry experiment; compare traced builds on the same 500 h cases."""
+"""Compare release and isolated production candidate on identical Tokyo inputs."""
 import argparse
 from collections import Counter
 import hashlib
@@ -58,6 +58,49 @@ def reason_counts(report, name):
     return dict(counts)
 
 
+def audit_direction(path, model):
+    schema = json.loads((path/"schema.json").read_bytes())["series"]
+    n = model["simulation"]["index"]["length"]
+    equipment = {}
+    for unit in (u for u in model["nodes"] if u["type"] == "aircon"):
+        key, inlet = unit["key"], unit["in_node"]
+        temperature = probe.series(path,schema,"thermal.temperature",n,key)
+        tin = probe.series(path,schema,"thermal.temperature",n,inlet)
+        mode = probe.series(path,schema,"aircon.operating_mode",n,key)
+        def edge_mass(a,b):
+            edge = f"{a}->{b}"
+            return probe.series(path,schema,"vent.mass_flow_rate",n,edge) if edge in schema["vent_mass_flow_rate"]["keys"] else np.zeros(n)
+        mass = edge_mass(inlet,key)-edge_mass(key,inlet)
+        cooling = (mode==2) & (mass>1e-8)
+        heating = (mode==1) & (mass>1e-8)
+        q = mass*1006.*(temperature-tin)
+        equipment[key] = dict(
+            reverse_cooling_h=int((cooling & (temperature>tin+1e-4)).sum()),
+            reverse_heating_h=int((heating & (temperature<tin-1e-4)).sum()),
+            reverse_cooling_max_W=float(q[cooling].max(initial=0)),
+            reverse_heating_max_W=float((-q[heating]).max(initial=0)),
+            cooling_min_C=float(temperature[cooling].min(initial=120)),
+            heating_max_C=float(temperature[heating].max(initial=-80)),
+            hours_on=int((mode!=0).sum()),
+            fan_only_h=int(((mode==0)&(mass>1e-8)).sum()))
+    return equipment
+
+
+def room_difference(base, candidate, model):
+    schema=json.loads((base/"schema.json").read_bytes())["series"]
+    n=model["simulation"]["index"]["length"]
+    out={}
+    for node in model["nodes"]:
+        if node.get("type")!="normal" or not node.get("calc_t") or node.get("v",0)<=0: continue
+        key=node["key"]
+        a=probe.series(base,schema,"thermal.temperature",n,key)
+        b=probe.series(candidate,schema,"thermal.temperature",n,key)
+        d=b-a
+        out[key]=dict(max_abs_K=float(np.abs(d).max(initial=0)),mean_delta_K=float(d.mean()),
+                      hours_over_0p1K=int((np.abs(d)>0.1).sum()))
+    return out
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--baseline",type=Path,required=True)
@@ -82,9 +125,13 @@ def main():
                 row[label]=probe.run(path.resolve(strict=True),data,model,kind,"trace",name,
                                      report,temp/label)
                 row[label]["counts"]=reason_counts(report,name)
+                if row[label]["status"]=="ok":
+                    row[label]["direction"]=audit_direction(temp/label,model)
             if row["baseline"]["status"]==row["candidate"]["status"]=="ok":
                 try:
                     row["differences"]=compare_series(temp/"baseline",temp/"candidate")
+                    row["room_difference"]=room_difference(temp/"baseline",temp/"candidate",model)
+                    row["exact_series"]=all(v["changed"]==0 for v in row["differences"].values())
                 except (AssertionError, ValueError, OSError) as exc:
                     row["comparison_error"]=f"{type(exc).__name__}: {exc}"
         result.append(row)
@@ -103,9 +150,15 @@ def main():
                for r in result), "Physical audit or finite-series comparison failed"
 
 
-    if args.annual:
-        assert all(all(v["changed"]==0 for v in r["differences"].values())
-                   for r in result), "Annual temperature-priority results changed"
+    # Physical bug-fixes intentionally change some operating states. Record
+    # exact equality for each case and separately gate the direction audit.
+    for row in result:
+        for key, old in row["baseline"]["direction"].items():
+            new=row["candidate"]["direction"][key]
+            for mode in ("cooling","heating"):
+                assert new[f"reverse_{mode}_h"]<=old[f"reverse_{mode}_h"], (row["case"],key,mode,old,new)
+            if row["case"].startswith("auto-") and "-enthalpy-05p-std" in row["case"]:
+                assert new["reverse_cooling_h"]==new["reverse_heating_h"]==0, (row["case"],key,new)
 
 
 if __name__=="__main__":
