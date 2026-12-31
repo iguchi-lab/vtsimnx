@@ -1,7 +1,7 @@
-name: Probe legacy sequential entry 1022
+name: Diagnose cooling water rejection 1022
 on:
   push:
-    branches: [validation/1022-no-sequential]
+    branches: [validation/1022-coil-diagnostics]
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,12 +37,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: tokyo-4-sensible, grade: 4, transport: sensible}
           - {name: tokyo-4-enthalpy, grade: 4, transport: enthalpy}
-          - {name: tokyo-6-sensible, grade: 6, transport: sensible}
           - {name: tokyo-6-enthalpy, grade: 6, transport: enthalpy}
-          - {name: synthetic-ac4, house: ac4}
-          - {name: synthetic-duct, house: duct}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,21 +49,20 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52876002443
-          name: solver-release
+          run-id: 52876924587
+          name: sequential-probe
           path: binaries/release
       - uses: actions/download-artifact@v4
         with:
           name: sequential-probe
           path: binaries/probe
       - uses: actions/download-artifact@v4
-        if: matrix.house == ''
         with:
           github-token: ${{ github.token }}
           run-id: 50784201444
           name: pinned-tokyo-weather
           path: .
-      - name: Compare release, trace and strict
+      - name: Compare baseline and candidate on humidity priority
         env:
           PYTHONPATH: .:engine
           OPENBLAS_NUM_THREADS: '1'
@@ -75,7 +70,6 @@ jobs:
           MKL_NUM_THREADS: '1'
           GRADE: ${{ matrix.grade }}
           TRANSPORT: ${{ matrix.transport }}
-          HOUSE: ${{ matrix.house }}
         run: |
           set -euo pipefail
           python -m pip install ".[dev,engine]"
@@ -83,17 +77,11 @@ jobs:
           mkdir -p reports
           { git rev-parse HEAD; uname -a; lscpu; sha256sum binaries/{release,probe}/vtsimnx_solver; } > reports/environment.txt
           git ls-files engine/solver | grep -E '\.(cpp|h|inc)$' | xargs wc -l > reports/source-lines.txt
-          flags=()
-          if [[ -n "$HOUSE" ]]; then
-            flags+=(--house "$HOUSE")
-          else
-            flags+=(--grade "$GRADE" --transport "$TRANSPORT")
-          fi
-          python validation/1022_probe.py --release binaries/release/vtsimnx_solver --probe binaries/probe/vtsimnx_solver --reports reports "${flags[@]}"
+          python validation/1022_retry_compare.py --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --reports reports --grade "$GRADE" --transport "$TRANSPORT"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: sequential-results-${{ matrix.name }}
+          name: coil-diagnostics-results-${{ matrix.name }}
           path: reports/
           if-no-files-found: warn
           retention-days: 30

@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import tempfile
 import time
 
@@ -147,7 +148,7 @@ def audit_success(model, output, meta, kind, root, schema):
             "reheat_W":reheat,"reverse":reverse,"energy_kWh":float(col("aircon.power").sum()/1000),"passed":passed}
 
 
-def run(exe, data, model, kind, mode, name, reports):
+def run(exe, data, model, kind, mode, name, reports, save_series=None):
     env = {k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
     if mode != "release":
         env["VTSIMNX_PROBE_SEQUENTIAL"] = mode
@@ -188,6 +189,10 @@ def run(exe, data, model, kind, mode, name, reports):
             assert len(row["series"]) == 29, len(row["series"])
             row["audit"] = audit_success(model,output,meta,kind,artifacts,schema)
             row["status"] = "ok" if row["audit"]["passed"] else "audit_failed"
+            if save_series is not None:
+                save_series.mkdir()
+                for path in (*artifacts.glob("*.f32.bin"), artifacts/"schema.json"):
+                    shutil.copyfile(path,save_series/path.name)
         except Exception as e:
             row.update(status="probe_error",error=f"{type(e).__name__}: {e}")
         return row

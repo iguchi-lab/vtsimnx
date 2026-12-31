@@ -457,7 +457,7 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
         const char* flag = std::getenv("VTSIMNX_PROBE_SEQUENTIAL");
         if (flag && (std::string_view(flag) == "trace" || std::string_view(flag) == "strict")) {
             const auto* policy = coupled_solver::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants);
-            std::cerr << "SEQ_PROBE\t" << loopMeta
+            std::cerr << "SEQ_PROBE\tstep=" << (ctx.simulationTimestepIndex + 1) << "," << loopMeta
                       << '\t' << (mode.name.empty() ? "-" : mode.name)
                       << '\t' << (policy ? policy : "-")
                       << '\t' << (probeBoundary.empty() ? "-" : probeBoundary)
