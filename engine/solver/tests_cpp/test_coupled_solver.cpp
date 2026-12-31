@@ -582,6 +582,30 @@ void hvac(SimulationConstants c) {
     check(feasibleRacTrial(ac,27,.018,15,.1,false) &&
           !feasibleRacTrial(ac,27,.018,15,.1,true) &&
           !feasibleRacTrial(ac,27,.008,4,.01,false),"latent cooling and safety limits");
+    // A duct setpoint at an insufficient fan command is an outer-control
+    // candidate only. Neither a standalone prediction nor a RAC may
+    // accept a trial beyond the numerical outlet guard.
+    auto duct=ac;
+    duct.model="DUCT_CENTRAL";
+    duct.in_node="RA";
+    duct.set_node="R";
+    duct.control_mode=AirconControlMode::TemperaturePriority;
+    for (bool heating : {false,true}) {
+        duct.current_mode=heating ? AirconRequestedMode::Heating : AirconRequestedMode::Cooling;
+        ac.current_mode=duct.current_mode;
+        const double outlet=heating ? 61. : 4.;
+        controlOnly=false;
+        check(!feasibleRacTrial(duct,20.,.003,outlet,.01,true,&reason) &&
+              std::string(reason)=="rac_temperature_guard","standalone duct retains guard");
+        check(feasibleRacTrial(duct,20.,.003,outlet,.01,true,&reason,&controlOnly,.003) &&
+              controlOnly,"balanced duct guard candidate is controller-only");
+        controlOnly=false;
+        check(!feasibleRacTrial(ac,20.,.003,outlet,.01,true,&reason,&controlOnly,.003) &&
+              !controlOnly,"RAC guard is unchanged with outer control");
+        controlOnly=false;
+        check(!feasibleRacTrial(duct,20.,.003,outlet,1.,true,&reason,&controlOnly,.003) &&
+              std::string(reason)=="rac_capacity","provisional duct still checks rating");
+    }
     ac.current_mode=AirconRequestedMode::Heating;
     // A failed direct trial must leave the physical state for the fallback solver intact.
     auto snapshot = [&]() {
