@@ -30,7 +30,7 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
     return hasHumidity ? TrialMode::hvacName : nullptr;
 }
 
-bool validMoistControlState(const VertexProperties& node, bool refresh, bool fixedFan) {
+bool validMoistControlState(const VertexProperties& node, bool refresh, bool fixedHumidityControl) {
     const bool cooling = node.current_mode == AirconRequestedMode::Cooling;
     const bool requested = cooling || node.current_mode == AirconRequestedMode::Heating;
     if (!node.on)
@@ -38,19 +38,25 @@ bool validMoistControlState(const VertexProperties& node, bool refresh, bool fix
                (requested || node.current_mode == AirconRequestedMode::Off);
     if (!requested) return false;
     if (node.aircon_control_state == AirconControlState::CapacityLimited)
-        return refresh || (fixedFan && cooling);
+        return refresh || (fixedHumidityControl && cooling);
     return !refresh && node.aircon_control_state == AirconControlState::SetpointControlled;
 }
 
 // CoupledSystem checks circulation, independent setpoint rows and physical heat limits.
 bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bool fixedFan) {
+    // A direct room humidity-priority controller also prescribes a
+    // temperature target and a fixed circulation. Its standard forward coil
+    // has no independent reheat row. Verify the actual topology in the
+    // common assembly and all physical constraints before commit.
+    const bool directHumidity = node.control_mode==AirconControlMode::HumidityPriority &&
+        aircon::capacity::directRoomUnit(node);
     if (!node.calc_t || node.v != 0. || node.moisture_capacity != 0. ||
-        (node.control_mode != AirconControlMode::TemperaturePriority && !fixedFan)) return false;
+        (node.control_mode != AirconControlMode::TemperaturePriority && !fixedFan && !directHumidity)) return false;
 
     const bool duct = aircon::airflow::isDuctCentralModel(node);
     const bool refresh = duct && refreshDuctLimit && node.on;
     const bool cooling = node.current_mode == AirconRequestedMode::Cooling;
-    if (!validMoistControlState(node, refresh, fixedFan)) return false;
+    if (!validMoistControlState(node, refresh, fixedFan || directHumidity)) return false;
     if (!(node.on && cooling) && node.aircon_moisture_removal_kg_s != 0.) return false;
 
     // A duct needs an established fan setting. A direct unit has fixed flow.

@@ -641,7 +641,8 @@ coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::s
     const bool selected = ctx.automatic && ctx.automatic->enabled();
     const bool humidityControlRetry = mode.useNewton(selected) &&
         (boundary == "capacity" || boundary == "humidity_search") &&
-        coupled_solver::fixedHumidityDuct(ctx.thermal);
+        (coupled_solver::fixedHumidityDuct(ctx.thermal) ||
+         (mode.moist() && coupled_solver::eligibleMoistState(ctx.thermal)));
     if (!humidityControlRetry && (boundary == "humidity_search" || !mode.retriesBoundary(boundary, selected)))
         return coupled_solver::TrialMode{};
     if (mode.moist() && ctx.constants.logVerbosity > 0)

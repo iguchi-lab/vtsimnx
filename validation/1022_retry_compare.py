@@ -68,11 +68,15 @@ def main():
     args=p.parse_args()
     args.reports.mkdir(parents=True,exist_ok=True)
     result=[]
-    for name, model, kind in probe.tokyo_cases(args.grade,args.transport):
-        if kind!="summer":
+    for name, model, kind in probe.synthetic_cases("ac4"):
+        if model["simulation"]["coupling"]["moist_enthalpy_enabled"] != (args.transport=="enthalpy"):
+            continue
+        if (args.grade==4) != name.startswith("synthetic-ac4-0-"):
+            continue
+        if kind!="synthetic":
             continue
         data=probe.dump(model)
-        row={"case":name,"input_sha256":hashlib.sha256(data).hexdigest(),"steps":500}
+        row={"case":name,"input_sha256":hashlib.sha256(data).hexdigest(),"steps":model["simulation"]["index"]["length"]}
         with tempfile.TemporaryDirectory() as tmp:
             temp=Path(tmp)
             for label, path in (("baseline",args.baseline),("candidate",args.candidate)):
@@ -95,7 +99,7 @@ def main():
                           for f in ("thermal.temperature.f32.bin","humidity.x.f32.bin")],
               "operating mode changes",row.get("differences",{}).get("aircon.operating_mode.f32.bin",{}).get("changed"),
               flush=True)
-    assert len(result)==2,len(result)
+    assert len(result)==(3 if args.grade==4 else 1),len(result)
     assert all(r["baseline"]["status"]==r["candidate"]["status"]=="ok"
                and "differences" in r
                and all(not v["nonfinite_mismatch"] for v in r["differences"].values())
