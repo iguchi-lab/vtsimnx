@@ -1448,6 +1448,15 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
                         ev.reducedCoolingLoads.front().coilTemp-ac.min_coil_temperature,
                         y[model.np+model.full.colIndices[coil].front()]-model.full.b[coil]);
             }
+            if (std::getenv("VTSIMNX_PROBE_SEQUENTIAL") && model.water) {
+                Eigen::Index peak;
+                ev.residual.tail(ev.residual.size()-model.np).cwiseAbs().maxCoeff(&peak);
+                const auto d=newton::direction(ev.jac,ev.residual);
+                const char* key=peak<model.nt ? model.tg[model.vertexAtRow[peak]].key.c_str() : "duct_fan";
+                std::fprintf(stderr,"NEWTON_PROBE\t%d\t%d\t%d\t%d\t%.17g\t%.17g\t%s\t%d\t%.17g\n",
+                    it,int(bool(model.duct)),model.np,model.nt,ev.mass,ev.heat,key,int(d.size()),
+                    d.size()?d.cwiseAbs().maxCoeff():0.);
+            }
             return reject("newton_step");
         }
     }

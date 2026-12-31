@@ -243,6 +243,10 @@ def run(exe, data, model, kind, mode, name, reports, save_series=None):
             if rejects:
                 row["final_rejections"] = dict(Counter(e[1] for e in rejects))
                 (reports/f"{name}-{mode}-acceptance.tsv").write_text("\n".join("\t".join(e) for e in rejects)+"\n")
+            newton = [line.split("\t")[1:] for line in lines if line.startswith("NEWTON_PROBE\t")]
+            if newton:
+                row["newton_failures"] = newton
+                (reports/f"{name}-{mode}-newton-fail.tsv").write_text("\n".join("\t".join(e) for e in newton)+"\n")
             mcp_fail = [line.split("\t")[1:] for line in lines if line.startswith("MCP_FAIL\t")]
             if mcp_fail:
                 row["mcp_failures"] = len(mcp_fail)
@@ -321,3 +325,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
