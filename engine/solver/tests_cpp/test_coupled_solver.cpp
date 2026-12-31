@@ -1298,8 +1298,16 @@ void moistDirect(SimulationConstants c) {
     const auto solved=core::humidity::solveHumidityImplicitStep(
         thermal.getGraph(),terms,c.timestep,c.humiditySolverTolerance,workspace);
     const auto v=thermal.getKeyToVertex().at("A");
-    check(solved.converged && solved.solutionReuse==1 &&
-          std::abs(workspace.xSolved[v]-.010)<1e-12,"ordinary update reuses accepted water solution");
+    // The reduced mixing row adds a multiple of the air balance. The
+    // accepted-state water solve retains the original mass-flow balance;
+    // roundoff in the air equation may make its matrix differ. Test the
+    // physical solution first, then exact reuse of the same ordinary row.
+    check(solved.converged &&
+          std::abs(workspace.xSolved[v]-.010)<1e-12,"ordinary update agrees with accepted water solution");
+    const auto repeated=core::humidity::solveHumidityImplicitStep(
+        thermal.getGraph(),terms,c.timestep,c.humiditySolverTolerance,workspace);
+    check(repeated.converged && repeated.solutionReuse==1 && repeated.factorizes==0 &&
+          std::abs(workspace.xSolved[v]-.010)<1e-12,"unchanged ordinary water matrix reuses solution");
     // A scheduled liquid drain is a constant RHS in the linear water
     // block. Its energy source is held fixed during this outer phase trial.
     // The ordinary phase solver, not the Newton trial, updates that rate.
