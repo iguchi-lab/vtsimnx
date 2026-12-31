@@ -846,14 +846,8 @@ void moistWallReuse(SimulationConstants c) {
 // controller law and audit the room and coil balances independently.
 void moistDuctFan(SimulationConstants c) {
     const TrialMode pt("auto_hvac"), ptx("newton_moist_coupled");
-    for (auto change : {"onoff", "flow", "condensation", "humidity"}) {
-        check(pt.retriesBoundary(change,true) && !pt.retriesBoundary(change,false) &&
-              ptx.retriesBoundary(change,false), "retry respects timestep selection");
-    }
-    check(!pt.retriesBoundary("capacity",true) && ptx.retriesBoundary("capacity",false),
-          "PT preserves the outer capacity search");
-    check(!pt.retriesBoundary("",true) &&
-          !ptx.retriesBoundary("",true), "unchanged boundaries preserve sequential recovery");
+    check(pt.useNewton(true) && !pt.useNewton(false) && ptx.useNewton(false),
+          "automatic selection still respects cooldown; explicit coupled mode is retained");
     c.humidityCalc=c.moistEnthalpyEnabled=c.moistureCouplingEnabled=true;
     c.temperatureRelaxation=c.humidityRelaxation=1.;
     c.latentCouplingMode=0;

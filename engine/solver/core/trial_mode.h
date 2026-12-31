@@ -25,11 +25,6 @@ struct TrialMode {
     bool usesHvacLoads() const { return coupledHvac() || name == "sequential_hvac"; }
     bool coupled() const { return coupledHvac() || moist(); }
     bool useNewton(bool selected) const { return coupled() && (!automatic() || selected); }
-    bool retriesBoundary(std::string_view change, bool selected) const {
-        // Updated coil humidity can change total capacity even at fixed T and flow.
-        // The PT capacity search owns its bracket until it settles.
-        return !change.empty() && (moist() || (automatic() && selected && change != "capacity"));
-    }
     std::optional<Method> method() const {
         if (coupled()) return Method::CoupledNewton;
         if (name == directName) return Method::DirectNewton;
