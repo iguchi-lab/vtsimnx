@@ -642,7 +642,17 @@ coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::s
     const bool humidityControlRetry = mode.useNewton(selected) &&
         (boundary == "capacity" || boundary == "humidity_search") &&
         coupled_solver::fixedHumidityDuct(ctx.thermal);
-    if (!humidityControlRetry && (boundary == "humidity_search" || !mode.retriesBoundary(boundary, selected)))
+    const auto& units = ctx.thermal.nodeGroups().aircons;
+    const auto& graph = ctx.thermal.getGraph();
+    // A direct room unit's bracket sets only an effective temperature;
+    // pressure and flow remain physical unknowns of the same PT trial.
+    // Keep the existing bracket and all trial/final capacity checks.
+    const bool directCapacityRetry = mode.useNewton(selected) && boundary == "capacity" &&
+        !units.empty() && std::all_of(units.begin(),units.end(),[&](Vertex v) {
+            return aircon::capacity::directRoomTemperatureControl(graph[v]);
+        });
+    if (!humidityControlRetry && !directCapacityRetry &&
+        (boundary == "humidity_search" || !mode.retriesBoundary(boundary, selected)))
         return coupled_solver::TrialMode{};
     if (mode.moist() && ctx.constants.logVerbosity > 0)
         ctx.logs << "[beta-coupling] retry moist " << boundary << '\n';

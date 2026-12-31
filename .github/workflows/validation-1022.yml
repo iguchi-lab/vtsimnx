@@ -1,7 +1,7 @@
-name: Provisional duct guard comparison 1022
+name: Direct AC capacity boundary retry 1022
 on:
   push:
-    branches: [validation/1022-duct-guard-control]
+    branches: [validation/1022-direct-capacity-retry]
   workflow_dispatch:
 permissions:
   contents: read
@@ -48,7 +48,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52889385081
+          run-id: 52893928514
           name: sequential-probe
           path: binaries/release
       - uses: actions/download-artifact@v4
@@ -61,7 +61,7 @@ jobs:
           run-id: 50784201444
           name: pinned-tokyo-weather
           path: .
-      - name: Compare annual automatic duct conditioning
+      - name: Compare annual fixed temperature-priority RAC
         env:
           PYTHONPATH: .:engine
           OPENBLAS_NUM_THREADS: '1'
@@ -74,11 +74,11 @@ jobs:
           chmod +x binaries/{release,probe}/vtsimnx_solver
           mkdir -p reports
           { git rev-parse HEAD; uname -a; lscpu; sha256sum binaries/{release,probe}/vtsimnx_solver; } > reports/environment.txt
-          python validation/1022_guard_compare.py --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --grade "$GRADE" --reports reports
+          python validation/1022_standard_compare.py --annual --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --grade "$GRADE" --transport sensible --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: guard-grade${{ matrix.grade }}
+          name: direct-capacity-grade${{ matrix.grade }}
           path: reports/
           if-no-files-found: warn
           retention-days: 30
