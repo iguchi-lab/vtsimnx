@@ -1,7 +1,7 @@
-name: Minimal production recovery plus direct stop and scoped precision audit 1022
+name: 1022 scoped temperature refinement synthetic annual regression
 on:
   push:
-    branches: [validation/1022-product-next-audit]
+    branches: [validation/1022-control-mode-scope]
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,9 +14,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Build isolated production candidate
+      - name: Build and test the exact candidate
         run: |
           set -euo pipefail
+          git rev-parse HEAD
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
           cmake --build engine/build-solver -j"$(nproc)"
@@ -30,20 +31,14 @@ jobs:
           path: binaries/probe/vtsimnx_solver
           if-no-files-found: error
           retention-days: 3
-  compare:
+  synthetic:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {name: standard-4-sensible, grade: 4, transport: sensible, script: 1022_standard_compare.py, args: '--annual'}
-          - {name: standard-4-enthalpy, grade: 4, transport: enthalpy, script: 1022_standard_compare.py, args: '--annual'}
-          - {name: standard-6-sensible, grade: 6, transport: sensible, script: 1022_standard_compare.py, args: '--annual'}
-          - {name: standard-6-enthalpy, grade: 6, transport: enthalpy, script: 1022_standard_compare.py, args: '--annual'}
-          - {name: humidity-4-enthalpy, grade: 4, transport: enthalpy, script: 1022_retry_compare.py, args: ''}
-          - {name: humidity-6-enthalpy, grade: 6, transport: enthalpy, script: 1022_retry_compare.py, args: ''}
+        case: [synthetic-duct-1-1-60, synthetic-duct-1-0-60, synthetic-duct-0-1-50, synthetic-duct-0-1-55, synthetic-duct-0-1-60, synthetic-duct-0-0-50, synthetic-duct-0-0-55, synthetic-duct-0-0-60, synthetic-ac4-1-1-60, synthetic-ac4-0-1-60]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,33 +56,24 @@ jobs:
         with:
           name: sequential-probe
           path: binaries/probe
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50784201444
-          name: pinned-tokyo-weather
-          path: .
-      - name: Compare release and isolated production candidate
+      - name: Compare synthetic annual case
         env:
           PYTHONPATH: .:engine
           OPENBLAS_NUM_THREADS: '1'
           OMP_NUM_THREADS: '1'
           MKL_NUM_THREADS: '1'
-          GRADE: ${{ matrix.grade }}
-          TRANSPORT: ${{ matrix.transport }}
+          CASE: ${{ matrix.case }}
         run: |
           set -euo pipefail
           python -m pip install ".[dev,engine]"
           chmod +x binaries/{release,probe}/vtsimnx_solver
           mkdir -p reports
           { git rev-parse HEAD; uname -a; lscpu; sha256sum binaries/{release,probe}/vtsimnx_solver; } > reports/environment.txt
-          printf "%s\n" "Parent production candidate: 0a4df2dfce55adf9b9d347de6b140836f754add6" > reports/candidate-sha.txt
-          git ls-files engine/solver | grep -E '\.(cpp|h|inc)$' | xargs wc -l > reports/source-lines.txt
-          python validation/${{ matrix.script }} ${{ matrix.args }} --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --reports reports --grade "$GRADE" --transport "$TRANSPORT"
+          python validation/1022_synthetic_compare.py --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --case "$CASE" --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: product-next-${{ matrix.name }}
-          path: reports/
-          if-no-files-found: warn
-          retention-days: 30
+          name: scope-${{ matrix.case }}
+          path: reports
+          if-no-files-found: error
+          retention-days: 7

@@ -418,7 +418,7 @@ static void refineRejectedAcceptance(simulation::InnerCouplingContext& inner,
     // keep this extra temperature-control retry from tightening later points.
     const auto& graph=inner.thermal.getGraph();
     for (auto v : inner.thermal.nodeGroups().aircons)
-        if (aircon::humidity_control::enabled(graph[v])) return;
+        if (graph[v].control_mode != AirconControlMode::TemperaturePriority) return;
     inner.refineMoistureBoundary(1e-6, false);
     inner.changedBoundary = "acceptance_recheck";
 }
