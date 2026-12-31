@@ -1364,21 +1364,13 @@ static Result solveWithHumidityPolicy(const TrialInputs& inputs) {
         return rejected;
     }
     ventilation::flow_curve::applySimulationTuning(c);
-    const bool coupledWater = c.needsCoupledHumidity();
-    auto first = solveTrial(inputs, coupledWater, maxIterations);
-
-    // Frozen inlet humidity can overstate total coil demand. Recheck the
-    // same RAC setpoint once with X eliminated, sharing the Newton budget.
-    if (coupledWater || inputs.solveDuct || inputs.method != Method::CoupledNewton ||
-        !first.rejection || std::string_view(first.rejection) != "rac_capacity" ||
-        first.iterations >= maxIterations || !supportsWaterElimination(c) ||
-        !eligibleMoistState(inputs.thermal)) return first;
-
-    if (inputs.controlOnly) *inputs.controlOnly = false;
-    auto next = solveTrial(inputs, true, maxIterations - first.iterations);
-    next.evaluations += first.evaluations;
-    next.iterations += first.iterations;
-    return next;
+    // Choose the equation set once. Cooling duty depends on return X
+    // even in sensible heat transport; an eligible direct unit therefore
+    // uses the same reduced water rows instead of first trying frozen X.
+    const bool coupledWater = c.needsCoupledHumidity() ||
+        (inputs.method == Method::CoupledNewton && !inputs.solveDuct &&
+         supportsWaterElimination(c) && eligibleMoistState(inputs.thermal));
+    return solveTrial(inputs, coupledWater, maxIterations);
 }
 
 Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
@@ -1410,7 +1402,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
         // the sequential path, then compute load before any fan/control trial.
         hrv::updateSupplyBoundaries(thermal,vent,false,logs,constants.logVerbosity,false,true);
         auto& ctx = thermal.directTContext();
-        const auto& plan = *ctx.dryAssembly;
+        const auto& plan = result.humidities ? *ctx.moistAssembly : *ctx.dryAssembly;
         auto& vg = vent.getGraph();
         const auto& tg = thermal.getGraph();
         for (auto v : vg.vertices())
