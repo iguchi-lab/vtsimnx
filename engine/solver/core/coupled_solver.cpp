@@ -1400,6 +1400,44 @@ static const char* prepareTrial(const TrialInputs& in, CoupledSystem& model,
     return nullptr;
 }
 
+// Validation only: compare actual one-sided residual response to the
+// assembled Jacobian at a rejected step. The strict probe stops at the
+// first subsequent legacy entry; nothing from this audit is committed.
+static void auditRejectedDirection(const CoupledSystem& model, const Vec& y,
+                                   const Evaluation& ev, const Vec& d, Result& result) {
+    Eigen::Index peak;
+    ev.residual.cwiseAbs().maxCoeff(&peak);
+    const auto rowName = [&](int i) -> const char* {
+        if (i < model.np) return "pressure";
+        if (i >= model.np+model.nt) return "fan";
+        return model.tg[model.vertexAtRow[i-model.np]].key.c_str();
+    };
+    std::fprintf(stderr,"DIRECTION_AUDIT\tbase\t%s\t%.17g\t%.17g\t%.17g\n",
+        rowName(peak),ev.residual[peak],ev.mass,ev.heat);
+    if (d.size()!=y.size()) return;
+    const Vec slope=ev.jac*d;
+    for (double scale : {1.,.5,.1,.01,.001,.0001,-.001}) {
+        const Vec z=y+scale*d;
+        if (!valid(z,model.nt,model.duct.has_value())) continue;
+        const auto sample=model.evaluate(z,result);
+        std::fprintf(stderr,"DIRECTION_AUDIT\tstep\t%.17g\t%.17g\t%.17g\t%.17g\t%.17g\t%s\n",
+            scale,ev.residual[peak]+scale*slope[peak],sample.residual[peak],
+            sample.mass,sample.heat,sample.assemblyFailure?sample.assemblyFailure:"-");
+    }
+    const double eps=1e-5;
+    for (Eigen::Index j=0;j<y.size();++j) {
+        Vec plus=y,minus=y;
+        plus[j]+=eps; minus[j]-=eps;
+        const auto a=model.evaluate(plus,result), b=model.evaluate(minus,result);
+        if (!a.residual.allFinite() || !b.residual.allFinite() ||
+            !std::isfinite(a.norm()) || !std::isfinite(b.norm())) continue;
+        const double pos=(a.residual[peak]-ev.residual[peak])/eps;
+        const double neg=(ev.residual[peak]-b.residual[peak])/eps;
+        std::fprintf(stderr,"DIRECTION_AUDIT\tcolumn\t%lld\t%s\t%.17g\t%.17g\t%.17g\t%.17g\t%.17g\n",
+            static_cast<long long>(j),rowName(j),y[j],d[j],ev.jac(peak,j),pos,neg);
+    }
+}
+
 static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int budget) {
     const auto& constants = inputs.constants;
     auto* profile = inputs.profile;
@@ -1466,6 +1504,8 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
                 std::fprintf(stderr,"NEWTON_PROBE\t%d\t%d\t%d\t%d\t%.17g\t%.17g\t%s\t%d\t%.17g\n",
                     it,int(bool(model.duct)),model.np,model.nt,ev.mass,ev.heat,key,int(d.size()),
                     d.size()?d.cwiseAbs().maxCoeff():0.);
+                if (std::getenv("VTSIMNX_PROBE_DIRECTION_AUDIT") && !model.duct)
+                    auditRejectedDirection(model,y,ev,d,result);
             }
             return reject("newton_step");
         }
