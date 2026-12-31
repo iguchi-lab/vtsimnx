@@ -26,8 +26,7 @@ struct Evaluation {
     const char* assemblyFailure = nullptr;
     double coilHeat = 0.;
     bool coolingFeasible = true;
-    enum class FixedLimit { None, Surface, Capacity };
-    std::vector<FixedLimit> fixedLimits; // Indexed by reduced cooling row; allocated only when active.
+    std::vector<int> limitedCoilRows; // Only active fixed-flow constraints.
     bool fixedLimitFeasible = true;
     aircon::latent::LatentProcessResult coolingLoads{};
     std::vector<double> humidity; // local, never committed during line search
@@ -110,17 +109,6 @@ MassTerms massTerms(const Graph& vg, const std::string& from, const std::string&
         else if (a == to && b == from) terms.emplace_back(k,-1.);
         ++k;
     }
-    return terms;
-}
-
-// A direct room unit has both intake and discharge between the same two
-// vertices. Its coil duty uses the positive inlet mass, not net circulation.
-MassTerms inletMassTerms(const Graph& vg, const std::string& from, const std::string& to,
-                         const Evaluation& ev) {
-    auto terms=massTerms(vg,from,to);
-    terms.erase(std::remove_if(terms.begin(),terms.end(),[&](const auto& term) {
-        return term.second*ev.flows[term.first].mass <= 0.;
-    }),terms.end());
     return terms;
 }
 

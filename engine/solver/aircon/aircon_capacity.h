@@ -126,6 +126,10 @@ inline double boundedSearchTargetW(double rating) {
         (rating-kCapacityConvergenceAbsTol)/(1.+kCapacityConvergenceRelTol)));
 }
 
+// The direct coil projection reserves the same 0.01 W interior margin
+// whether moisture is eliminated or solved separately.
+inline double directCoolingTargetW(double rating) { return rating - .01; }
+
 // Allow only a solver-residual-sized error (at most 1 mW), not the
 // watt-scale search band above the equipment rating.
 inline double capacityResidualToleranceW(double rating) {

@@ -286,7 +286,7 @@ std::optional<CoolingTrial> makeCoolingTrial(const Graph& graph, const detail::T
     if (!rating || !std::isfinite(*rating) || !(*rating > .01) || !(x >= 0.) || !std::isfinite(x)) return {};
     const double g = thermal_moist_air::massFlowKgPerS(row->flow) * archenv::SPECIFIC_HEAT_AIR;
     // Retain the existing 0.01 W margin for moisture iteration and float output.
-    const CoolingCoil coil{unit, x, row->flow, g, *rating - .01, physical};
+    const CoolingCoil coil{unit, x, row->flow, g, aircon::capacity::directCoolingTargetW(*rating), physical};
     return CoolingTrial{*row, coil, limited ? unit.current_requested_pre_temp : t[row->i], {}};
 }
 

@@ -628,7 +628,8 @@ struct CoupledSystem {
                 if (inlet<0) return false;
                 reducedCooling.push_back({i,inlet});
             }
-            constrain(i,j,ac.current_pre_temp);
+            constrain(i,j,water && ac.current_mode==AirconRequestedMode::Cooling && fixedCoilEligible(ac)
+                ? ac.current_requested_pre_temp : ac.current_pre_temp);
         }
         // Supply and exhaust are auxiliary unknowns. Their equations include
         // the return temperature and therefore its Jacobian column.
@@ -748,8 +749,8 @@ struct CoupledSystem {
         return true;
     }
 
-    bool evaluateDuctFan(const Vec& y, Evaluation& out, const Mat* sensitivity) const {
-        if (!duct) return true;
+    bool evaluateCoilConstraints(const Vec& y, Evaluation& out, const Mat* sensitivity) const {
+        if (!duct) return applyFixedCoilLimits(y,out,sensitivity);
         duct->applyDuctSpeedRow(np+nt,y,out);
         const auto [a,b]=plan.ventilationLinks[duct->branch];
         const auto rows = pressureRows();
@@ -761,12 +762,12 @@ struct CoupledSystem {
     // or bind the physical surface temperature or total coil duty.
     // Only direct-return units are introduced here. The duct controller
     // retains its established constraints and acceptance path.
-    bool fixedCoilEligible(std::size_t k) const {
-        const auto& ac=tg[vertexAtRow[reducedCooling[k].outlet]];
-        if (!aircon::capacity::directRoomUnit(ac) || (pressureEnabled && moist.enabled))
-            return false;
-        return (!pressureEnabled && ac.control_mode==AirconControlMode::HumidityPriority) ||
-               (aircon::latent::usesPhysicalCoil(ac) && ac.control_mode==AirconControlMode::TemperaturePriority);
+    bool fixedCoilEligible(const VertexProperties& ac) const {
+        // This row replaces the direct coil projection, not the humidistat
+        // search. It owns the requested target through capacity release.
+        return !pressureEnabled && aircon::capacity::directCapacityEnabled() &&
+               aircon::capacity::directRoomTemperatureControl(ac) &&
+               aircon::latent::usesPhysicalCoil(ac);
     }
 
     static double surfaceSlack(const VertexProperties& ac, const aircon::latent::LatentProcessResult& loads) {
@@ -775,26 +776,20 @@ struct CoupledSystem {
     }
 
     void fixedCapacityRow(Evaluation& out, const Mat* dx, int i, int j,
-                          const MassTerms& terms, const Duty& heat) const {
+                          const Duty& heat) const {
         const int row=np+i;
         out.jac(row,np+j)=heat.dSourceT;
         out.jac(row,np+i)=heat.dTargetT;
         moistHeat().addReducedHumidityColumn(out,dx,row,vertexAtRow[j],heat.dSourceX);
         moistHeat().addReducedHumidityColumn(out,dx,row,vertexAtRow[i],heat.dTargetX);
-        pressureRows().addMassColumns(out.jac,row,terms,heat.dMass,out,dx);
     }
 
     void fixedSurfaceRow(Evaluation& out, const Mat* dx, int i, int j,
-                         const MassTerms& terms, const aircon::latent::SurfacePartials& d) const {
+                         const aircon::latent::SurfacePartials& d) const {
         const int row=np+i;
         out.jac(row,np+j)=d.dInT;
         out.jac(row,np+i)=d.dOutT;
         moistHeat().addReducedHumidityColumn(out,dx,row,vertexAtRow[j],d.dInX);
-        pressureRows().addMassColumns(out.jac,row,terms,d.dMass,out,dx);
-    }
-
-    MassTerms fixedInletTerms(int i, int j, const Evaluation& ev) const {
-        return inletMassTerms(vg,tg[vertexAtRow[j]].key,tg[vertexAtRow[i]].key,ev);
     }
 
     bool applyFixedCoilLimit(std::size_t k, const Vec& y, Evaluation& out, const Mat* dx) const {
@@ -803,21 +798,16 @@ struct CoupledSystem {
         const auto maximum=aircon::capacity::resolveMaxHeatCapacity(ac,OperationMode::Cooling);
         if (!maximum || !std::isfinite(*maximum) || !(*maximum>0.)) return false;
         const auto& loads=out.reducedCoolingLoads[k];
-        const auto terms=fixedInletTerms(i,j,out);
-        // prepareCoolingWaterRow already verified the sole water inlet.
+        // Prescribed transport: prepareCoolingWaterRow has already verified
+        // the sole positive water inlet and equal outlet mass.
         const double m=water->terms.inflow[vertexAtRow[i]].front().second;
-        if (!(m>0.) || std::abs(mass(terms,out)-m)>massTol) return false;
         const auto heat=thermal_moist_air::linearizeTransport(y[np+j],out.humidityAt(tg,vertexAtRow[j]),
             y[np+i],loads.supplyX,m);
-        const double capacityW=aircon::capacity::boundedSearchTargetW(*maximum)+heat.residualW;
-        // Select the most restrictive row in comparable temperature units.
-        // Once selected, the duty residual is in watts, as for the variable fan.
-        // A prescribed direct inlet has constant m. Express all three
-        // competing rows in watts so their minimum is continuous when
-        // the active constraint switches. Never weaken a K tolerance.
-        const double mcp=m*archenv::SPECIFIC_HEAT_AIR;
-        const double weight=pressureEnabled ? 1. : std::max(1.,mcp);
-        const double capacityK=capacityW/(pressureEnabled ? mcp : weight);
+        const double capacityW=aircon::capacity::directCoolingTargetW(*maximum)+heat.residualW;
+        // Compare the three candidates on one continuous W scale.
+        // Prescribed mass is constant; the weight never weakens a K tolerance.
+        const double weight=std::max(1.,m*archenv::SPECIFIC_HEAT_AIR);
+        const double capacityK=capacityW/weight;
         const double floorK=surfaceSlack(ac,loads), targetK=y[np+full.colIndices[i].front()]-full.b[i];
         out.fixedLimitFeasible &= loads.coilTemp>=ac.min_coil_temperature && -heat.residualW<=*maximum;
         if (std::min(floorK,capacityK)>=targetK) {
@@ -826,45 +816,27 @@ struct CoupledSystem {
             out.residual[np+i]*=weight;
             return true;
         }
-        if (out.fixedLimits.empty())
-            out.fixedLimits.resize(reducedCooling.size(),Evaluation::FixedLimit::None);
+        out.limitedCoilRows.push_back(i);
         out.frozen.row(i).setZero();
         out.jac.row(np+i).setZero();
         if (capacityK<floorK) {
-            out.fixedLimits[k]=Evaluation::FixedLimit::Capacity;
             out.residual[np+i]=capacityW;
-            fixedCapacityRow(out,dx,i,j,terms,heat);
+            fixedCapacityRow(out,dx,i,j,heat);
         } else {
-            out.fixedLimits[k]=Evaluation::FixedLimit::Surface;
             out.residual[np+i]=weight*floorK;
-            fixedSurfaceRow(out,dx,i,j,terms,loads.surfacePartials);
+            fixedSurfaceRow(out,dx,i,j,loads.surfacePartials);
             out.jac.row(np+i)*=weight;
         }
         return true;
     }
 
     bool applyFixedCoilLimits(const Vec& y, Evaluation& out, const Mat* dx) const {
-        if (!water || duct) return true;
+        if (!water) return true;
         if (out.reducedCoolingLoads.size()!=reducedCooling.size()) return false;
         for (std::size_t k=0; k<reducedCooling.size(); ++k)
-            if (fixedCoilEligible(k) && !applyFixedCoilLimit(k,y,out,dx)) return false;
+            if (fixedCoilEligible(tg[vertexAtRow[reducedCooling[k].outlet]]) &&
+                !applyFixedCoilLimit(k,y,out,dx)) return false;
         return true;
-    }
-
-    double fixedLimitResidual(const Evaluation& ev, std::size_t k) const {
-        const auto [i,j]=reducedCooling[k];
-        const auto& ac=tg[vertexAtRow[i]];
-        const auto& loads=ev.reducedCoolingLoads[k];
-        const auto terms=fixedInletTerms(i,j,ev);
-        if (ev.fixedLimits[k]==Evaluation::FixedLimit::Surface) {
-            const double weight=pressureEnabled ? 1. :
-                std::max(1.,mass(terms,ev)*archenv::SPECIFIC_HEAT_AIR);
-            return weight*std::min(x[full.colIndices[i].front()]-full.b[i],surfaceSlack(ac,loads));
-        }
-        const auto maximum=aircon::capacity::resolveMaxHeatCapacity(ac,OperationMode::Cooling);
-        const auto heat=thermal_moist_air::linearizeTransport(x[j],ev.humidityAt(tg,vertexAtRow[j]),
-            x[i],loads.supplyX,mass(terms,ev));
-        return aircon::capacity::boundedSearchTargetW(*maximum)+heat.residualW;
     }
 
     bool assembleTransport(const Vec& y, Evaluation& out, Result& result, double maxNorm) const {
@@ -880,7 +852,7 @@ struct CoupledSystem {
         for (std::size_t k=0;k<plan.ventilationLinks.size();++k)
             addTransport(rows,k,y,out,dx);
         recoveryRows().addRecoveryRows(y,out,dx);
-        return applyFixedCoilLimits(y,out,dx) && evaluateDuctFan(y,out,dx);
+        return evaluateCoilConstraints(y,out,dx);
     }
 
     Evaluation evaluate(const Vec& y, Result& result, double maxNorm=INFINITY) const {
@@ -953,9 +925,9 @@ struct CoupledSystem {
         // DuctTrial selected the row before wall expansion. No controlled
         // room is eliminated. Check the physical capacity residual here.
         if (duct && duct->limited) residual[outlets.front()] = ev.coilHeat - duct->maximum;
-        for (std::size_t k=0; k<ev.fixedLimits.size(); ++k)
-            if (ev.fixedLimits[k]!=Evaluation::FixedLimit::None)
-                residual[reducedCooling[k].outlet]=fixedLimitResidual(ev,k);
+        // The replaced control row depends only on retained T/X values.
+        // Wall expansion cannot alter its already evaluated physical residual.
+        for (int i : ev.limitedCoilRows) residual[i]=ev.residual[np+i];
         if (!addTransportBalance(ev, direct, residual)) return false;
         if (!recoveryRows().checkOutlets(x,ev,residual,result)) return false;
         for (double r : residual) {
@@ -1262,12 +1234,15 @@ struct TrialCandidate {
     }
 
     void commitFixedLimits(Graph& tg) const {
-        for (std::size_t k=0; k<ev.fixedLimits.size(); ++k) {
-            if (ev.fixedLimits[k]==Evaluation::FixedLimit::None) continue;
-            const int i=model.reducedCooling[k].outlet;
+        for (const auto& [i,j] : model.reducedCooling) {
             auto& ac=tg[model.vertexAtRow[i]];
-            ac.current_pre_temp=model.x[model.full.colIndices[i].front()];
-            ac.aircon_control_state=AirconControlState::CapacityLimited;
+            if (!model.fixedCoilEligible(ac)) continue;
+            const bool limited=std::find(ev.limitedCoilRows.begin(),ev.limitedCoilRows.end(),i)
+                !=ev.limitedCoilRows.end();
+            ac.current_pre_temp=limited ? model.x[model.full.colIndices[i].front()]
+                                      : ac.current_requested_pre_temp;
+            ac.aircon_control_state=limited ? AirconControlState::CapacityLimited
+                                           : AirconControlState::SetpointControlled;
         }
     }
 
@@ -1302,13 +1277,12 @@ struct TrialCandidate {
             ac.aircon_control_state = AirconControlState::CapacityLimited;
             result.ductHeatingLimited = model.duct->sign > 0.;
             result.ductCoolingLimited = model.duct->sign < 0.;
-        } else if (!ev.fixedLimits.empty()) {
-            commitFixedLimits(tg);
         } else if (refresh) {
             auto& ac = tg[model.vertexAtRow[model.outlets.front()]];
             ac.current_pre_temp = ac.current_requested_pre_temp;
             ac.aircon_control_state = AirconControlState::SetpointControlled;
         }
+        if (!model.duct) commitFixedLimits(tg);
         if (model.duct)
             aircon::airflow::applyFanAffinity(graph[model.duct->fan],y[np+n+1]);
         // Use the traversal checked by checkFull. Edge IDs are insertion order.
