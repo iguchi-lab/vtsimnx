@@ -615,25 +615,19 @@ bool validPrescribedHumidity(const ThermalNetwork& thermal) {
     return true;
 }
 
-// A prescribed-flow TX boundary can always be selected again. A pressure
-// trial still defers to the established capacity/fan search until verified.
+// Reopen the selected solver on a changed boundary; the controller retains
+// ownership of capacity and fan commands.
 coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::size_t outerIteration) {
     const auto boundary = ctx.changedBoundary;
     ctx.changedBoundary = {};
     const coupled_solver::TrialMode mode(coupled_solver::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
     if (!ctx.constants.pressureCalc)
         return mode.coupled() && !validPrescribedHumidity(ctx.thermal) ? coupled_solver::TrialMode{} : mode;
-    if (outerIteration == 0 || ctx.refreshDuctLimit) return mode;
-    if (boundary.empty()) return coupled_solver::TrialMode{};
-    const bool fixedFan = coupled_solver::fixedHumidityDuct(ctx.thermal);
-    if (mode.moist() && boundary == "humidity" && fixedFan) return coupled_solver::TrialMode{};
-    const bool selected = ctx.automatic && ctx.automatic->enabled();
-    const bool humidityControlRetry = mode.useNewton(selected) && fixedFan &&
-        (boundary == "capacity" || boundary == "humidity_search");
-    const bool retry = mode.moist() || (mode.automatic() && selected && boundary != "capacity");
-    if (!humidityControlRetry && (boundary == "humidity_search" || !retry))
-        return coupled_solver::TrialMode{};
-    if (mode.moist() && ctx.constants.logVerbosity > 0)
+    // A changed physical boundary reopens the same coupled problem. The
+    // common eligibility and final acceptance checks still own feasibility.
+    const bool initial = outerIteration == 0 || ctx.refreshDuctLimit;
+    if (!initial && boundary.empty()) return coupled_solver::TrialMode{};
+    if (!initial && mode.moist() && ctx.constants.logVerbosity > 0)
         ctx.logs << "[beta-coupling] retry moist " << boundary << '\n';
     return mode;
 }
