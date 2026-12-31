@@ -967,8 +967,7 @@ bool seedPressure(const CoupledSystem& model, Vec& y, const std::vector<double>&
     const auto rows=model.pressureRows();
     auto p=rows.pressureSeed(trial,humidity,result);
     while (std::isfinite(p.mass) && p.mass>massTol && iterations<limit) {
-        Vec d=newton::direction(p.jac,p.residual);
-        if (!d.size() && model.water) d=newton::recoveryDirection(p.jac,p.residual);
+        const Vec d=newton::direction(p.jac,p.residual);
         if (!d.size() || !tryDirection(model,trial,p,d,
                 [&](const Vec& z) { return rows.pressureSeed(z,humidity,result); },
                 [&](const Evaluation& e) { return e.mass<p.mass; })) return false;
@@ -1003,8 +1002,7 @@ bool recoverThermalBlock(const CoupledSystem& model, Vec& y, Evaluation& ev,
 }
 
 bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result, int& iteration, int budget) {
-    Vec d=newton::direction(ev.jac,ev.residual);
-    if (!d.size() && model.water) d=newton::recoveryDirection(ev.jac,ev.residual);
+    const Vec d=newton::direction(ev.jac,ev.residual);
     if (d.size() && tryDirection(model,y,ev,d,
         [&](const Vec& trial) { return model.evaluate(trial,result,ev.norm()); },
         [&](const Evaluation& trial) { return trial.norm() < ev.norm(); })) return true;
@@ -1016,9 +1014,19 @@ bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result,
     int used=d.size()?1:0;
     const bool initialized=seedPressure(model,y,ev.humidity,result,used,budget-iteration);
     iteration+=std::max(0,used-1);
-    if (!initialized) return false;
-    ev=model.evaluate(y,result);
-    return true;
+    if (initialized) {
+        ev=model.evaluate(y,result);
+        return true;
+    }
+    // Preserve the original variable-fan capacity switch and pressure
+    // recovery. Only a fixed-command wet trial with a singular Jacobian
+    // can attempt a least-squares direction after pressure recovery fails.
+    if (d.size() || !model.water || model.duct || iteration+1>=budget) return false;
+    ++iteration;
+    const Vec recovery=newton::recoveryDirection(ev.jac,ev.residual);
+    return recovery.size() && tryDirection(model,y,ev,recovery,
+        [&](const Vec& trial) { return model.evaluate(trial,result,ev.norm()); },
+        [&](const Evaluation& trial) { return trial.norm()<ev.norm(); });
 }
 
 // A duct trial can switch between a prescribed room temperature and a

@@ -1,7 +1,7 @@
-name: Equilibrated intermediate singular Newton recovery control comparison 1022
+name: Fixed-command intermediate singular Newton recovery control comparison 1022
 on:
   push:
-    branches: [validation/1022-newton-singular-recovery]
+    branches: [validation/1022-newton-singular-fixed]
   workflow_dispatch:
 permissions:
   contents: read
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: singular-recovery-grade${{ matrix.grade }}
+          name: singular-fixed-grade${{ matrix.grade }}
           path: reports/
           if-no-files-found: warn
           retention-days: 30
