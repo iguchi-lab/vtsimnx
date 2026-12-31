@@ -153,39 +153,53 @@ public:
         restored_ = true;
     }
 
-    void expand(PressureSolveResult& result, double tolerance, double relativeTolerance = 0.0) {
+    bool empty() const { return leaves_.empty() && flat_.empty(); }
+
+    // The original network and the coupled candidate share exactly the
+    // same pressure recovery. A caller supplies the density of its state.
+    template<class Density>
+    bool expandPressures(PressureMap& pressures, double tolerance, Density density) {
         restore();
-        if (!result.accepted || (leaves_.empty() && flat_.empty())) return;
+        bool accepted=true;
         // A single fixed anchor may change in wind continuation; use
         // its accepted pressure, not the value before the solve.
         for (const auto& component : flat_) {
-            const double p=result.pressures.at(graph_[component.anchor].key);
-            if (!std::isfinite(p)) result.accepted=false;
-            for (auto v : component.vertices) result.pressures[graph_[v].key]=p;
+            const double p=pressures.at(graph_[component.anchor].key);
+            if (!std::isfinite(p)) accepted=false;
+            for (auto v : component.vertices) pressures[graph_[v].key]=p;
             for (auto e : component.edges) {
                 const double q=FlowCalculation::calculateUnifiedFlow(0.,graph_[e]);
-                if (!std::isfinite(q) || q!=0.) result.accepted=false;
+                if (!std::isfinite(q) || q!=0.) accepted=false;
             }
         }
         for (auto it = leaves_.rbegin(); it != leaves_.rend(); ++it) {
             const auto& edge = graph_[it->edge];
             const bool isSource = graph_.source(it->edge) == it->vertex;
             const auto head = [&](auto v, double height) {
-                const auto& node = graph_[v];
-                return hydrostaticHead(pressureDensity(node.current_t, node.current_x), height);
+                return hydrostaticHead(density(v), height);
             };
             const double leafHead = head(it->vertex, isSource ? edge.h_from : edge.h_to);
             const double parentHead = head(it->parent, isSource ? edge.h_to : edge.h_from);
-            const double parentTotal = result.pressures.at(graph_[it->parent].key) - parentHead;
+            const double parentTotal = pressures.at(graph_[it->parent].key) - parentHead;
             const double p = parentTotal + leafHead;
-            result.pressures[graph_[it->vertex].key] = p;
+            pressures[graph_[it->vertex].key] = p;
             // Only floating-point cancellation may remain in the eliminated
             // branch law. Reject nonfinite or materially inconsistent recovery.
             const double dp = (p - leafHead) - parentTotal;
             const double q = FlowCalculation::calculateUnifiedFlow(isSource ? dp : -dp, edge);
             if (!std::isfinite(p) || !std::isfinite(q) || std::abs(q) > tolerance)
-                result.accepted = false;
+                accepted = false;
         }
+        return accepted;
+    }
+
+    void expand(PressureSolveResult& result, double tolerance, double relativeTolerance = 0.0) {
+        restore();
+        if (!result.accepted || empty()) return;
+        result.accepted=expandPressures(result.pressures,tolerance,[&](Vertex v) {
+            const auto& node=graph_[v];
+            return pressureDensity(node.current_t,node.current_x);
+        });
         // Reduced flows already include exact zeros for the eliminated edges.
         // Recheck ALL original pressure unknowns, including the restored leaves.
         result.metrics = computePressureUnknownBalanceMetrics(

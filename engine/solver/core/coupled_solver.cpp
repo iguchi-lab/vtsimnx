@@ -18,6 +18,7 @@
 #include "core/ventilation/flow_jacobian.h"
 #include "core/ventilation/mass_flow.h"
 #include "core/ventilation/pressure_solver.h"
+#include "core/ventilation/passive_dead_end_reduction.h"
 #include <Eigen/Dense>
 #include <algorithm>
 #include <array>
@@ -191,7 +192,7 @@ struct CoupledSystem {
             row.limit=DirectCoolingLimit{*rating-.01,ac.current_requested_pre_temp,std::move(intake)};
         }
     }
-    std::vector<std::pair<int,double>> idleAircon;
+    std::vector<std::pair<int,double>> unconstrainedRows;
     std::vector<double> x;
     int np = 0, nt = 0;
     std::optional<Duct> duct;
@@ -208,7 +209,8 @@ struct CoupledSystem {
     }
 
     bool bindDuct(bool refresh, bool humidity) {
-        if (outlets.size() != 1 || !idleAircon.empty()) return false;
+        if (outlets.size() != 1 || std::any_of(unconstrainedRows.begin(),unconstrainedRows.end(),
+            [&](const auto& row) { return tg[vertexAtRow[row.first]].type=="aircon"; })) return false;
         const int coil = outlets.front();
         duct = selectDuct(vg,tg,plan,coil,refresh,humidity);
         if (!duct) return false;
@@ -640,13 +642,12 @@ struct CoupledSystem {
         };
         for (int i=0; i<nt; ++i) {
             const auto& ac = tg[vertexAtRow[i]];
-            if (ac.type != "aircon") continue;
-            if (!ac.on) {
-                if (coupled && full.A[i].empty()) {
+            if (ac.type != "aircon" || !ac.on) {
+                if (coupled && full.A[i].empty() && ac.type!="hrv") {
                     auto reference = net.directTContext().unconstrainedTemperature(tg, vertexAtRow[i], full.b[i], 0.);
                     if (reference) {
                         heatRows[i]=HeatRow::Idle;
-                        idleAircon.emplace_back(i, *reference);
+                        unconstrainedRows.emplace_back(i, *reference);
                     }
                 }
                 continue;
@@ -798,11 +799,16 @@ struct CoupledSystem {
     }
 
     void applyEquipmentRows(const Vec& y, Evaluation& out) const {
-        // As in DirectT, hold the start-of-step value only while both
-        // row and column are unused. Recheck after every flow change.
-        for (const auto& [i,reference] : idleAircon) {
-            if (out.frozen.row(i).isZero(0.) && out.frozen.col(i).isZero(0.) &&
-                out.jac.row(np+i).isZero(0.) && out.residual[np+i]==0.) {
+        // A row with no thermal equation can hold its start-of-step value.
+        // Recheck after every flow change and reject provisional final rows.
+        for (const auto& [i,reference] : unconstrainedRows) {
+            if (out.frozen.row(i).isZero(0.) && out.residual[np+i]==0.) {
+                // With outflow but no inflow an unbalanced pressure trial
+                // has no temperature equation. Hold its previous value
+                // only to let Newton restore mass balance; never accept
+                // a provisional row that still has physical outflow.
+                out.provisionalTemperature |= !out.frozen.col(i).isZero(0.);
+                out.jac.row(np+i).setZero();
                 out.frozen(i,i) = 1.;
                 out.residual[np+i] = y[np+i]-reference;
             }
@@ -948,12 +954,12 @@ bool valid(const Vec& y, int nt, bool duct = false) {
 template<class Evaluate, class Accept>
 bool tryDirection(const CoupledSystem& model, Vec& y, Evaluation& ev, const Vec& d,
                   Evaluate evaluate, Accept accept) {
-    return newton::backtrack(y,d,[&](Vec& candidate) {
+    return newton::backtrack(y,d,[&](Vec& candidate, double scale) {
         if (model.duct && model.duct->useLimitStartup())
             candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
         if (!valid(candidate, model.nt, model.duct.has_value())) return false;
         auto trial = evaluate(candidate);
-        if (!accept(trial)) return false;
+        if (!accept(trial,scale)) return false;
         ev = std::move(trial);
         return true;
     });
@@ -978,7 +984,7 @@ bool seedPressure(const CoupledSystem& model, Vec& y, const std::vector<double>&
         const Vec d=newton::direction(p.jac,p.residual);
         if (!d.size() || !tryDirection(model,trial,p,d,
                 [&](const Vec& z) { return rows.pressureSeed(z,humidity,result); },
-                [&](const Evaluation& e) { return e.mass<p.mass; })) return false;
+                [&](const Evaluation& e,double scale) { return newton::sufficientDecrease(p.mass,e.mass,scale); })) return false;
         ++iterations;
     }
     if (!(p.mass<=massTol)) return false;
@@ -990,7 +996,7 @@ bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result,
     const Vec d=newton::direction(ev.jac,ev.residual);
     if (d.size() && tryDirection(model,y,ev,d,
         [&](const Vec& trial) { return model.evaluate(trial,result,ev.norm()); },
-        [&](const Evaluation& trial) { return trial.norm() < ev.norm(); })) return true;
+        [&](const Evaluation& trial,double scale) { return newton::sufficientDecrease(ev.norm(),trial.norm(),scale); })) return true;
 
     if (!model.np || ev.mass<=massTol) return false;
     // Recover pressure at fixed T,X on a singular or non-descent step,
@@ -1010,7 +1016,7 @@ bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result,
     const Vec recovery=newton::recoveryDirection(ev.jac,ev.residual);
     return recovery.size() && tryDirection(model,y,ev,recovery,
         [&](const Vec& trial) { return model.evaluate(trial,result,ev.norm()); },
-        [&](const Evaluation& trial) { return trial.norm()<ev.norm(); });
+        [&](const Evaluation& trial,double) { return trial.norm()<ev.norm(); });
 }
 
 // A duct trial can switch between a prescribed room temperature and a
@@ -1304,14 +1310,28 @@ struct TrialCandidate {
         }
     }
 
+    bool recoverPressure(ventilation::PassiveDeadEndReduction& reduction, PressureMap& expanded,
+                         double tolerance) const {
+        auto& vg=model.vg;
+        for (auto v : vg.vertices())
+            expanded[vg[v].key]=model.pi[v]>=0 ? y[model.pi[v]] : vg[v].current_p;
+        return reduction.expandPressures(expanded,tolerance,[&](Vertex v) {
+            const double t=model.ti[v]>=0 ? y[model.np+model.ti[v]] : vg[v].current_t;
+            const double x=ev.humidity.empty() ? vg[v].current_x : ev.humidity[model.plan.thermalIndex[v]];
+            return ventilation::pressureDensity(t,x);
+        });
+    }
+
     void commit(VentilationNetwork& vent, ThermalNetwork& thermal,
-                const SimulationConstants& constants, Method method, bool refresh) const {
+                const SimulationConstants& constants, Method method, bool refresh,
+                const PressureMap* expanded=nullptr) const {
         auto& graph = vent.getGraph();
         const bool direct = isDirectMethod(method);
         if (direct && !commitDirect(thermal, graph, method == Method::CoupledNewton, refresh)) return;
         const int np = model.np;
         for (auto v : graph.vertices()) {
-            if (model.pi[v]>=0) graph[v].current_p=y[model.pi[v]];
+            if (expanded) graph[v].current_p=expanded->at(graph[v].key);
+            else if (model.pi[v]>=0) graph[v].current_p=y[model.pi[v]];
             if (model.ti[v]>=0) graph[v].current_t=y[np+model.ti[v]];
         }
         if (direct) {
@@ -1397,6 +1417,23 @@ static const char* prepareTrial(const TrialInputs& in, CoupledSystem& model,
     return nullptr;
 }
 
+// All trials pass through one full-state verification and commit path.
+static void verifyAndCommit(const TrialInputs& in, TrialCandidate& candidate,
+                            ventilation::PassiveDeadEndReduction* reduction) {
+    const bool direct=isDirectMethod(in.method);
+    const auto& c=in.constants;
+    if (direct && !candidate.verifyDirect(c)) return;
+    if (direct && in.profile) in.profile->enter(NewtonProfile::Commit);
+    PressureMap expanded;
+    if (reduction && !reduction->empty() &&
+        !candidate.recoverPressure(*reduction,expanded,c.ventilationTolerance)) {
+        candidate.reject("pressure_recovery");
+        return;
+    }
+    candidate.commit(in.vent,in.thermal,c,in.method,in.refresh,
+                     expanded.empty() ? nullptr : &expanded);
+}
+
 static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int budget) {
     const auto& constants = inputs.constants;
     auto* profile = inputs.profile;
@@ -1406,6 +1443,11 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
         return result;
     };
     const bool direct = isDirectMethod(inputs.method);
+    // Fixed-command pressure trials share the ventilation solver's exact
+    // dead-end reduction; a variable fan must retain its full topology.
+    auto& vg=inputs.vent.getGraph();
+    std::optional<ventilation::PassiveDeadEndReduction> reduction;
+    if (direct && constants.pressureCalc && !inputs.solveDuct) reduction.emplace(vg);
     CoupledSystem model(inputs.vent, inputs.thermal, eliminateWater, constants.pressureCalc);
     if (auto reason = prepareTrial(inputs, model, result, eliminateWater)) return reject(reason);
     Vec y(model.unknownCount());
@@ -1430,11 +1472,10 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
                 if (action == DuctTrial::Action::Reevaluate) continue;
                 if (action == DuctTrial::Action::Reject) return result;
             }
-            if (!model.checkFull(y,ev,result,direct)) return reject("full_balance");
+            if (ev.provisionalTemperature || !model.checkFull(y,ev,result,direct))
+                return reject("full_balance");
             TrialCandidate candidate{model, y, ev, result, inputs.controlOnly};
-            if (direct && !candidate.verifyDirect(constants)) return result;
-            if (direct && profile) profile->enter(NewtonProfile::Commit);
-            candidate.commit(inputs.vent, inputs.thermal, constants, inputs.method, inputs.refresh);
+            verifyAndCommit(inputs,candidate,reduction ? &*reduction : nullptr);
             return result;
         }
         if (it == budget) break;

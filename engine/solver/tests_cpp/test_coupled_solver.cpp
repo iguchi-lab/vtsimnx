@@ -56,11 +56,15 @@ void testReducedNewton() {
 
     Eigen::VectorXd y(3);
     y << 0., 0., 23.;
-    check(newton::backtrack(y,d,[](const auto& z) { return z[0] <= .5; }) &&
+    check(newton::backtrack(y,d,[](const auto& z,double scale) { return z[0] <= .5 && scale <= .5; }) &&
           y[0]==.5 && y[1]==1. && y[2]==23., "pressure step keeps temperature fixed");
+    check(!newton::sufficientDecrease(1.,.9999,1.) &&
+          newton::sufficientDecrease(1.,.9999,.0625) &&
+          newton::sufficientDecrease(1.,.9,1.),
+          "Newton backtracking requires proportional decrease");
     const auto before = y;
     int probes = 0;
-    check(!newton::backtrack(y,d,[&](auto& z) {
+    check(!newton::backtrack(y,d,[&](auto& z,double) {
         ++probes;
         check(z[2]==23., "reset fixed variables before every projection");
         z[2] = -100.;

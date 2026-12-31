@@ -178,6 +178,38 @@ void testRestoredDeadEndKeepsEvaluatedZero() {
     expectNear(graph[edge].flow_rate, result.branchFlows.at("leaf"), 0.0, "restored leaf uses the same zero");
 }
 
+void testRecoverCandidatePressureUsesCandidateDensity() {
+    std::ostringstream logs;
+    SimulationConstants c{};
+    c.pressureCalc=true;
+    c.ventilationTolerance=1e-8;
+    auto boundary=makeNode("EXT");
+    boundary.calc_p=false;
+    auto end=makeNode("END");
+    auto branch=makeGapEdge("leaf","leaf","EXT","END",.01,1.);
+    branch.h_from=1.;
+    branch.h_to=2.;
+    VentilationNetwork net;
+    net.buildFromData({boundary,end},{branch},c,logs);
+    auto& graph=net.getGraph();
+    const Vertex ext=net.getKeyToVertex().at("EXT"), leaf=net.getKeyToVertex().at("END");
+    const double oldP=graph[leaf].current_p;
+    const auto oldT=graph[leaf].current_t;
+    ventilation::PassiveDeadEndReduction reduction(graph);
+    expectTrue(!reduction.empty() && !graph[leaf].calc_p,"candidate leaf is eliminated");
+    PressureMap state{{"EXT",10.},{"END",oldP}};
+    const auto density=[&](Vertex v) { return v==ext ? 1.1 : 1.3; };
+    expectTrue(reduction.expandPressures(state,c.ventilationTolerance,density),
+               "candidate pressure recovers an exact zero-flow branch");
+    const double expected=10.-ventilation::hydrostaticHead(1.1,1.)+
+                          ventilation::hydrostaticHead(1.3,2.);
+    expectNear(state.at("END"),expected,1e-13,"back substitution uses candidate density");
+    expectNear(graph[leaf].current_p,oldP,0.,"recovery does not publish trial pressure");
+    expectNear(graph[leaf].current_t,oldT,0.,"recovery does not publish trial temperature");
+    expectTrue(graph[leaf].calc_p && graph[graph.edges().front()].current_enabled,
+               "topology is restored before commit");
+}
+
 // Switch nonzeros without changing matrix size or nnz.
 struct SwitchLaw final {
     bool swap = false;
@@ -349,6 +381,7 @@ int main() {
     testArrayAggregationOrderAndReset();
     testAcceptedBranchesReachHeatAndHumidity();
     testRestoredDeadEndKeepsEvaluatedZero();
+    testRecoverCandidatePressureUsesCandidateDensity();
     if (g_failures == 0) {
         std::cout << "[OK] all tests passed\n";
         return 0;
