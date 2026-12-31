@@ -5,6 +5,7 @@
 #include "core/humidity/material_phase.h"
 #include "reduced_jacobian_check.h"
 #include "aircon/aircon_airflow.h"
+#include "aircon/aircon_latent.h"
 #include "core/coupled_assembly.h"
 #include "core/humidity/humidity_coupling.h"
 #include "core/ventilation/flow_curve_runtime.h"
@@ -55,11 +56,15 @@ void testReducedNewton() {
 
     Eigen::VectorXd y(3);
     y << 0., 0., 23.;
-    check(newton::backtrack(y,d,[](const auto& z) { return z[0] <= .5; }) &&
+    check(newton::backtrack(y,d,[](const auto& z,double scale) { return z[0] <= .5 && scale <= .5; }) &&
           y[0]==.5 && y[1]==1. && y[2]==23., "pressure step keeps temperature fixed");
+    check(!newton::sufficientDecrease(1.,.9999,1.) &&
+          newton::sufficientDecrease(1.,.9999,.0625) &&
+          newton::sufficientDecrease(1.,.9,1.),
+          "Newton backtracking requires proportional decrease");
     const auto before = y;
     int probes = 0;
-    check(!newton::backtrack(y,d,[&](auto& z) {
+    check(!newton::backtrack(y,d,[&](auto& z,double) {
         ++probes;
         check(z[2]==23., "reset fixed variables before every projection");
         z[2] = -100.;
@@ -576,6 +581,13 @@ void hvac(SimulationConstants c) {
           "opposite heating load is provisional for ON/OFF");
     check(!feasibleRacTrial(ac,20,.008,30,.2,true,&reason) &&
           reason && std::string(reason)=="rac_capacity","reject excessive enthalpy lift");
+    controlOnly=false;
+    check(!feasibleRacTrial(ac,20,.008,30,.2,true,&reason,&controlOnly) && !controlOnly,
+          "temperature-priority trial retains its dedicated coil constraint");
+    auto humidityUnit=ac;
+    humidityUnit.control_mode=AirconControlMode::HumidityPriority;
+    check(feasibleRacTrial(humidityUnit,20,.008,30,.2,true,&reason,&controlOnly) && controlOnly,
+          "humidity-priority over-limit candidate may only propose a control change");
     check(!feasibleRacTrial(ac,20,.008,61,.01,true,&reason) &&
           reason && std::string(reason)=="rac_temperature_guard","separate numerical guard");
     check(feasibleRacTrial(ac,20,.008,30,.1,true) &&
@@ -846,14 +858,8 @@ void moistWallReuse(SimulationConstants c) {
 // controller law and audit the room and coil balances independently.
 void moistDuctFan(SimulationConstants c) {
     const TrialMode pt("auto_hvac"), ptx("newton_moist_coupled");
-    for (auto change : {"onoff", "flow", "condensation", "humidity"}) {
-        check(pt.retriesBoundary(change,true) && !pt.retriesBoundary(change,false) &&
-              ptx.retriesBoundary(change,false), "retry respects timestep selection");
-    }
-    check(!pt.retriesBoundary("capacity",true) && ptx.retriesBoundary("capacity",false),
-          "PT preserves the outer capacity search");
-    check(!pt.retriesBoundary("",true) &&
-          !ptx.retriesBoundary("",true), "unchanged boundaries preserve sequential recovery");
+    check(pt.useNewton(true) && !pt.useNewton(false) && ptx.useNewton(false),
+          "automatic selection still respects cooldown; explicit coupled mode is retained");
     c.humidityCalc=c.moistEnthalpyEnabled=c.moistureCouplingEnabled=true;
     c.temperatureRelaxation=c.humidityRelaxation=1.;
     c.latentCouplingMode=0;
@@ -1126,9 +1132,11 @@ void fixedFlowMoistTX(SimulationConstants c) {
 
 // Water reduction must not turn sensible transport into enthalpy transport.
 // Its full thermal postprocess has no dry-row edge cache.
-void sensibleDirectCoolingWater(SimulationConstants c) {
+void directCoolingWater(SimulationConstants c, const std::string& latent="rh95",
+                        double rating=8., double surfaceFloor=5.) {
     c.humidityCalc = c.moistureCouplingEnabled = true;
-    c.moistEnthalpyEnabled = c.ventilationMoistDensity = c.ventilationMassBalance = false;
+    c.moistEnthalpyEnabled = latent!="rh95";
+    c.ventilationMoistDensity = c.ventilationMassBalance = false;
     c.temperatureRelaxation = c.humidityRelaxation = 1.;
     c.latentCouplingMode = 0;
     VertexProperties oa{}, room{}, ac{};
@@ -1142,6 +1150,10 @@ void sensibleDirectCoolingWater(SimulationConstants c) {
     ac.current_pre_temp=ac.current_requested_pre_temp=27.;
     ac.aircon_control_state=AirconControlState::SetpointControlled;
     ac.ac_spec=nlohmann::json::parse(R"({"Q":{"heating":{"max":8.0},"cooling":{"max":8.0}},"latent_method":"rh95"})");
+    ac.ac_spec["latent_method"]=latent;
+    ac.ac_spec["Q"]["cooling"]["max"]=rating;
+    ac.ac_spec["bf"]=.2; ac.ac_spec["Af"]=.133; ac.ac_spec["Ao"]=4.84;
+    ac.min_coil_temperature=surfaceFloor;
     ac.initializeAirconSpec();
     auto fixed=[](const char* from,const char* to,double volume) {
         auto e=edge("fixed_flow",from,to,0.);
@@ -1156,17 +1168,38 @@ void sensibleDirectCoolingWater(SimulationConstants c) {
     std::ostringstream logs;
     vent.buildFromData({oa,room,ac},flows,c,logs);
     thermal.buildFromData({oa,room,ac},{wall},flows,c,logs);
+    ThermalSolverLinearDirect::captureUnconstrainedTemperatureReference(thermal);
     std::vector<double> history(thermal.getGraph().vertexCount());
     for (auto v : thermal.getGraph().vertices()) history[v]=thermal.getGraph()[v].current_x;
     thermal.setMoistEnthalpyHumidityXn(history);
     const char* reason=nullptr;
-    const bool accepted=tryPrediction(vent,thermal,c,logs,TrialMode("auto_hvac"),&reason,false,nullptr,&humidity);
+    const bool accepted=tryPrediction(vent,thermal,c,logs,TrialMode(
+        c.moistEnthalpyEnabled ? "newton_moist_coupled" : "auto_hvac"),&reason,false,nullptr,&humidity);
     check(accepted && thermal.getLastThermalConverged(),
           std::string("sensible cooling water trial: ")+(reason?reason:"none"));
-    check(std::abs(thermal.getNode("R").current_t-27.)<1e-6 &&
-          thermal.getLastThermalMaxBalance()<1e-5,"sensible water trial full heat balance");
-    check(ThermalSolverLinearDirect::validateCurrentState(thermal,c,1e-6,logs),
-          "sensible water trial independent postprocess");
+    const auto& unit=thermal.getNode("AC");
+    const double tr=thermal.getNode("R").current_t;
+    const bool limited=rating<1. || surfaceFloor>5.;
+    check((limited ? tr>27. : std::abs(tr-27.)<1e-6) &&
+          thermal.getLastThermalMaxBalance()<1e-5,"direct water trial full heat balance");
+    check((unit.aircon_control_state==AirconControlState::CapacityLimited)==limited,
+          "direct cooling constraint state");
+    if (c.moistEnthalpyEnabled) {
+        // Test independently computed full coil duty and all columns of
+        // the actual min-complementarity residual, away from row ties.
+        const auto& x=humidity.humiditySolverContext().xSolved;
+        const double xi=x[thermal.getKeyToVertex().at("R")], xo=x[thermal.getKeyToVertex().at("AC")];
+        const double m=.15*archenv::DENSITY_DRY_AIR;
+        const double q=m*thermal_moist_air::enthalpyRise(unit.current_t,xo,tr,xi);
+        const auto loads=aircon::latent::evaluateCoolingCoil(unit,tr,unit.current_t,xi,m);
+        check(q>0. && q<=rating*1000. && loads.coilTemp>=surfaceFloor,"direct cooling physical limits");
+        if (rating<1.) check(std::abs(q-(rating*1000.-.01))<1e-5,"rating row binding");
+        if (surfaceFloor>5.) check(loads.coilTemp-surfaceFloor<1e-6,"surface row binding");
+        coupled_solver::test::checkReducedJacobian(vent,thermal,c,false,false,&humidity);
+    } else {
+        check(ThermalSolverLinearDirect::validateCurrentState(thermal,c,1e-6,logs),
+              "sensible water trial independent postprocess");
+    }
 }
 
 void moistDirect(SimulationConstants c) {
@@ -1302,7 +1335,12 @@ int main() {
         if (mode == 0) {
             roomSweep(c);
             fixedFlowMoistTX(c);
-            sensibleDirectCoolingWater(c);
+            directCoolingWater(c);
+            for (const std::string latent : {"bf","coil_aoaf"}) {
+                directCoolingWater(c,latent);
+                directCoolingWater(c,latent,.3);
+                directCoolingWater(c,latent,8.,25.);
+            }
             moistDirect(c); moistWorkspaceReuse(c);
             moistWallReuse(c); moistDuctFan(c);
             for (const std::string kind : {"gap", "pressure_loss", "simple_opening"}) {

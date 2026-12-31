@@ -26,6 +26,7 @@ struct Evaluation {
     const char* assemblyFailure = nullptr;
     double coilHeat = 0.;
     bool coolingFeasible = true;
+    bool provisionalTemperature = false;
     aircon::latent::LatentProcessResult coolingLoads{};
     std::vector<double> humidity; // local, never committed during line search
     std::vector<bool> wetRecovery; // phase set local to this candidate

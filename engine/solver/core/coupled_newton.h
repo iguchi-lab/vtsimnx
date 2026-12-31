@@ -47,6 +47,13 @@ inline Eigen::VectorXd recoveryDirection(const Eigen::MatrixXd& jac, const Eigen
     return step;
 }
 
+// A Newton direction predicts a residual reduction proportional to its
+// step length. Demand a small fraction of that decrease rather than
+// accepting an almost unchanged residual at a flow-direction reversal.
+inline bool sufficientDecrease(double previous, double next, double scale) {
+    return next < (1. - 1e-3*scale)*previous;
+}
+
 // Each probe starts from the same state. The caller can project the trial
 // point and accepts it only after evaluating the applicable residual.
 template<class Accept>
@@ -56,7 +63,7 @@ bool backtrack(Eigen::VectorXd& y, const Eigen::VectorXd& d, Accept accept) {
         candidate.head(d.size()) = y.head(d.size()) + scale*d;
         const auto fixed = y.size()-d.size();
         if (fixed) candidate.tail(fixed) = y.tail(fixed);
-        if (!accept(candidate)) continue;
+        if (!accept(candidate,scale)) continue;
         y.swap(candidate);
         return true;
     }
