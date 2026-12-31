@@ -137,7 +137,7 @@ LIMITS = [
     (COUPLED, "static Result solveWithHumidityPolicy", 14, 2),
     (COUPLED, "bool tryPrediction", 26, 3),
     (COUPLED, "bool addCoilConstraint", 13, 4),
-    (COUPLED, "bool evaluateDuctFan", 4, 2),
+    (COUPLED, "bool evaluateDuctControl", 4, 2),
     (COUPLED, "bool verifyDirect", 21, 3),
     (COUPLED, "bool commitDirect", 13, 2),
     (COUPLED, "Action check", 18, 4),
