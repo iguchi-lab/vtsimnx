@@ -12,7 +12,8 @@ from .test_multiroom_vent import _raw_two_room_opening_case
 @pytest.mark.physics
 @requires_solver
 @pytest.mark.parametrize("conductance,feasible", [(70., True), (130., False)])
-def test_rac_capacity_recheck(solver_workdir, monkeypatch, conductance, feasible):
+@pytest.mark.parametrize("method", ["rh95", "bf", "coil_aoaf"])
+def test_rac_capacity_recheck(solver_workdir, monkeypatch, conductance, feasible, method):
     # Initial moisture is high but dry outdoor air rapidly changes the inlet
     # X. The smaller heat load can meet the setpoint with the actual X;
     # the larger heat load must still use the normal capacity controller.
@@ -33,7 +34,9 @@ def test_rac_capacity_recheck(solver_workdir, monkeypatch, conductance, feasible
     raw["aircon"] = _raw_hvac_onoff_case()["aircon"]
     ac = raw["aircon"][0]
     ac.update(model="RAC", set="room_a", outside="out_h", pre_temp=26., mode=["COOLING"] * 6)
-    ac["ac_spec"]["latent_method"] = "rh95"
+    ac["ac_spec"]["latent_method"] = method
+    if method == "coil_aoaf":
+        ac["ac_spec"]["Ao"] = 4.84
     ac["ac_spec"]["Q"]["cooling"]["max"] = 1.8
     out, art = run_from_raw(raw_config=raw, run_id="capacity_recheck",
                             tmp_base_dir=solver_workdir, add_aircon=True,
@@ -57,7 +60,11 @@ def test_rac_capacity_recheck(solver_workdir, monkeypatch, conductance, feasible
         assert auto["final_coupled"] == 6
     else:
         assert min(temperature) > 26.
-        assert auto["final_sequential"] > 0
+        if method == "rh95":
+            assert auto["final_sequential"] > 0
+        else:
+            assert auto["fallback"] == auto["final_sequential"] == 0
+            assert auto["final_coupled"] == 6
 
     # The dry room balance uses c_pa. Equipment duty splits the inlet-to-
     # outlet enthalpy change at mean X and mean T (no reheat here).

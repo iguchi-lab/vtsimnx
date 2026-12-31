@@ -380,6 +380,16 @@ void testCoilEnthalpyPartials() {
             check(heat.dOutT,(total(ti,to+ht,x,mass)-total(ti,to-ht,x,mass))/(2*ht),"Tout");
             check(heat.dInX,(total(ti,to,x+hx,mass)-total(ti,to,x-hx,mass))/(2*hx),"Xin");
             check(heat.dMass,(total(ti,to,x,mass+hm)-total(ti,to,x,mass-hm))/(2*hm),"mass");
+            if (aircon::latent::usesPhysicalCoil(ac)) {
+                const auto surface=[&](double a,double b,double c,double m) {
+                    return aircon::latent::evaluateCoolingCoil(ac,a,b,c,m).coilTemp;
+                };
+                const auto& d=trial.value().loads.surfacePartials;
+                check(d.dInT,(surface(ti+ht,to,x,mass)-surface(ti-ht,to,x,mass))/(2*ht),"surface Tin");
+                check(d.dOutT,(surface(ti,to+ht,x,mass)-surface(ti,to-ht,x,mass))/(2*ht),"surface Tout");
+                check(d.dInX,(surface(ti,to,x+hx,mass)-surface(ti,to,x-hx,mass))/(2*hx),"surface Xin");
+                check(d.dMass,(surface(ti,to,x,mass+hm)-surface(ti,to,x,mass-hm))/(2*hm),"surface mass");
+            }
         }
     // Heating conserves humidity. Its total duty varies with inlet X
     // through moist-air heat capacity, but no water is removed.

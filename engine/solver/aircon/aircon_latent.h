@@ -21,6 +21,7 @@ struct LatentProcessResult {
     // 除湿量 [kg/s]（正=凝縮で空気から除去）。mDot*(xIn-xSupply)+
     double condensationRateKgPerS = 0.0;
     double coilTemp = 0.0;             // [degC]
+    CoilPartials surfacePartials{0.,1.,0.,0.}; // dT_coil/d(Tin,Tout,Xin,m) when linearized
     double coilX = 0.0;                // [kg/kg(DA)]
     double effectiveBypassFactor = 0.0; // operating-flow value, for coil diagnostics
     double supplyRhPercent = 0.0;      // [%]

@@ -3,6 +3,7 @@
 #include "core/coupled_solver.h"
 #include "aircon/aircon_airflow.h"
 #include "aircon/aircon_capacity.h"
+#include "aircon/aircon_latent.h"
 #include "hrv/hrv_controller.h"
 #include "network/humidity_network.h"
 
@@ -57,7 +58,9 @@ bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bo
     const bool duct = aircon::airflow::isDuctCentralModel(node);
     const bool refresh = duct && refreshDuctLimit && node.on;
     const bool cooling = node.current_mode == AirconRequestedMode::Cooling;
-    if (!validMoistControlState(node, refresh, fixedFan || prescribedDirect)) return false;
+    const bool directCooling=aircon::capacity::directRoomTemperatureControl(node) &&
+        cooling && aircon::latent::usesPhysicalCoil(node);
+    if (!validMoistControlState(node, refresh, fixedFan || prescribedDirect || directCooling)) return false;
     if (!(node.on && cooling) && node.aircon_moisture_removal_kg_s != 0.) return false;
 
     // A duct needs an established fan setting. A direct unit has fixed flow.
