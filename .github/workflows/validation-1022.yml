@@ -1,7 +1,7 @@
-name: Compare coil-floor MCP and humidity retry 1022
+name: Compare PTX reduced thermal-block recovery 1022
 on:
   push:
-    branches: [validation/1022-ptx-coil-floor-retry]
+    branches: [validation/1022-ptx-thermal-block]
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,7 +50,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52881781986
+          run-id: 52882976164
           name: sequential-probe
           path: binaries/release
       - uses: actions/download-artifact@v4
@@ -82,7 +82,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ptx-coil-floor-retry-${{ matrix.name }}
+          name: ptx-thermal-block-${{ matrix.name }}
           path: reports/
           if-no-files-found: warn
           retention-days: 30

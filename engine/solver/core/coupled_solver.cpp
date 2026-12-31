@@ -932,12 +932,38 @@ bool seedPressure(const CoupledSystem& model, Vec& y, const std::vector<double>&
     return true;
 }
 
+// When the pressure rows have already settled, a non-descent direction
+// across a flow/condensation switch can be recovered in the reduced
+// temperature-water block. This is only a candidate direction: the same
+// joint residual, line search and final physical checks remain authoritative.
+// Charge the rejected full-direction attempt to the original Newton budget.
+bool recoverThermalBlock(const CoupledSystem& model, Vec& y, Evaluation& ev,
+                         Result& result, int& iteration, int budget) {
+    if (!model.water || !model.moist.enabled || model.duct ||
+        model.reducedCooling.size()!=1 || iteration+1>=budget || ev.mass>massTol) return false;
+    const auto& ac=model.tg[model.vertexAtRow[model.reducedCooling.front().outlet]];
+    if (ac.control_mode!=AirconControlMode::HumidityPriority ||
+        !aircon::airflow::isDuctCentralModel(ac) || !aircon::latent::usesPhysicalCoil(ac)) return false;
+    ++iteration;
+    const Vec dt=newton::direction(ev.jac.bottomRightCorner(model.nt,model.nt),ev.residual.tail(model.nt));
+    if (dt.size()!=model.nt) return false;
+    Vec step=Vec::Zero(y.size());
+    step.tail(model.nt)=dt;
+    const bool recovered=tryDirection(model,y,ev,step,
+        [&](const Vec& trial) { return model.evaluate(trial,result,ev.norm()); },
+        [&](const Evaluation& trial) { return trial.norm()<ev.norm(); });
+    if (recovered && std::getenv("VTSIMNX_PROBE_SEQUENTIAL"))
+        std::fprintf(stderr,"MCP_BLOCK_RECOVERED\t%d\t%.17g\t%.17g\n",iteration,ev.mass,ev.heat);
+    return recovered;
+}
+
 bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result, int& iteration, int budget) {
     const Vec d=newton::direction(ev.jac,ev.residual);
     if (d.size() && tryDirection(model,y,ev,d,
         [&](const Vec& trial) { return model.evaluate(trial,result,ev.norm()); },
         [&](const Evaluation& trial) { return trial.norm() < ev.norm(); })) return true;
 
+    if (recoverThermalBlock(model,y,ev,result,iteration,budget)) return true;
     if (!model.np || ev.mass<=massTol) return false;
     // Recover pressure at fixed T,X on a singular or non-descent step,
     // charging both the failed search and the pressure solves to the budget.
