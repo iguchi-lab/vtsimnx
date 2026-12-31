@@ -795,16 +795,23 @@ struct CoupledSystem {
         pressureRows().addMassColumns(out.jac,row,terms,d.dMass,out,dx);
     }
 
+    MassTerms fixedInletTerms(int i, int j, const Evaluation& ev) const {
+        const auto& ac=tg[vertexAtRow[i]];
+        const auto& inlet=tg[vertexAtRow[j]].key;
+        if (aircon::capacity::directRoomUnit(ac))
+            return inletMassTerms(vg,inlet,ac.key,ev);
+        return massTerms(vg,inlet,ac.key);
+    }
+
     bool applyFixedCoilLimit(std::size_t k, const Vec& y, Evaluation& out, const Mat* dx) const {
         const auto [i,j] = reducedCooling[k];
         const auto& ac=tg[vertexAtRow[i]];
         const auto maximum=aircon::capacity::resolveMaxHeatCapacity(ac,OperationMode::Cooling);
         if (!maximum || !std::isfinite(*maximum) || !(*maximum>0.)) return false;
         const auto& loads=out.reducedCoolingLoads[k];
-        const auto terms=massTerms(vg,tg[vertexAtRow[j]].key,ac.key);
-        const auto& inflow=water->terms.inflow[vertexAtRow[i]];
-        if (inflow.size()!=1 || inflow.front().first!=vertexAtRow[j]) return false;
-        const double m=inflow.front().second;
+        const auto terms=fixedInletTerms(i,j,out);
+        // prepareCoolingWaterRow already verified the sole water inlet.
+        const double m=water->terms.inflow[vertexAtRow[i]].front().second;
         if (!(m>0.) || std::abs(mass(terms,out)-m)>massTol) return false;
         const auto heat=thermal_moist_air::linearizeTransport(y[np+j],out.humidityAt(tg,vertexAtRow[j]),
             y[np+i],loads.supplyX,m);
@@ -846,7 +853,7 @@ struct CoupledSystem {
         if (ev.fixedLimits[k]==Evaluation::FixedLimit::Surface)
             return std::min(x[full.colIndices[i].front()]-full.b[i],surfaceSlack(ac,loads));
         const auto maximum=aircon::capacity::resolveMaxHeatCapacity(ac,OperationMode::Cooling);
-        const auto terms=massTerms(vg,tg[vertexAtRow[j]].key,ac.key);
+        const auto terms=fixedInletTerms(i,j,ev);
         const auto heat=thermal_moist_air::linearizeTransport(x[j],ev.humidityAt(tg,vertexAtRow[j]),
             x[i],loads.supplyX,mass(terms,ev));
         return aircon::capacity::boundedSearchTargetW(*maximum)+heat.residualW;
@@ -1273,6 +1280,16 @@ struct TrialCandidate {
         for (const auto& [v,heat] : duties) tg[v].required_heat_w = heat;
     }
 
+    void commitFixedLimits(Graph& tg) const {
+        for (std::size_t k=0; k<ev.fixedLimits.size(); ++k) {
+            if (ev.fixedLimits[k]==Evaluation::FixedLimit::None) continue;
+            const int i=model.reducedCooling[k].outlet;
+            auto& ac=tg[model.vertexAtRow[i]];
+            ac.current_pre_temp=model.x[model.full.colIndices[i].front()];
+            ac.aircon_control_state=AirconControlState::CapacityLimited;
+        }
+    }
+
     bool commitDirect(ThermalNetwork& thermal, Graph& graph, bool coupled, bool refresh) const {
         const int n = model.nt, np = model.np;
         auto& ctx = thermal.directTContext();
@@ -1305,13 +1322,7 @@ struct TrialCandidate {
             result.ductHeatingLimited = model.duct->sign > 0.;
             result.ductCoolingLimited = model.duct->sign < 0.;
         } else if (!ev.fixedLimits.empty()) {
-            for (std::size_t k=0; k<ev.fixedLimits.size(); ++k) {
-                if (ev.fixedLimits[k]==Evaluation::FixedLimit::None) continue;
-                const int i=model.reducedCooling[k].outlet;
-                auto& ac=tg[model.vertexAtRow[i]];
-                ac.current_pre_temp=model.x[model.full.colIndices[i].front()];
-                ac.aircon_control_state=AirconControlState::CapacityLimited;
-            }
+            commitFixedLimits(tg);
         } else if (refresh) {
             auto& ac = tg[model.vertexAtRow[model.outlets.front()]];
             ac.current_pre_temp = ac.current_requested_pre_temp;

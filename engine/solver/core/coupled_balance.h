@@ -113,6 +113,17 @@ MassTerms massTerms(const Graph& vg, const std::string& from, const std::string&
     return terms;
 }
 
+// A direct room unit has both intake and discharge between the same two
+// vertices. Its coil duty uses the positive inlet mass, not net circulation.
+MassTerms inletMassTerms(const Graph& vg, const std::string& from, const std::string& to,
+                         const Evaluation& ev) {
+    auto terms=massTerms(vg,from,to);
+    terms.erase(std::remove_if(terms.begin(),terms.end(),[&](const auto& term) {
+        return term.second*ev.flows[term.first].mass <= 0.;
+    }),terms.end());
+    return terms;
+}
+
 static double mass(const MassTerms& terms, const Evaluation& ev) {
     double m = 0.;
     for (const auto& [k,sign] : terms) m += sign * ev.flows[k].mass;
