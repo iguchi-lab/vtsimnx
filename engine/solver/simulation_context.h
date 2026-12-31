@@ -85,6 +85,7 @@ struct InnerCouplingContext {
     // A changed physical boundary reopens PTX once. Rechecking an
     // unchanged rejected state does not.
     std::string_view changedBoundary{};
+    long simulationTimestepIndex = 0; // validation trace only
 
     void refineMoistureBoundary(double temperatureLimitK, bool refineFlow);
     void refineCondensation();
@@ -114,7 +115,7 @@ inline int toLogIndex1Based(std::size_t zeroBased) noexcept {
 }
 
 inline InnerCouplingContext makeInnerCouplingContext(Context& ctx) {
-    return InnerCouplingContext{
+    auto inner = InnerCouplingContext{
         ctx.ventilation,
         ctx.thermal,
         ctx.humidity,
@@ -125,6 +126,8 @@ inline InnerCouplingContext makeInnerCouplingContext(Context& ctx) {
         ctx.metrics,
         &ctx.automatic,
     };
+    inner.simulationTimestepIndex = ctx.simulationTimestepIndex;
+    return inner;
 }
 
 inline AirconIterationContext makeAirconIterationContext(Context& ctx, std::string_view meta) {

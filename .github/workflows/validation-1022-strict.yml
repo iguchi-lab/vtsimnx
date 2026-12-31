@@ -1,0 +1,89 @@
+name: Audit every sequential entrance and block it before fallback
+on:
+  push:
+    branches: [validation/1022-single-trial-strict-v2]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Build exact candidate and instrumented candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 663e02469d87d8d55f4869e1318317ab8bdbf042
+          sources=(engine/solver/simulation_inner_coupling.cpp engine/solver/simulation_context.h)
+          for src in "${sources[@]}"; do git show HEAD^:"$src" > "$src"; done
+          bash engine/scripts/install_solver_apt_deps.sh
+          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
+          cmake --build engine/build-solver -j"$(nproc)" --target vtsimnx_solver
+          mkdir -p binaries/release binaries/probe
+          cp engine/build/vtsimnx_solver binaries/release/
+          for src in "${sources[@]}"; do git show HEAD:"$src" > "$src"; done
+          cmake --build engine/build-solver -j"$(nproc)" --target vtsimnx_solver
+          cp engine/build/vtsimnx_solver binaries/probe/
+          sha256sum binaries/{release,probe}/vtsimnx_solver
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exact-and-strict
+          path: binaries/
+          if-no-files-found: error
+          retention-days: 3
+  audit:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: 4-sensible, args: '--grade 4 --transport sensible'}
+          - {name: 4-enthalpy, args: '--grade 4 --transport enthalpy'}
+          - {name: 6-sensible, args: '--grade 6 --transport sensible'}
+          - {name: 6-enthalpy, args: '--grade 6 --transport enthalpy'}
+          - {name: direct, args: '--house ac4'}
+          - {name: duct, args: '--house duct'}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: exact-and-strict
+          path: binaries/
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Trace every call and prohibit fallback on the same inputs
+        env:
+          PYTHONPATH: .:engine
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+        run: |
+          set -euo pipefail
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/{release,probe}/vtsimnx_solver
+          mkdir -p reports
+          { git rev-parse HEAD; sha256sum binaries/{release,probe}/vtsimnx_solver; } > reports/environment.txt
+          python validation/1022_probe.py --release binaries/release/vtsimnx_solver --probe binaries/probe/vtsimnx_solver --reports reports ${{ matrix.args }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: single-trial-strict-${{ matrix.name }}
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 30
