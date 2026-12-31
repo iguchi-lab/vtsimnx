@@ -799,6 +799,19 @@ int main() {
         expectTrue(hold.frozen && hold.frozenOn, "hold records frozen ON");
         const auto stayed = holdOscillatingOnOff(false, true, hold);
         expectTrue(stayed.shouldBeOn && stayed.held, "frozen state is kept");
+        const auto physicalOff = holdOscillatingOnOff(false, true, hold, true);
+        expectTrue(!physicalOff.shouldBeOn && physicalOff.held && !hold.frozenOn,
+                   "physical stop can release an already frozen ON");
+        OnOffHoldState secondFlip{true, false, false};
+        const auto boundedOff = holdOscillatingOnOff(false, true, secondFlip, true);
+        expectTrue(!boundedOff.shouldBeOn && boundedOff.held && secondFlip.frozen,
+                   "physical stop freezes OFF instead of reversing duty");
+        OnOffHoldState durationOn{true, false, false};
+        const auto duration = holdOscillatingOnOff(true, true, durationOn, true);
+        expectTrue(duration.shouldBeOn && !duration.held, "ordinary ON request retains duration guard");
+        OnOffHoldState fresh{};
+        const auto firstOff = holdOscillatingOnOff(false, true, fresh, true);
+        expectTrue(!firstOff.shouldBeOn && !firstOff.held, "first OFF transition is not held");
     }
 
     {
