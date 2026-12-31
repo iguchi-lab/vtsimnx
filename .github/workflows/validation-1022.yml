@@ -1,0 +1,93 @@
+name: Minimal production recovery plus direct stop and scoped precision audit 1022
+on:
+  push:
+    branches: [validation/1022-product-next-audit]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build isolated production candidate
+        run: |
+          set -euo pipefail
+          bash engine/scripts/install_solver_apt_deps.sh
+          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
+          cmake --build engine/build-solver -j"$(nproc)"
+          ctest --test-dir engine/build-solver --output-on-failure
+          mkdir -p binaries/probe
+          cp engine/build/vtsimnx_solver binaries/probe/
+          sha256sum binaries/probe/vtsimnx_solver
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sequential-probe
+          path: binaries/probe/vtsimnx_solver
+          if-no-files-found: error
+          retention-days: 3
+  compare:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: standard-4-sensible, grade: 4, transport: sensible, script: 1022_standard_compare.py, args: '--annual'}
+          - {name: standard-4-enthalpy, grade: 4, transport: enthalpy, script: 1022_standard_compare.py, args: '--annual'}
+          - {name: standard-6-sensible, grade: 6, transport: sensible, script: 1022_standard_compare.py, args: '--annual'}
+          - {name: standard-6-enthalpy, grade: 6, transport: enthalpy, script: 1022_standard_compare.py, args: '--annual'}
+          - {name: humidity-4-enthalpy, grade: 4, transport: enthalpy, script: 1022_retry_compare.py, args: ''}
+          - {name: humidity-6-enthalpy, grade: 6, transport: enthalpy, script: 1022_retry_compare.py, args: ''}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52876924587
+          name: sequential-probe
+          path: binaries/release
+      - uses: actions/download-artifact@v4
+        with:
+          name: sequential-probe
+          path: binaries/probe
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50784201444
+          name: pinned-tokyo-weather
+          path: .
+      - name: Compare release and isolated production candidate
+        env:
+          PYTHONPATH: .:engine
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+          GRADE: ${{ matrix.grade }}
+          TRANSPORT: ${{ matrix.transport }}
+        run: |
+          set -euo pipefail
+          python -m pip install ".[dev,engine]"
+          chmod +x binaries/{release,probe}/vtsimnx_solver
+          mkdir -p reports
+          { git rev-parse HEAD; uname -a; lscpu; sha256sum binaries/{release,probe}/vtsimnx_solver; } > reports/environment.txt
+          printf "%s\n" "Parent production candidate: 0a4df2dfce55adf9b9d347de6b140836f754add6" > reports/candidate-sha.txt
+          git ls-files engine/solver | grep -E '\.(cpp|h|inc)$' | xargs wc -l > reports/source-lines.txt
+          python validation/${{ matrix.script }} ${{ matrix.args }} --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --reports reports --grade "$GRADE" --transport "$TRANSPORT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: product-next-${{ matrix.name }}
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 30
