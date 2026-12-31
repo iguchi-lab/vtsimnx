@@ -991,9 +991,17 @@ bool recoverThermalBlock(const CoupledSystem& model, Vec& y, Evaluation& ev,
     if (dt.size()!=model.nt) return false;
     Vec step=Vec::Zero(y.size());
     step.tail(model.nt)=dt;
+    // Infinity-norm search can stall when different switch rows trade the
+    // largest residual. Once pressure is settled, use the smooth squared
+    // thermal residual as an alternative globalization merit. Final joint
+    // convergence and physical checks are unchanged.
+    const double merit=ev.residual.tail(model.nt).squaredNorm();
     const bool recovered=tryDirection(model,y,ev,step,
         [&](const Vec& trial) { return model.evaluate(trial,result,ev.norm()); },
-        [&](const Evaluation& trial) { return trial.norm()<ev.norm(); });
+        [&](const Evaluation& trial) {
+            return std::isfinite(trial.norm()) && trial.mass<=massTol &&
+                trial.residual.tail(model.nt).squaredNorm()<merit;
+        });
     if (recovered && std::getenv("VTSIMNX_PROBE_SEQUENTIAL"))
         std::fprintf(stderr,"MCP_BLOCK_RECOVERED\t%d\t%.17g\t%.17g\n",iteration,ev.mass,ev.heat);
     return recovered;
