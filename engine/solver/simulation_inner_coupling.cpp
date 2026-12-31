@@ -646,7 +646,17 @@ coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::s
         (boundary == "capacity" || boundary == "humidity_search") &&
         (coupled_solver::fixedHumidityDuct(ctx.thermal) ||
          (prescribedWater && mode.moist() && coupled_solver::eligibleMoistState(ctx.thermal,false,true)));
-    if (!humidityControlRetry && (boundary == "humidity_search" || !mode.retriesBoundary(boundary, selected)))
+    // A direct-room capacity search changes its effective setpoint,
+    // not the pressure equations. The shared coil limits can be retried.
+    const auto& units = ctx.thermal.nodeGroups().aircons;
+    const auto& graph = ctx.thermal.getGraph();
+    const bool directCapacityRetry = ctx.constants.pressureCalc && !ctx.constants.moistEnthalpyEnabled &&
+        mode.useNewton(selected) && boundary == "capacity" && !units.empty() &&
+        std::all_of(units.begin(),units.end(),[&](Vertex v) {
+            return aircon::capacity::directRoomTemperatureControl(graph[v]);
+        });
+    if (!humidityControlRetry && !directCapacityRetry &&
+        (boundary == "humidity_search" || !mode.retriesBoundary(boundary, selected)))
         return coupled_solver::TrialMode{};
     if (mode.moist() && ctx.constants.logVerbosity > 0)
         ctx.logs << "[beta-coupling] retry moist " << boundary << '\n';

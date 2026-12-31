@@ -49,7 +49,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 52917759761
+          run-id: 52918893394
           name: sequential-probe
           path: binaries/release
       - uses: actions/download-artifact@v4
