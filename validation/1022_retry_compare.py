@@ -65,14 +65,15 @@ def main():
     p.add_argument("--grade",type=int,required=True)
     p.add_argument("--transport",required=True)
     p.add_argument("--reports",type=Path,required=True)
+    p.add_argument("--annual",action="store_true")
     args=p.parse_args()
     args.reports.mkdir(parents=True,exist_ok=True)
     result=[]
     for name, model, kind in probe.tokyo_cases(args.grade,args.transport):
-        if kind!="summer":
+        if (kind=="summer")==args.annual:
             continue
         data=probe.dump(model)
-        row={"case":name,"input_sha256":hashlib.sha256(data).hexdigest(),"steps":500}
+        row={"case":name,"input_sha256":hashlib.sha256(data).hexdigest(),"steps":model["simulation"]["index"]["length"]}
         with tempfile.TemporaryDirectory() as tmp:
             temp=Path(tmp)
             for label, path in (("baseline",args.baseline),("candidate",args.candidate)):
@@ -95,11 +96,16 @@ def main():
                           for f in ("thermal.temperature.f32.bin","humidity.x.f32.bin")],
               "operating mode changes",row.get("differences",{}).get("aircon.operating_mode.f32.bin",{}).get("changed"),
               flush=True)
-    assert len(result)==2,len(result)
+    assert len(result)==(8 if args.annual else 2),len(result)
     assert all(r["baseline"]["status"]==r["candidate"]["status"]=="ok"
                and "differences" in r
                and all(not v["nonfinite_mismatch"] for v in r["differences"].values())
                for r in result), "Physical audit or finite-series comparison failed"
+
+
+    if args.annual:
+        assert all(all(v["changed"]==0 for v in r["differences"].values())
+                   for r in result), "Annual temperature-priority results changed"
 
 
 if __name__=="__main__":
