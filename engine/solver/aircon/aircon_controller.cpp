@@ -357,6 +357,20 @@ void guardDirectCoolingDirection(const VertexProperties& unit, double roomT,
     }
 }
 
+// The anti-chatter hold may retain the fan, but not a thermostat
+// constraint that would heat the return air in cooling mode. Require
+// the actual duct inlet and a positive process flow.
+bool reverseRemoteCoolingDuty(const ThermalNetwork& thermal, const VertexProperties& unit,
+                              const FlowRateMap* flows) {
+    if (!flows || unit.current_mode != AirconRequestedMode::Cooling ||
+        !aircon::airflow::remoteDuctTemperatureControl(unit)) return false;
+    double inlet;
+    return aircon::network_utils::tryGetTempFromThermalNetwork(thermal, unit.in_node, inlet) &&
+        unit.current_t > inlet + aircon::tol::kTempBandK &&
+        aircon::network_utils::processFlow(thermal,unit.in_node,unit.key,flows).volume >
+            aircon::tol::kHasFlowM3s;
+}
+
 // Duration is measured from the accepted start of the timestep. Neither a
 // provisional fan trial nor an intermediate on/off change restarts the clock.
 void guardDuration(const VertexProperties& unit, const aircon::onoff::OnOffTimingLimits& timing,
@@ -509,8 +523,19 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
         // onoff_hold で上書きすると、停止判定やドライ還気混合が崩れる。
         if (!humidityEnabled && nodeProps.current_mode != AirconRequestedMode::Off) {
             const bool restart = result.on && !wasOn;
-            const auto held = aircon::onoff::holdOscillatingOnOff(
-                result.on, wasOn, timestep_.onOffHold[airconKey]);
+            auto& hold = timestep_.onOffHold[airconKey];
+            auto held = aircon::onoff::holdOscillatingOnOff(result.on, wasOn, hold);
+            // Duration/timing and provisional minimum-speed restart have
+            // already been considered. Only replace a hold that suppresses
+            // an ordinary OFF decision at a physically reversed coil.
+            if (moistEnthalpyEnabled_ && !provisionalSwitch && wasOn &&
+                !result.on && held.held && held.shouldBeOn &&
+                reverseRemoteCoolingDuty(thermalNetwork,nodeProps,flowRates)) {
+                hold.frozen = true;
+                hold.frozenOn = false;
+                held.shouldBeOn = false;
+                result.logMessage += " (reverse remote cooling: OFF/fan-only)";
+            }
             result.on = held.shouldBeOn;
             result.stateChanged = result.on != wasOn;
             if (held.held) {

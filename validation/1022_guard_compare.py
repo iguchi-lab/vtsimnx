@@ -19,10 +19,18 @@ def operating_summary(path, model):
     t = probe.series(path, schema, "thermal.temperature", n, unit["key"])
     mode = probe.series(path, schema, "aircon.operating_mode", n, unit["key"])
     cool, heat = mode == 2, mode == 1
+    t_in = probe.series(path,schema,"thermal.temperature",n,unit["in_node"])
+    edge, = (e for e in schema["vent_mass_flow_rate"]["keys"] if e.endswith("->"+unit["key"]))
+    mass = probe.series(path,schema,"vent.mass_flow_rate",n,edge)
+    q_reverse = np.maximum(0., mass * 1006. * (t-t_in))
     return dict(cooling_min_C=float(t[cool].min(initial=120)),
                 heating_max_C=float(t[heat].max(initial=-80)),
                 cooling_below5_h=int((cool & (t<5.)).sum()),
-                heating_above60_h=int((heat & (t>60.)).sum()))
+                heating_above60_h=int((heat & (t>60.)).sum()),
+                reverse_cooling_h=int((cool & (t>t_in+1e-4) & (mass>1e-8)).sum()),
+                reverse_cooling_max_W=float(q_reverse[cool].max(initial=0)),
+                reverse_cooling_kWh=float(q_reverse[cool].sum()/1000),
+                fan_only_h=int(((mode==0) & (mass>1e-8)).sum()))
 
 
 def controlled_room_diff(base, candidate, model):
