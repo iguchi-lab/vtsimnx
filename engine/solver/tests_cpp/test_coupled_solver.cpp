@@ -1033,6 +1033,48 @@ void zeroFlowWater(SimulationConstants c, const std::string& kind, bool isolated
     coupled_solver::test::checkZeroFlowWaterJacobian(vent,thermal,c,kind,inlet.current_vol);
 }
 
+// A prescribed-flow TX solve must preserve P and Q. It must not turn a
+// pressure-dependent branch into an implicit fixed-pressure flow solve.
+void prescribedMoistTransport(SimulationConstants c) {
+    c.pressureCalc=c.ventilationMoistDensity=c.ventilationMassBalance=false;
+    c.humidityCalc=c.moistEnthalpyEnabled=c.moistureCouplingEnabled=true;
+    c.temperatureRelaxation=c.humidityRelaxation=1.;
+    VertexProperties oa{}, room{};
+    oa.key="OA"; oa.type="normal"; oa.current_t=24.; oa.current_x=.010;
+    room.key="R"; room.type="normal"; room.current_t=20.; room.current_x=.008;
+    room.current_p=3.; room.calc_t=room.calc_x=true;
+    auto supply=edge("fixed_flow","OA","R",0.);
+    auto exhaust=edge("fixed_flow","R","OA",0.);
+    supply.current_vol=exhaust.current_vol=.02;
+    supply.has_prescribed_vol=exhaust.has_prescribed_vol=true;
+    std::vector<VertexProperties> nodes{oa,room};
+    std::vector<EdgeProperties> flows{supply,exhaust};
+    std::ostringstream logs;
+    VentilationNetwork vent;
+    ThermalNetwork thermal;
+    vent.buildFromData(nodes,flows,c,logs);
+    thermal.buildFromData(nodes,{},flows,c,logs);
+    ThermalSolverLinearDirect::captureUnconstrainedTemperatureReference(thermal);
+    std::vector<double> history(thermal.getGraph().vertexCount());
+    for (auto v : thermal.getGraph().vertices()) history[v]=thermal.getGraph()[v].current_x;
+    thermal.setMoistEnthalpyHumidityXn(history);
+    auto result=predict(vent,thermal,c,Method::CoupledNewton);
+    check(result.accepted && result.pressures==0 && result.humidities==1 &&
+          result.fullHeatResidual<1e-5,"prescribed-volume TX with no pressure row");
+    check(std::abs(thermal.getNode("R").current_t-24.)<1e-6 &&
+          vent.getNode("R").current_p==3.,"TX preserves pressure and heat balance");
+    auto& g=vent.getGraph();
+    for (auto e : g.edges()) check(g[e].flow_rate==.02 && g[e].advection_density_ratio==1.,
+                                  "TX preserves prescribed flow and density");
+    for (auto e : g.edges()) {
+        g[e].type="gap"; g[e].has_prescribed_vol=false; g[e].vol.clear();
+        break;
+    }
+    result=predict(vent,thermal,c,Method::CoupledNewton);
+    check(!result.accepted && vent.getNode("R").current_p==3.,
+          "TX rejects a pressure-dependent path instead of changing the physical problem");
+}
+
 void moistDirect(SimulationConstants c) {
     c.humidityCalc = c.moistEnthalpyEnabled = c.moistureCouplingEnabled = true;
     c.temperatureRelaxation = c.humidityRelaxation = 1.;
@@ -1165,7 +1207,7 @@ int main() {
         ventilation::flow_curve::applySimulationTuning(c);
         if (mode == 0) {
             roomSweep(c);
-            moistDirect(c); moistWorkspaceReuse(c);
+            moistDirect(c); prescribedMoistTransport(c); moistWorkspaceReuse(c);
             moistWallReuse(c); moistDuctFan(c);
             for (const std::string kind : {"gap", "pressure_loss", "simple_opening"}) {
                 zeroFlowWater(c, kind, false, false);
