@@ -1072,8 +1072,16 @@ struct TrialCandidate {
                 return reject("cooling_water_reheat");
             if (loads.humidityCapacityLimited)
                 return reject("cooling_water_capacity");
-            if (aircon::latent::usesPhysicalCoil(ac) && loads.coilTemp<ac.min_coil_temperature)
+            if (aircon::latent::usesPhysicalCoil(ac) && loads.coilTemp<ac.min_coil_temperature) {
+                // Validation only. Measure the true defect, not a rounded display.
+                if (const char* probe = std::getenv("VTSIMNX_PROBE_SEQUENTIAL");
+                    probe && std::string_view(probe) == "trace")
+                    std::fprintf(stderr, "SEQ_FLOOR\t%.17g\t%.17g\t%.17g\t%.17g\t%.17g\t%.17g\t%.17g\t%.17g\t%.17g\n",
+                        ac.min_coil_temperature-loads.coilTemp, loads.coilTemp, ac.min_coil_temperature,
+                        model.x[inlet], model.x[i], xi, flow.equivalent, ac.current_pre_temp,
+                        ac.current_requested_pre_temp);
                 return reject("cooling_water_coil_floor");
+            }
         } else if (std::abs(xi-xo)>aircon::tol::kSupplyX) return reject("heating_water");
         if (!feasibleRacTrial(ac,model.x[inlet],xi,model.x[i],flow.equivalent,true,
                               &result.rejection,controlOnly,checkedSupplyX)) return false;

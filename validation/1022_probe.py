@@ -163,6 +163,16 @@ def run(exe, data, model, kind, mode, name, reports, save_series=None):
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=1800)
             row.update(returncode=p.returncode, wall_s=time.monotonic()-start)
             lines = p.stderr.decode(errors="replace").splitlines()
+            floors = [line.split("\t")[1:] for line in lines if line.startswith("SEQ_FLOOR\t")]
+            if floors:
+                assert all(len(f)==9 for f in floors)
+                defects=np.array([float(f[0]) for f in floors])
+                assert np.all(np.isfinite(defects) & (defects>0.))
+                row["floor_defect_K"]={"count":len(defects),"min":float(defects.min()),"max":float(defects.max()),
+                    "median":float(np.median(defects)),"p95":float(np.percentile(defects,95)),
+                    "le_1e-12":int((defects<=1e-12).sum()), "le_1e-9":int((defects<=1e-9).sum()),
+                    "le_1e-6":int((defects<=1e-6).sum()), "le_1e-3":int((defects<=1e-3).sum())}
+                (reports/f"{name}-{mode}-floor.tsv").write_text("\n".join("\t".join(f) for f in floors)+"\n")
             events = [line.split("\t")[1:] for line in lines if line.startswith("SEQ_PROBE\t")]
             row["legacy_calls"] = len(events) if mode != "release" else None
             if events:
