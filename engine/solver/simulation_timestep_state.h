@@ -4,7 +4,6 @@
 
 #include "simulation_metrics.h"
 #include "types/results_types.h"
-#include "core/auto_hvac.h"
 #include "simulation_runner_helpers.h"
 #include "network/thermal_network.h"
 #include "network/ventilation_network.h"
@@ -27,7 +26,6 @@ public:
     TimestepStateUpdater(const ThermalNetwork& thermalNetwork,
                          const SimulationConstants& constants);
 
-    coupled_solver::AutoHvac selector;
     TimestepResult resultScratch;  // 計算ごとに所有し、確定後にだけ出力と交換する。
 
     // ステップ先頭: 当該インデックスの時変プロパティを反映し、熱容量ノードへ前ステップ温度を渡す。

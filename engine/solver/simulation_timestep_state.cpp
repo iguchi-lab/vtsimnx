@@ -23,27 +23,33 @@
 namespace simulation {
 namespace {
 
-using Selector = coupled_solver::AutoHvac;
-using Bucket = Selector::State;
+enum class Bucket { Idle, Single, Multiple, Duct };
+const char* bucketName(Bucket bucket) {
+    switch (bucket) {
+        case Bucket::Idle: return "idle";
+        case Bucket::Single: return "single";
+        case Bucket::Multiple: return "multiple";
+        case Bucket::Duct: return "duct";
+    }
+    return "unknown";
+}
 
-// The preset determines the selection. Retries may change the active units
-// but the selector must learn from the original bucket exactly once.
+// The preset determines the diagnostic bucket, not future solver eligibility.
 struct AutomaticSelection {
     std::optional<Bucket> bucket;
     const char* skipped;
 
-    void finish(Selector& selector, const AutomaticTrial& trial, bool coupled,
+    void finish(const AutomaticTrial& trial, bool coupled,
                 TimestepSolveMetrics& run) const {
-        if (bucket) selector.observe(*bucket, trial.attempted(), trial.accepted());
         run.autoFinal.record(coupled);
         run.autoSelected += skipped == nullptr;
         run.autoTrials += trial.attempted();
         run.autoAccepted += trial.accepted();
-        run.recordAutoStep(bucket ? Selector::name(*bucket) : "excluded", skipped ? skipped : trial.outcome());
+        run.recordAutoStep(bucket ? bucketName(*bucket) : "excluded", skipped ? skipped : trial.outcome());
     }
 };
 
-std::optional<AutomaticSelection> selectAutomaticTrial(Context& ctx, const Selector& selector) {
+std::optional<AutomaticSelection> selectAutomaticTrial(Context& ctx) {
     const auto& keys = ctx.aircon.getAirconKeys();
     const auto& constants = ctx.constants;
     const coupled_solver::TrialMode mode(keys.empty() ? coupling_options::requestedMode()
@@ -59,9 +65,10 @@ std::optional<AutomaticSelection> selectAutomaticTrial(Context& ctx, const Selec
         if (aircon::airflow::isDuctCentralModel(unit)) { bucket = Bucket::Duct; break; }
         bucket = bucket == Bucket::Idle ? Bucket::Single : Bucket::Multiple;
     }
-    const bool ductNewton = bucket == Bucket::Duct && aircon::DuctOptions{}.useNewton;
-    if (!selector.choose(bucket, ductNewton))
-        return AutomaticSelection{bucket, bucket == Bucket::Duct && !ductNewton ? "duct_sequential" : "cooldown"};
+    // A failure on a previous timestep is not evidence against the current
+    // physical problem. Always offer the same trial for an eligible state.
+    if (bucket == Bucket::Duct && !aircon::DuctOptions{}.useNewton)
+        return AutomaticSelection{bucket, "duct_sequential"};
     ctx.automatic.state = AutomaticTrial::State::Ready;
     return AutomaticSelection{bucket, nullptr};
 }
@@ -235,7 +242,7 @@ void advanceTimestep(TimestepStateUpdater& state,
         Context ctx{ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
                     airconController, constants, logs, timings, stepMeta, &stepMetrics, timestepIndex};
         const people::StepScope sources(thermalNetwork.getGraph(), timestepIndex);
-        const auto selection = selectAutomaticTrial(ctx, state.selector);
+        const auto selection = selectAutomaticTrial(ctx);
         try {
             detail::solveIntoScratch(ctx, state.resultScratch);
         } catch (...) {
@@ -245,7 +252,7 @@ void advanceTimestep(TimestepStateUpdater& state,
         appendTimestepDiagnostics(runMetrics, stepMetrics, timestepIndex);
         if (constants.temperatureCalc && !airconController.getAirconKeys().empty())
             runMetrics.hvacFinal.record(stepMetrics.lastCoupled);
-        if (selection) selection->finish(state.selector, ctx.automatic, stepMetrics.lastCoupled, runMetrics);
+        if (selection) selection->finish(ctx.automatic, stepMetrics.lastCoupled, runMetrics);
         accumulateTimestepMetrics(runMetrics, stepMetrics, static_cast<std::size_t>(timestepIndex + 1));
     }
     airconController.endOnOffDurationTimestep(thermalNetwork);

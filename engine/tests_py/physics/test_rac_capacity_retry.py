@@ -44,6 +44,10 @@ def test_rac_capacity_recheck(solver_workdir, monkeypatch, conductance, feasible
     assert_artifact_no_nan_inf(art, out)
     assert all(abs(qs) + abs(ql) <= 1800.001 for qs, ql in zip(sensible, latent))
     auto = out["metrics"]["auto_hvac"]
+    # Even persistent capacity rejection is local to a timestep, not a
+    # scheduling reason to skip later eligible coupled problems.
+    assert auto["newton_selected"] == auto["steps"] == 6
+    assert not any("cooldown" in state for state in auto["by_state"].values())
     assert out["metrics"]["hvac_final"] == {
         k: auto[k] for k in ("steps", "final_coupled", "final_sequential")
     }

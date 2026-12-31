@@ -8,7 +8,6 @@
 #include <nlohmann/json.hpp>
 
 #include "app/vtsimnx_app.h"
-#include "core/auto_hvac.h"
 #include "core/trial_mode.h"
 
 namespace {
@@ -298,31 +297,6 @@ int main() {
                            "simulation runner should either recompute or converge in first loop");
             }
         }
-    }
-
-    {
-        using Selector = coupled_solver::AutoHvac;
-        using State = Selector::State;
-        Selector selector;
-        expectTrue(!selector.choose(State::Duct), "active duct uses ordinary flow trials");
-        selector.observe(State::Single, true, false);
-        expectTrue(selector.choose(State::Single), "isolated miss permits the next trial");
-        selector.observe(State::Single, true, false);
-        for (int delay : {4, 8, 16, 32, 32}) {
-            for (int i = 0; i < delay; ++i) {
-                expectTrue(!selector.choose(State::Single), "state-local cooldown");
-                expectTrue(selector.choose(State::Idle) && selector.choose(State::Multiple),
-                           "other states retain Newton");
-                selector.observe(State::Idle, true, true);
-                selector.observe(State::Single, false, false);
-            }
-            expectTrue(selector.choose(State::Single), "bounded retry");
-            selector.observe(State::Single, true, false);
-        }
-        for (int i = 0; i < 32; ++i) selector.observe(State::Single, false, false);
-        selector.observe(State::Single, true, true);
-        selector.observe(State::Single, true, false);
-        expectTrue(selector.choose(State::Single), "success clears failure history");
     }
 
     {

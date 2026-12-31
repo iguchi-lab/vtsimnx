@@ -627,6 +627,10 @@ coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::s
     // common eligibility and final acceptance checks still own feasibility.
     const bool initial = outerIteration == 0 || ctx.refreshDuctLimit;
     if (!initial && boundary.empty()) return coupled_solver::TrialMode{};
+    // The existing dry pressure/temperature capacity constraint owns this
+    // boundary. Reopen the Newton trial only after it can own the same bound.
+    if (!initial && boundary == "capacity" && !mode.moist() &&
+        !coupled_solver::fixedHumidityDuct(ctx.thermal)) return coupled_solver::TrialMode{};
     if (!initial && mode.moist() && ctx.constants.logVerbosity > 0)
         ctx.logs << "[beta-coupling] retry moist " << boundary << '\n';
     return mode;

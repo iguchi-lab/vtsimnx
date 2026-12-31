@@ -176,7 +176,7 @@ flowchart TD
 |---|---|
 | 解法の選択 | `coupled_solver::selectedMode`（`core/coupled_solver_policy.cpp`） |
 | 周ごとの試行の可否 | `selectInnerTrialMode`・`initializeNewtonTrial`（`simulation_inner_coupling.cpp`） |
-| 時刻ごとの試行と休止 | `AutoHvac`（`core/auto_hvac.h`）、`simulation::advanceTimestep` |
+| 時刻ごとの試行 | `selectAutomaticTrial`、`simulation::advanceTimestep`（`simulation_timestep_state.cpp`） |
 | 求解と候補の検査 | `tryPrediction`（`core/coupled_solver.cpp`）。数式は [PTX 行列](../../docs/math/03_ptx.md) |
 | 速度固定での再試行 | `tryCoupledPrediction`（`simulation_inner_coupling.cpp`） |
 | 速度比まで解けた候補で先行増風・速度補正を省く | `evaluateFanTrial` の `projectedFan`（`simulation_inner_coupling.cpp`） |
