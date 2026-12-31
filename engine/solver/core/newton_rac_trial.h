@@ -1,6 +1,7 @@
 #pragma once
 
 #include "aircon/aircon_capacity.h"
+#include "aircon/aircon_airflow.h"
 #include "aircon/aircon_latent.h"
 #include "aircon/aircon_operation_mode.h"
 #include "aircon/aircon_tolerances.h"
@@ -24,7 +25,16 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
     const auto mode = resolveOperationModeForRuntime(ac.current_mode,inlet,outlet);
     const bool heating = mode == OperationMode::Heating;
     // Keep #286 as a separate numerical guard, not an equipment rating.
-    if ((heating && outlet>60.) || (!heating && outlet<5.)) return reject("rac_temperature_guard");
+    if ((heating && outlet>60.) || (!heating && outlet<5.)) {
+        // At an existing duct fan command, the room-setpoint trial can
+        // require an extreme outlet even with a valid sensible demand.
+        // Pass its balanced duty to the owning outer fan controller only.
+        // The common acceptance gate refuses controlOnly; RAC retains the
+        // original guard even when provisional results are requested.
+        if (!controlOnly || !aircon::airflow::remoteDuctTemperatureControl(ac))
+            return reject("rac_temperature_guard");
+        *controlOnly = true;
+    }
     const double lift = heating ? outlet-inlet : inlet-outlet;
     // A setpoint equation can request the opposite operation. Only the
     // controller may use that solution, never a standalone prediction.

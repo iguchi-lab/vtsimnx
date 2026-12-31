@@ -38,6 +38,20 @@ void testReducedNewton() {
     check(newton::direction(jac,r).isApprox(d), "small pivot with full rank");
     jac << 1., 2., 2., 4.;
     check(newton::direction(jac,r).size()==0, "singular Jacobian");
+    Eigen::MatrixXd singular=Eigen::MatrixXd::Zero(2,2);
+    singular(0,0)=1.;
+    Eigen::VectorXd residual(2); residual<<1.,1.;
+    const auto recovery=newton::recoveryDirection(singular,residual);
+    check(recovery.size()==2 && recovery[0]==-1. && recovery[1]==0. &&
+          (singular*recovery+residual).norm()<residual.norm(),
+          "rank deficient candidate direction reduces but does not solve residual");
+    Eigen::MatrixXd scaled=Eigen::MatrixXd::Zero(2,2);
+    scaled(0,0)=1e-18; scaled(1,1)=1e18;
+    residual<<1e-18,1e18;
+    const auto scaledStep=newton::recoveryDirection(scaled,residual);
+    check(scaledStep.size()==2 && scaledStep.isApprox(Eigen::VectorXd::Constant(2,-1.)),
+          "scaled equivalent system retains both directions");
+
 
     Eigen::VectorXd y(3);
     y << 0., 0., 23.;
@@ -582,6 +596,30 @@ void hvac(SimulationConstants c) {
     check(feasibleRacTrial(ac,27,.018,15,.1,false) &&
           !feasibleRacTrial(ac,27,.018,15,.1,true) &&
           !feasibleRacTrial(ac,27,.008,4,.01,false),"latent cooling and safety limits");
+    // A duct setpoint at an insufficient fan command is an outer-control
+    // candidate only. Neither a standalone prediction nor a RAC may
+    // accept a trial beyond the numerical outlet guard.
+    auto duct=ac;
+    duct.model="DUCT_CENTRAL";
+    duct.in_node="RA";
+    duct.set_node="R";
+    duct.control_mode=AirconControlMode::TemperaturePriority;
+    for (bool heating : {false,true}) {
+        duct.current_mode=heating ? AirconRequestedMode::Heating : AirconRequestedMode::Cooling;
+        ac.current_mode=duct.current_mode;
+        const double outlet=heating ? 61. : 4.;
+        controlOnly=false;
+        check(!feasibleRacTrial(duct,20.,.003,outlet,.01,true,&reason) &&
+              std::string(reason)=="rac_temperature_guard","standalone duct retains guard");
+        check(feasibleRacTrial(duct,20.,.003,outlet,.01,true,&reason,&controlOnly,.003) &&
+              controlOnly,"balanced duct guard candidate is controller-only");
+        controlOnly=false;
+        check(!feasibleRacTrial(ac,20.,.003,outlet,.01,true,&reason,&controlOnly,.003) &&
+              !controlOnly,"RAC guard is unchanged with outer control");
+        controlOnly=false;
+        check(!feasibleRacTrial(duct,20.,.003,outlet,1.,true,&reason,&controlOnly,.003) &&
+              std::string(reason)=="rac_capacity","provisional duct still checks rating");
+    }
     ac.current_mode=AirconRequestedMode::Heating;
     // A failed direct trial must leave the physical state for the fallback solver intact.
     auto snapshot = [&]() {

@@ -905,9 +905,19 @@ bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result,
     int used=d.size()?1:0;
     const bool initialized=seedPressure(model,y,ev.humidity,result,used,budget-iteration);
     iteration+=std::max(0,used-1);
-    if (!initialized) return false;
-    ev=model.evaluate(y,result);
-    return true;
+    if (initialized) {
+        ev=model.evaluate(y,result);
+        return true;
+    }
+    // Only a singular fixed-command wet trial may use a least-squares
+    // direction after ordinary pressure recovery. Variable-fan capacity
+    // switching and final full-rank verification retain the original policy.
+    if (d.size() || !model.water || model.duct || iteration+1>=budget) return false;
+    ++iteration;
+    const Vec recovery=newton::recoveryDirection(ev.jac,ev.residual);
+    return recovery.size() && tryDirection(model,y,ev,recovery,
+        [&](const Vec& trial) { return model.evaluate(trial,result,ev.norm()); },
+        [&](const Evaluation& trial) { return trial.norm()<ev.norm(); });
 }
 
 // A duct trial can switch between a prescribed room temperature and a
@@ -1206,10 +1216,16 @@ struct TrialCandidate {
             vent.refreshDensityCache();
             vent.setLastPressureConverged(true);
             thermal.syncFlowRatesFromVentilationNetwork(vent);
+            // A solved PTX coil is the boundary of the following water solve.
+            // A conventional equipment deadband may exceed the requested
+            // coupling tolerance, so publish its solved value in that case.
+            const double xTol=constants.couplingHumidityTolerance;
+            const double supplyTol=model.water && xTol>0. && xTol<aircon::tol::kSupplyX
+                ? std::numeric_limits<double>::epsilon() : aircon::tol::kSupplyX;
             for (std::size_t k=0;k<model.reducedCooling.size();++k) {
                 const auto& ac=model.tg[model.vertexAtRow[model.reducedCooling[k].outlet]];
                 aircon::latent::applySupplyHumidityToAirconNode(
-                    thermal,ac.key,ev.reducedCoolingLoads[k],aircon::tol::kSupplyX,1.);
+                    thermal,ac.key,ev.reducedCoolingLoads[k],supplyTol,1.);
             }
             if (result.ductCoolingLimited && !model.water && !constants.moistureCouplingEnabled) {
                 // Feed the solved boundary into the upcoming moisture

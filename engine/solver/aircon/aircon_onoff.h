@@ -72,22 +72,17 @@ struct HeldOnOff {
     bool held = false;
 };
 
-inline HeldOnOff holdOscillatingOnOff(bool proposedOn, bool currentlyOn, OnOffHoldState& hold) {
-    HeldOnOff out;
-    if (hold.frozen) {
-        out.shouldBeOn = hold.frozenOn;
-        out.held = true;
-        return out;
-    }
-    if (hold.flippedThisTimestep && proposedOn != currentlyOn) {
+inline HeldOnOff holdOscillatingOnOff(bool proposedOn, bool currentlyOn, OnOffHoldState& hold,
+                                       bool physicalStop = false) {
+    if (hold.frozen || (hold.flippedThisTimestep && proposedOn != currentlyOn)) {
+        const bool keepOn = hold.frozen ? hold.frozenOn : currentlyOn;
         hold.frozen = true;
-        hold.frozenOn = currentlyOn;
-        out.shouldBeOn = currentlyOn;
-        out.held = true;
-        return out;
+        // A physical stop may override a numerical ON hold, but never a
+        // requested ON decision (including the minimum-duration guard).
+        hold.frozenOn = keepOn && !(physicalStop && currentlyOn && !proposedOn);
+        return {hold.frozenOn, true};
     }
-    out.shouldBeOn = proposedOn;
-    return out;
+    return {proposedOn, false};
 }
 
 inline void commitOnOffHold(bool wasOn, bool nowOn, OnOffHoldState& hold) {

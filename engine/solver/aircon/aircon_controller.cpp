@@ -357,6 +357,33 @@ void guardDirectCoolingDirection(const VertexProperties& unit, double roomT,
     }
 }
 
+// Check the actual return temperature and process flow, not the remote
+// controlled room. AUTO direction has already been selected by this point.
+bool reverseTemperatureSensibleDuty(const ThermalNetwork& thermal, const VertexProperties& unit,
+                              const FlowRateMap* flows) {
+    if (!flows || unit.current_mode == AirconRequestedMode::Off ||
+        (!aircon::airflow::remoteDuctTemperatureControl(unit) &&
+         !aircon::capacity::directRoomTemperatureControl(unit))) return false;
+    double inlet;
+    return aircon::network_utils::tryGetTempFromThermalNetwork(thermal, unit.in_node, inlet) &&
+        aircon::onoff::directionalDemand(unit.current_mode,unit.current_t-inlet) < -aircon::tol::kTempBandK &&
+        aircon::network_utils::processFlow(thermal,unit.in_node,unit.key,flows).volume >
+            aircon::tol::kHasFlowM3s;
+}
+
+aircon::onoff::HeldOnOff holdTemperatureControl(const ThermalNetwork& thermal,
+        const VertexProperties& unit, const FlowRateMap* flows, AirconControlResult& result,
+        aircon::onoff::OnOffHoldState& hold, bool moist, bool provisional) {
+    // A stop request already includes duration/timing guards. Do not let
+    // a numerical hold reverse the requested sensible duty.
+    const bool physicalStop = moist && !provisional && unit.on && !result.on &&
+        (hold.frozen ? hold.frozenOn : hold.flippedThisTimestep) &&
+        reverseTemperatureSensibleDuty(thermal,unit,flows);
+    const auto held = aircon::onoff::holdOscillatingOnOff(result.on,unit.on,hold,physicalStop);
+    if (physicalStop) result.logMessage += " (reverse temperature-control sensible duty: OFF/fan-only)";
+    return held;
+}
+
 // Duration is measured from the accepted start of the timestep. Neither a
 // provisional fan trial nor an intermediate on/off change restarts the clock.
 void guardDuration(const VertexProperties& unit, const aircon::onoff::OnOffTimingLimits& timing,
@@ -509,8 +536,8 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
         // onoff_hold で上書きすると、停止判定やドライ還気混合が崩れる。
         if (!humidityEnabled && nodeProps.current_mode != AirconRequestedMode::Off) {
             const bool restart = result.on && !wasOn;
-            const auto held = aircon::onoff::holdOscillatingOnOff(
-                result.on, wasOn, timestep_.onOffHold[airconKey]);
+            const auto held = holdTemperatureControl(thermalNetwork,nodeProps,flowRates,result,
+                timestep_.onOffHold[airconKey],moistEnthalpyEnabled_,provisionalSwitch);
             result.on = held.shouldBeOn;
             result.stateChanged = result.on != wasOn;
             if (held.held) {
