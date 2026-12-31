@@ -1,7 +1,7 @@
-name: Provisional duct guard comparison 1022
+name: Humidity fresh command at each speed control audit 1022
 on:
   push:
-    branches: [validation/1022-duct-guard-control]
+    branches: [validation/1022-humidity-fresh-command]
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,13 +14,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Build and exercise guard policy
+      - name: Build and exercise capacity eligibility
         run: |
           set -euo pipefail
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
-          cmake --build engine/build-solver --target vtsimnx_solver vtsimnx_solver_cpp_test_coupled_solver -j"$(nproc)"
-          ctest --test-dir engine/build-solver --output-on-failure -R '^vtsimnx_solver_cpp_test_coupled_solver$'
+          cmake --build engine/build-solver --target vtsimnx_solver vtsimnx_solver_cpp_test_aircon_airflow -j"$(nproc)"
+          ctest --test-dir engine/build-solver --output-on-failure -R '^vtsimnx_solver_cpp_test_aircon_airflow$'
           mkdir -p binaries/probe
           cp engine/build/vtsimnx_solver binaries/probe/
           sha256sum binaries/probe/vtsimnx_solver
@@ -61,7 +61,7 @@ jobs:
           run-id: 50784201444
           name: pinned-tokyo-weather
           path: .
-      - name: Compare annual automatic duct conditioning
+      - name: Compare annual humidity-priority fixed coils
         env:
           PYTHONPATH: .:engine
           OPENBLAS_NUM_THREADS: '1'
@@ -74,11 +74,11 @@ jobs:
           chmod +x binaries/{release,probe}/vtsimnx_solver
           mkdir -p reports
           { git rev-parse HEAD; uname -a; lscpu; sha256sum binaries/{release,probe}/vtsimnx_solver; } > reports/environment.txt
-          python validation/1022_guard_compare.py --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --grade "$GRADE" --reports reports
+          python validation/1022_retry_compare.py --transport enthalpy --baseline binaries/release/vtsimnx_solver --candidate binaries/probe/vtsimnx_solver --grade "$GRADE" --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: guard-grade${{ matrix.grade }}
+          name: humidity-fresh-grade${{ matrix.grade }}
           path: reports/
           if-no-files-found: warn
           retention-days: 30

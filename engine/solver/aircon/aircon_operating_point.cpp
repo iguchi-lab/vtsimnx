@@ -261,18 +261,16 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
             search.ratio, node.current_pre_temp, node.on, node.aircon_step.humidity_overcool_hold,
             node.aircon_control_state == AirconControlState::CapacityLimited,
             timestep_.humidityFanTrialDone.count(key) != 0};
-        // With no reheat, keep the achieved temperature. Resetting a cold room
-        // straight to the request can force unrequested heating at lower flow.
-        const bool hold = !simultaneous;
+        // A different speed owns its own thermostat/humidistat solution.
+        // Retaining another speed's depressed effective temperature can
+        // overcool and over-dry the room. A fresh requested-temperature
+        // command also clears the old humidity hold, so the ordinary
+        // controller decides whether cooling is needed without reheat.
         const double requested = node.current_requested_pre_temp;
-        const double setpoint = hold
-            ? std::clamp(room.current_t, requested-node.max_overcooling, requested) : requested;
-        // Only a solved point may carry a capacity-limited state. A different
-        // flow has a different coil duty and must establish its own limit.
         updateGrid(search, node, score, room.current_t, moistEnthalpyEnabled_, [&] {
             return prepareRuntimeContext(key, thermal, node, flows);
         });
-        const auto next = search.nextPoint(score, solved, {1., setpoint, true, hold}, solvedAlternative, fanSetpoint);
+        const auto next = search.nextPoint(score, solved, {1., requested, true}, solvedAlternative, fanSetpoint);
         if (!next) {
             finishSelection();
             continue;
