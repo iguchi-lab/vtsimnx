@@ -201,7 +201,8 @@ struct CoupledSystem {
     }
 
     void bindCapacityConstraints(ThermalNetwork& net, bool humidity) {
-        if (!aircon::capacity::directCapacityEnabled()) return;
+        // The coupled path always enforces equipment bounds. A legacy
+        // comparison switch cannot bypass its physical equations.
         for (std::size_t k=0;k<reducedCooling.size();++k) {
             const auto& row=reducedCooling[k];
             bindCapacityRow(net,row.outlet,k,humidity);

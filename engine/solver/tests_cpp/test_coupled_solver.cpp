@@ -1703,6 +1703,11 @@ int main() {
                     directCapacityBound(c,false,guard,model,false);
             for (bool heating : {false,true})
                 directCapacityBound(c,false,false,"DUCT_CENTRAL",heating,true);
+            // A retired experiment switch must not remove coupled limits.
+            setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS","0",1);
+            for (bool guard : {false,true})
+                directCapacityBound(c,false,guard,"RAC",false);
+            unsetenv("VTSIMNX_BETA_HVAC_CONSTRAINTS");
             for (const std::string latent : {"bf","coil_aoaf"}) {
                 directCoolingWater(c,latent);
                 directCoolingWater(c,latent,.3);
