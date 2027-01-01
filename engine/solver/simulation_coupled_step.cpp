@@ -22,6 +22,10 @@ CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
                                               const std::string& meta,
                                               simulation::TimestepSolveMetrics* metrics,
                                               bool refinePressure) {
+    if (constants.pressureCalc && constants.temperatureCalc) {
+        throw simulation::Error(simulation::ErrorCode::CouplingUnavailable,
+                                "Pressure and temperature require a coupled solve");
+    }
     simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::PressureThermal);
     const bool logEnabled = (constants.logVerbosity > 0);
     CoupledStepData step;
@@ -71,19 +75,17 @@ CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
         step.flowBalance = std::move(pressureResult.balances);
     }
 
-    // 熱交換は受理された圧力・質量流量から更新する。熱・湿気の
-    // 回路はこの同じ境界を使う。次の圧力反復が更新温度を受け取る。
+    // 熱交換は確定流量から更新し、熱・湿気の回路に同じ境界を渡す。
     if (constants.temperatureCalc || constants.humidityCalc) {
         hrv::updateSupplyBoundaries(thermalNetwork, ventNetwork, constants.moistEnthalpyEnabled,
                                     logs, constants.logVerbosity);
-        if (constants.pressureCalc && !constants.temperatureCalc)
+        if (constants.pressureCalc)
             ventNetwork.syncTemperaturesFromThermalNetwork(thermalNetwork);
     }
 
     // 熱計算
     if (constants.temperatureCalc) {
-        // pressureCalc=false の場合でも fixed_flow 等で flow_rate が入るため、移流用に同期する
-        // pressureCalc=true の場合も換気計算結果を熱回路網に同期する
+        // fixed_flow 等の確定流量を熱回路網の移流項に同期する
         thermalNetwork.syncFlowRatesFromVentilationNetwork(ventNetwork);
         // 熱流の内訳は採用状態の validateCurrentState で一度だけ確定する（反復中は収支のみ）
         thermalNetwork.setDeferHeatBreakdown(true);
@@ -115,10 +117,6 @@ CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
                     thermalNetwork.getLastThermalMethod() + ")");
         }
 
-        // pressureCalc=false の場合、換気側で温度（密度）を参照する計算が走らないため更新不要
-        if (constants.pressureCalc) {
-            ventNetwork.syncTemperaturesFromThermalNetwork(thermalNetwork);
-        }
     }
 
     return step;

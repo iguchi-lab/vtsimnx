@@ -19,7 +19,7 @@ struct CoupledStepData {
     bool controlOnly = false;
 };
 
-// 換気・熱計算の「1回分」を実行する（内側連成反復の制御は呼び出し側）
+// 換気または熱の単独求解。両方の未知量がある場合は連成求解を必須とする。
 CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
                                               ThermalNetwork& thermalNetwork,
                                               const SimulationConstants& constants,

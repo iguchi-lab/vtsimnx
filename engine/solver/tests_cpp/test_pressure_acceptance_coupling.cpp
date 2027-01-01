@@ -126,6 +126,20 @@ void testRejectedPressureNotAppliedAndNoThermal(bool refine = false) {
     const double pRoomBefore = ventNet.getGraph()[ventNet.getKeyToVertex().at("ROOM")].current_p;
     const double tRoomBefore = thermal.getGraph()[thermal.getKeyToVertex().at("ROOM")].current_t;
 
+    // A joint trial cannot enter the single-physics solver, even on rejection.
+    bool jointRejected = false;
+    try {
+        (void)performCoupledStepCalculation(ventNet, thermal, constants, logs, timings, "joint", nullptr, refine);
+    } catch (const simulation::Error& e) {
+        jointRejected = e.code() == simulation::ErrorCode::CouplingUnavailable;
+    }
+    expectTrue(jointRejected, "joint pressure/temperature must require coupled solve");
+    expectNear(ventNet.getGraph()[ventNet.getKeyToVertex().at("ROOM")].current_p,
+               pRoomBefore, 0.0, "joint rejection leaves pressure unchanged");
+    expectNear(thermal.getGraph()[thermal.getKeyToVertex().at("ROOM")].current_t,
+               tRoomBefore, 0.0, "joint rejection leaves temperature unchanged");
+
+    constants.temperatureCalc = false;
     bool threw = false;
     try {
         (void)performCoupledStepCalculation(ventNet, thermal, constants, logs, timings, "rej", nullptr, refine);
