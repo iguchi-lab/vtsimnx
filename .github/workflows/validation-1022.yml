@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: a0c1b02d0c9be5d2df2d8fb3fe1cf98d2f5664d3
+          ref: 67c24fd0b32a8e1d3c19dcd237069bec8830e9d3
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: a0c1b02d0c9be5d2df2d8fb3fe1cf98d2f5664d3
+          ref: 67c24fd0b32a8e1d3c19dcd237069bec8830e9d3
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -123,7 +123,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: a0c1b02d0c9be5d2df2d8fb3fe1cf98d2f5664d3
+          ref: 67c24fd0b32a8e1d3c19dcd237069bec8830e9d3
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
