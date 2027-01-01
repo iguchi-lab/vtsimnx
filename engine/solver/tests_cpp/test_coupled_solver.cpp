@@ -938,8 +938,8 @@ void moistWallReuse(SimulationConstants c) {
 // controller law and audit the room and coil balances independently.
 void moistDuctFan(SimulationConstants c) {
     const TrialMode pt("auto_hvac"), ptx("newton_moist_coupled");
-    check(pt.useNewton(true) && !pt.useNewton(false) && ptx.useNewton(false),
-          "automatic selection still respects cooldown; explicit coupled mode is retained");
+    check(pt.coupled() && ptx.coupled() && pt.method()==ptx.method(),
+          "automatic PT and explicit PTX always use the same coupled Newton solver");
     c.humidityCalc=c.moistEnthalpyEnabled=c.moistureCouplingEnabled=true;
     c.temperatureRelaxation=c.humidityRelaxation=1.;
     c.latentCouplingMode=0;
