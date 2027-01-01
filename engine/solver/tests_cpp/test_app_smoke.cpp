@@ -312,8 +312,8 @@ int main() {
                    "sequential comparison retains only equipment loads");
         expectTrue(!moist.usesHvacLoads() && !moist.coupledHvac() && moist.method() == Method::CoupledNewton,
                    "moist PTX does not request the HVAC comparison controls");
-        expectTrue(TrialMode("newton").method() == Method::Newton &&
-                   TrialMode("newton_direct").method() == Method::DirectNewton, "PT methods");
+        expectTrue(TrialMode("newton").coupled() && TrialMode("newton").method() == Method::DirectNewton &&
+                   TrialMode("newton_direct").method() == Method::DirectNewton, "one complete PT method");
         for (auto name : {"", "0", "unknown"})
             expectTrue(!TrialMode(name).usesHvacLoads() && !TrialMode(name).method(), "no Newton trial");
     }
@@ -350,15 +350,11 @@ int main() {
             const auto log = readAll(base / result.at("artifact_dir").get<std::string>() / "solver.log");
             expectTrue(countOccurrences(log, "[beta-coupling] " + mode + " accepted=1") == 1,
                        mode + " must predict exactly once on the first outer pass");
-            if (mode != "newton_direct") {
-                expectTrue(countOccurrences(log, " method=newton ") == 1 &&
-                           countOccurrences(log, " direct=0") == 1,
-                           mode + " must use the common Newton warm start");
-            }
-            if (mode == "newton_direct") {
+            expectTrue(result.value("status","")=="ok", mode + " must complete the coupled step");
+            if (result.value("status","")=="ok") {
                 expectTrue(countOccurrences(log, " direct=1") == 1 &&
                            result.at("metrics").at("coupled_iterations") == 1,
-                           "direct Newton bypasses sequential solves");
+                           mode + " completes PT with no separate pressure prediction");
             }
         }
         model["simulation"]["index"]["length"] = 16;

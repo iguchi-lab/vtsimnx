@@ -1356,15 +1356,28 @@ void directCapacityBound(SimulationConstants c, bool wet, bool guard, const std:
     const double tr=thermal.getNode("R").current_t,to=unit.current_t;
     const double ti=thermal.getNode(unit.in_node).current_t;
     const double mass=volume*archenv::DENSITY_DRY_AIR;
-    const auto& x=humidity.humiditySolverContext().xSolved;
-    const double q=sign*(wet ? mass*thermal_moist_air::enthalpyRise(ti,x[thermal.getKeyToVertex().at(unit.in_node)],
-                           to,x[thermal.getKeyToVertex().at("AC")]) :
-                           mass*archenv::SPECIFIC_HEAT_AIR*(to-ti));
+    // xSolved is the linear water workspace, not the accepted reduced
+    // state (and does not populate prescribed boundary rows).
+    const auto& acceptedX=humidity.humiditySolverContext().coupledTrialX;
+    const auto waterAt=[&](const std::string& key) {
+        const auto v=thermal.getKeyToVertex().at(key);
+        const auto it=std::find_if(acceptedX.begin(),acceptedX.end(),[v](const auto& row){return row.first==v;});
+        if (it!=acceptedX.end()) return it->second;
+        check(!thermal.getNode(key).calc_x,"missing accepted water unknown: "+key);
+        return thermal.getNode(key).current_x;
+    };
+    const double q=sign*(wet ? mass*thermal_moist_air::enthalpyRise(ti,waterAt(unit.in_node),to,waterAt("AC")) :
+                            mass*archenv::SPECIFIC_HEAT_AIR*(to-ti));
     if (remote) check(std::abs(ti-tr)>1e-3,"remote inlet differs from controlled room");
-    if (prescribed) check(ti==(heating ? 10. : 30.),"prescribed return temperature remains fixed");
+    if (prescribed) check(ti==(heating ? 10. : 30.) && thermal.getNode(unit.in_node).current_x==.004,
+                          "prescribed return temperature and humidity remain fixed");
     check(sign*(target-tr)>0. && sign*(bound-to)>=0. && q>0. && q<=rating*1000. &&
           unit.aircon_control_state==AirconControlState::CapacityLimited &&
-          thermal.getLastThermalMaxBalance()<1e-5,"direct signed physical constraints");
+          thermal.getLastThermalMaxBalance()<1e-5,
+          "direct signed physical constraints: "+model+" heating="+std::to_string(heating)+
+          " wet="+std::to_string(wet)+" guard="+std::to_string(guard)+" prescribed="+std::to_string(prescribed)+
+          " Troom="+std::to_string(tr)+" Tin="+std::to_string(ti)+" Tout="+std::to_string(to)+
+          " duty="+std::to_string(q)+" balance="+std::to_string(thermal.getLastThermalMaxBalance()));
     if (guard) check(std::abs(to-bound)<1e-5,"outlet bound binds");
     else check(std::abs(q-(rating*1000.-.01))<1e-5,"rating row binds");
     coupled_solver::test::checkReducedJacobian(vent,thermal,c,false,false,&humidity);
@@ -1710,10 +1723,10 @@ int main() {
             for (bool guard : {false,true})
                 for (const std::string model : {"RAC","CRIEPI"})
                     directCapacityBound(c,false,guard,model,false);
-            for (bool heating : {false,true})
-                directCapacityBound(c,false,false,"DUCT_CENTRAL",heating,true);
-            for (bool heating : {false,true})
-                directCapacityBound(c,true,false,"DUCT_CENTRAL",heating,true,true);
+            for (bool wet : {false,true})
+                for (bool prescribed : {false,true})
+                    for (bool heating : {false,true})
+                        directCapacityBound(c,wet,false,"DUCT_CENTRAL",heating,true,prescribed);
             // A retired experiment switch must not remove coupled limits.
             setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS","0",1);
             for (bool guard : {false,true})

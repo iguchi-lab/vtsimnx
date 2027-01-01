@@ -705,12 +705,6 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         ++totalIterations;
         if (metrics) ++metrics->coupledIterations;
 
-        if (coupledIter == 1 && !mode.name.empty() && !mode.coupled() &&
-            coupled_solver::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode)) {
-            step = CoupledStepData{};
-            if (metrics) metrics->lastCoupled = true;
-            return;
-        }
         if (ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc)
             ctx.ventilation.syncTransportState(static_cast<const ThermalNetwork&>(ctx.thermal).nodeStateView());
         captureCouplingPrevState(snap, ctx.ventilation, ctx.thermal, ctx.constants, moisture.active);

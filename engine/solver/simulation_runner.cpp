@@ -435,7 +435,6 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
     ctx.aircon.setMoistEnthalpyEnabled(ctx.constants.moistEnthalpyEnabled);
 
     std::optional<core::humidity::RoomCondensation> condensation;
-    // Explicit beta runs retain their sequential solver and compatibility checks.
     // Moist balances subtract the drained vapour enthalpy as well as releasing latent heat.
     if (ctx.constants.temperatureCalc && ctx.constants.humidityCalc &&
         coupling_options::condensation().enabled(true)) {

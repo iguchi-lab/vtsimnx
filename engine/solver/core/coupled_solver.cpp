@@ -1675,7 +1675,6 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (!method) return false;
     if (humidity) humidity->humiditySolverContext().coupledTrialX.clear();
     const bool coupledWater = constants.needsCoupledHumidity();
-    const bool direct = isDirectMethod(*method);
     std::optional<NewtonProfile> profile;
     const char* flag = std::getenv("VTSIMNX_NEWTON_PROFILE");
     if (flag && std::string_view(flag)=="1") profile.emplace();
@@ -1687,7 +1686,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                                    profile ? &*profile : nullptr, solveDuct,
                                    refreshLimit && *refreshLimit, humidity, appliedPhaseHeat, controlOnly});
     if (profile) profile->enter(NewtonProfile::Control);
-    if (result.accepted && direct && !coupledWater)
+    if (result.accepted && !coupledWater)
         postprocessSensibleTrial(vent,thermal,constants,logs,result);
     if (rejection) *rejection = result.rejection;
     if (refreshLimit) *refreshLimit = result.accepted &&
@@ -1706,8 +1705,8 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
              << " setpoints=" << result.setpoints << " recoveryRows=" << result.recoveryRows
              << " wetRecoveryRows=" << result.wetRecoveryRows
              << " controlOnly=" << (controlOnly && *controlOnly && result.accepted)
-             << " fullHeat=" << result.fullHeatResidual << " direct=" << (direct && result.accepted) << '\n';
-    return direct && result.accepted;
+             << " fullHeat=" << result.fullHeatResidual << " direct=" << result.accepted << '\n';
+    return result.accepted;
 }
 } // namespace coupled_solver
 

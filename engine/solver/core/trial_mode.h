@@ -23,12 +23,13 @@ struct TrialMode {
     bool coupledHvac() const { return automatic() || name == hvacName; }
     // Sequential comparisons keep the load basis without a coupled trial.
     bool usesHvacLoads() const { return coupledHvac() || name == "sequential_hvac"; }
-    bool coupled() const { return coupledHvac() || moist() || name == directName; }
-    bool useNewton(bool selected) const { return coupled() && (!automatic() || selected); }
+    // The retired pressure-seed CLI name now requests a complete PT
+    // solution. There is no separate pressure prediction step.
+    bool direct() const { return name == directName || name == "newton"; }
+    bool coupled() const { return coupledHvac() || moist() || direct(); }
     std::optional<Method> method() const {
-        if (name == directName) return Method::DirectNewton;
+        if (direct()) return Method::DirectNewton;
         if (coupled()) return Method::CoupledNewton;
-        if (name == "newton") return Method::Newton;
         return std::nullopt;
     }
 };
