@@ -1473,6 +1473,18 @@ static void verifyAndCommit(const TrialInputs& in, TrialCandidate& candidate,
                      expanded.empty() ? nullptr : &expanded);
 }
 
+static bool retryPressureSeed(const CoupledSystem& model, Vec& y, Evaluation& ev,
+                              Result& result, int& iteration, int budget) {
+    if (iteration >= budget || !needsPressureSeed(model, ev)) return false;
+    int used = 0;
+    if (!seedPressure(model, y, model.water->base, result, used, budget - iteration, true))
+        return false;
+    iteration += used;
+    result.iterations = iteration;
+    ev = model.evaluate(y, result);
+    return used > 0 && needsPressureSeed(model, ev);
+}
+
 static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int budget) {
     const auto& constants = inputs.constants;
     auto* profile = inputs.profile;
@@ -1497,14 +1509,9 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
     auto ev = model.evaluate(y,result);
     for (int it=0; it<=budget; ++it) {
         result.iterations = it;
-        if (needsPressureSeed(model,ev) && it<budget) {
-            int used=0;
-            if (seedPressure(model,y,model.water->base,result,used,budget-it,true)) {
-                it+=used;
-                result.iterations=it;
-                ev=model.evaluate(y,result);
-                if (needsPressureSeed(model,ev) && used>0) { --it; continue; }
-            }
+        if (retryPressureSeed(model, y, ev, result, it, budget)) {
+            --it; // The pressure iterations have already been charged.
+            continue;
         }
         result.massResidual = ev.mass;
         result.heatResidual = ev.heat;
@@ -1535,6 +1542,19 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
     return reject("iteration_limit");
 }
 
+static bool coolingNeedsWater(const TrialInputs& inputs) {
+    // Choose once, for a running direct cooling coil whose total duty
+    // depends on the return humidity even with sensible heat transport.
+    const auto& units = inputs.thermal.nodeGroups().aircons;
+    const auto& graph = inputs.thermal.getGraph();
+    return std::any_of(units.begin(),units.end(),[&](auto v) {
+        const auto& ac=graph[v];
+        return ac.on && ac.current_mode==AirconRequestedMode::Cooling &&
+            (aircon::capacity::directRoomUnit(ac) ||
+             (aircon::airflow::isDuctCentralModel(ac) && aircon::humidity_control::simultaneous(ac)));
+    });
+}
+
 static Result solveWithHumidityPolicy(const TrialInputs& inputs) {
     constexpr int maxIterations = 100;
     const auto& c = inputs.constants;
@@ -1549,18 +1569,8 @@ static Result solveWithHumidityPolicy(const TrialInputs& inputs) {
         return rejected;
     }
     ventilation::flow_curve::applySimulationTuning(c);
-    // Choose once, for a running direct cooling coil whose total duty
-    // depends on the return humidity even with sensible heat transport.
-    const auto& units = inputs.thermal.nodeGroups().aircons;
-    const auto& graph = inputs.thermal.getGraph();
-    const bool coolingNeedsWater = std::any_of(units.begin(),units.end(),[&](auto v) {
-        const auto& ac=graph[v];
-        return ac.on && ac.current_mode==AirconRequestedMode::Cooling &&
-            (aircon::capacity::directRoomUnit(ac) ||
-             (aircon::airflow::isDuctCentralModel(ac) && aircon::humidity_control::simultaneous(ac)));
-    });
     const bool coupledWater = c.needsCoupledHumidity() || !c.pressureCalc ||
-        (coolingNeedsWater && inputs.humidity && inputs.method == Method::CoupledNewton && !inputs.solveDuct &&
+        (inputs.humidity && coolingNeedsWater(inputs) && inputs.method == Method::CoupledNewton && !inputs.solveDuct &&
          supportsWaterElimination(c) && eligibleMoistState(inputs.thermal));
     return solveTrial(inputs, coupledWater, maxIterations);
 }

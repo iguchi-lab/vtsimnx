@@ -193,8 +193,8 @@ LIMITS = [
     (RUNNER, "static bool eligibleForReverseLoad", 8, 1),
     (RUNNER, "static void watchAutoDemand", 8, 2),
     (RUNNER, "static void commitAttemptResult", 5, 2),
-    (RUNNER, "bool prepareDuctTrial", 5, 1),
-    (RUNNER, "static void setTrialRelaxation", 9, 2),
+    (RUNNER, "void prepareDuctTrial", 5, 1),
+    (RUNNER, "static bool rejectOutletTrial", 9, 2),
     (LATENT, "LatentProcessResult estimateLatentProcess", 3, 1),
     (LATENT, "LatentProcessResult evaluateProcess", 15, 3),
     (LATENT, "void finishMoisture", 8, 3),
@@ -380,3 +380,4 @@ def test_python_production_complexity():
                     if score > 25:
                         failures.append((str(path), node.name, node.lineno, score))
     assert not failures, failures
+

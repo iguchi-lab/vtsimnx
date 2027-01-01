@@ -24,19 +24,16 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
         ac.current_mode == AirconRequestedMode::Off) return reject("rac_invalid_state");
     const auto mode = resolveOperationModeForRuntime(ac.current_mode,inlet,outlet);
     const bool heating = mode == OperationMode::Heating;
-    const bool externalDuct=controlOnly && ac.in_node != ac.set_node &&
-        aircon::airflow::isDuctCentralModel(ac) &&
-        (ac.control_mode==AirconControlMode::TemperatureHumidity ||
-         ac.control_mode==AirconControlMode::HumidityPriority);
+    // Only an owning controller can use an infeasible demand to select
+    // a new boundary. A standalone prediction must satisfy both limits.
+    const bool controlled = controlOnly && (aircon::capacity::directRoomUnit(ac) ||
+        aircon::airflow::remoteDuctTemperatureControl(ac) ||
+        (ac.in_node != ac.set_node && aircon::airflow::isDuctCentralModel(ac) &&
+         (ac.control_mode == AirconControlMode::TemperatureHumidity ||
+          ac.control_mode == AirconControlMode::HumidityPriority)));
     // Keep #286 as a separate numerical guard, not an equipment rating.
     if ((heating && outlet>60.) || (!heating && outlet<5.)) {
-        // At an existing duct fan command, the room-setpoint trial can
-        // require an extreme outlet even with a valid sensible demand.
-        // Pass its balanced duty to the owning outer fan controller only.
-        // The common acceptance gate refuses controlOnly; RAC retains the
-        // original guard even when provisional results are requested.
-        if (!externalDuct && (!controlOnly || !aircon::airflow::remoteDuctTemperatureControl(ac)))
-            return reject("rac_temperature_guard");
+        if (!controlled) return reject("rac_temperature_guard");
         *controlOnly = true;
     }
     const double lift = heating ? outlet-inlet : inlet-outlet;
@@ -65,11 +62,7 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
     if (!std::isfinite(watts)) return reject("rac_invalid_bound");
     if (aircon::capacity::runningState(heating ? watts : -watts, *limit) ==
         AirconControlState::CapacityLimited) {
-        // Humidity-priority direct equipment has no dedicated temperature-
-        // priority coil constraint. Its existing outer controller owns the
-        // bounded setpoint; only that controller may use the over-limit demand.
-        if (!externalDuct && (!controlOnly || !aircon::capacity::directRoomUnit(ac) ||
-            aircon::capacity::directRoomTemperatureControl(ac))) return reject("rac_capacity");
+        if (!controlled) return reject("rac_capacity");
         *controlOnly = true;
     }
     return true;
