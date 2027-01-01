@@ -612,14 +612,14 @@ struct CoupledSystem {
         for (auto e : vg.edges())
             if (!eligibleTransport(vg[e])) return false;
         const EquipmentTopology equipment{vg,tg};
-        for (auto v : net.nodeGroups().air) {
-            const auto& unit = tg[v];
-            if (unit.type == "aircon" &&
-                (!temperatureEnabled || !unit.calc_t || !coupled || (water &&
-                    !equipment.moistAirconTopology(v,net.directTContext().topology.incidentEdges[v])))) return false;
-            if (unit.type != "hrv") continue;
-            if (!coupled || !bindRecovery(vg, tg, net, v, water != nullptr, extra, recovery)) return false;
+        const auto& groups=net.nodeGroups();
+        if (!coupled) return groups.aircons.empty() && groups.recovery.empty();
+        for (auto v : groups.aircons) {
+            if (!temperatureEnabled || !tg[v].calc_t || (water &&
+                !equipment.moistAirconTopology(v,net.directTContext().topology.incidentEdges[v]))) return false;
         }
+        for (auto v : groups.recovery)
+            if (!bindRecovery(vg,tg,net,v,water != nullptr,extra,recovery)) return false;
         for (const auto& r : recovery)
             if (extra[r.inlet] || extra[r.other] || extra[r.reverseInlet]) return false;
         return true;
@@ -885,8 +885,11 @@ struct CoupledSystem {
             return out;
         }
         applyEquipmentRows(y, out);
-        out.mass = np ? out.residual.head(np).lpNorm<Eigen::Infinity>() : 0.;
-        out.heat = size>np ? out.residual.tail(size-np).lpNorm<Eigen::Infinity>() : 0.;
+        const auto maxAbs=[](const auto& block) {
+            return block.size() ? block.template lpNorm<Eigen::Infinity>() : 0.;
+        };
+        out.mass = maxAbs(out.residual.head(np));
+        out.heat = maxAbs(out.residual.tail(size-np));
         if (!out.residual.allFinite() || !out.jac.allFinite())
             out.mass = out.heat = INFINITY;
         return out;
@@ -1622,6 +1625,28 @@ Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
     return solveWithHumidityPolicy({vent, thermal, constants, method, nullptr});
 }
 
+// The sensible trial has one accepted-state postprocessor, independent
+// of whether the water block was eliminated inside Newton.
+static void postprocessSensibleTrial(VentilationNetwork& vent, ThermalNetwork& thermal,
+                                     const SimulationConstants& constants, std::ostream& logs,
+                                     Result& result) {
+    // Only unsolved recovery humidity boundaries need a forward update.
+    if (!result.humidities)
+        hrv::updateSupplyBoundaries(thermal,vent,false,logs,constants.logVerbosity,false,true);
+    if (!constants.temperatureCalc) return;
+    auto& ctx = thermal.directTContext();
+    vent.syncTemperaturesFromThermalNetwork(thermal);
+    const auto* balancePlan = result.humidities ? nullptr : &ctx.dryAssembly->full.constantRows;
+    ThermalSolverLinearDirect::detail::postprocessAndReport(
+        thermal,thermal.getGraph(),ctx.topology,thermal.getGraph().vertexCount(),
+        ctx.topology.parameterIndexToVertex.size(),constants,"HVAC-Newton",logs,
+        std::chrono::high_resolution_clock::now(),ctx.stats,nullptr,false,balancePlan);
+    if (!thermal.getLastThermalConverged()) {
+        result.accepted = false;
+        result.rejection = "thermal_postprocess";
+    }
+}
+
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs, TrialMode mode,
                    const char** rejection, bool solveDuct, bool* refreshLimit, HumidityNetwork* humidity,
@@ -1642,25 +1667,8 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                                    profile ? &*profile : nullptr, solveDuct,
                                    refreshLimit && *refreshLimit, humidity, appliedPhaseHeat, controlOnly});
     if (profile) profile->enter(NewtonProfile::Control);
-    if (result.accepted && *method == Method::CoupledNewton && !coupledWater) {
-        // Only unsolved recovery humidity boundaries need a forward update.
-        if (!result.humidities)
-            hrv::updateSupplyBoundaries(thermal,vent,false,logs,constants.logVerbosity,false,true);
-    }
-    if (result.accepted && *method == Method::CoupledNewton && !coupledWater && constants.temperatureCalc) {
-        auto& ctx = thermal.directTContext();
-        vent.syncTemperaturesFromThermalNetwork(thermal);
-        const auto* balancePlan = result.humidities ? nullptr : &ctx.dryAssembly->full.constantRows;
-        ThermalSolverLinearDirect::detail::postprocessAndReport(
-            thermal,thermal.getGraph(),ctx.topology,thermal.getGraph().vertexCount(),
-            ctx.topology.parameterIndexToVertex.size(),constants,"HVAC-Newton",logs,
-            std::chrono::high_resolution_clock::now(),ctx.stats,nullptr,false,
-            balancePlan);
-        if (!thermal.getLastThermalConverged()) {
-            result.accepted = false;
-            result.rejection = "thermal_postprocess";
-        }
-    }
+    if (result.accepted && *method == Method::CoupledNewton && !coupledWater)
+        postprocessSensibleTrial(vent,thermal,constants,logs,result);
     if (rejection) *rejection = result.rejection;
     if (refreshLimit) *refreshLimit = result.accepted &&
         (result.ductCoolingLimited || (result.ductHeatingLimited && constants.humidityCalc));
