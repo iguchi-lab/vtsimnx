@@ -1014,6 +1014,27 @@ bool tryCoupledStep(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& 
         [&](const Evaluation& trial,double scale) { return newton::sufficientDecrease(ev.norm(),trial.norm(),scale); });
 }
 
+// When a Newton segment crosses zero coil lift, the opposite branch
+// can have a different residual and tangent. Linearize there once, but
+// accept only a decrease of the original, fully assembled residual.
+bool tryOppositeCoilTangent(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result,
+                       const Vec& d, int& iteration, int budget) {
+    if (!d.size() || model.reducedCooling.empty() || iteration+1>=budget) return false;
+    const Vec probe=y+d;
+    if (!valid(probe,model.nt,false)) return false;
+    const auto crosses = [&](const auto& coil) {
+        const int in=model.np+coil.inlet, out=model.np+coil.outlet;
+        return (y[in]>y[out]) != (probe[in]>probe[out]);
+    };
+    if (!std::any_of(model.reducedCooling.begin(),model.reducedCooling.end(),crosses)) return false;
+    ++iteration;
+    const auto other=model.evaluate(probe,result);
+    if (!std::isfinite(other.norm())) return false;
+    const Vec correction=newton::direction(other.jac,other.residual);
+    if (!correction.size()) return false;
+    return tryCoupledStep(model,y,ev,result,d+correction);
+}
+
 bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result, int& iteration, int budget) {
     const Vec d=newton::direction(ev.jac,ev.residual);
     if (tryCoupledStep(model,y,ev,result,d)) return true;
@@ -1030,7 +1051,9 @@ bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result,
             return true;
         }
     }
-    if (!model.water || model.duct || iteration+1>=budget) return false;
+    if (!model.water || model.duct) return false;
+    if (tryOppositeCoilTangent(model,y,ev,result,d,iteration,budget)) return true;
+    if (iteration+1>=budget) return false;
     ++iteration;
     const auto step=newton::recoveryDirection(ev.jac,ev.residual,d.size()!=0);
     return tryCoupledStep(model,y,ev,result,step);
