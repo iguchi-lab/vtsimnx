@@ -293,6 +293,42 @@ void testOneSidedCoilPartials() {
     }
 }
 
+// RH95 at near-saturation inlet must not impose finite latent duty at
+// vanishing sensible lift. Check the forward model and its Newton tangent.
+void testRh95ZeroLiftContinuity() {
+    using namespace aircon::latent;
+    VertexProperties ac{};
+    ac.control_mode=AirconControlMode::TemperaturePriority;
+    ac.ac_spec={{"latent_method","rh95"}};
+    constexpr double ti=27., m=.24, h=1e-5;
+    const double xi=archenv::absolute_humidity(ti,97.);
+    for (bool moist : {false,true}) {
+        const auto eval=[&](double a,double b,double x,CoilPartials* d=nullptr) {
+            return evaluateCoolingCoil(ac,a,b,x,m,moist,d);
+        };
+        const auto zero=eval(ti,ti,xi);
+        expectNear(zero.supplyX,xi,0.,"RH95 zero sensible lift is passthrough");
+        expectNear(zero.latentHeatCapacity,0.,0.,"RH95 zero sensible lift has no latent duty");
+        const auto near=eval(ti,ti-h,xi);
+        expectTrue(near.condensationRateKgPerS>0. && near.latentHeatCapacity<.1,
+                   "RH95 wet duty vanishes continuously");
+        const double to=ti-.02;
+        CoilPartials d;
+        const auto wet=eval(ti,to,xi,&d);
+        expectNear(wet.supplyX,xi-(archenv::absolute_humidity(ti,100.)-
+                                  archenv::absolute_humidity(to,100.)),1e-12,
+                   "RH95 water removal is bounded by the saturated cooling path");
+        expectNear(d.dInT,(eval(ti+h,to,xi).supplyX-eval(ti-h,to,xi).supplyX)/(2*h),1e-8,
+                   "RH95 inlet temperature tangent");
+        expectNear(d.dOutT,(eval(ti,to+h,xi).supplyX-eval(ti,to-h,xi).supplyX)/(2*h),1e-8,
+                   "RH95 outlet temperature tangent");
+        expectNear(d.dInX,(eval(ti,to,xi+1e-7).supplyX-eval(ti,to,xi-1e-7).supplyX)/2e-7,1e-8,
+                   "RH95 inlet humidity tangent");
+        expectNear(eval(ti,18.,archenv::absolute_humidity(ti,90.)).supplyX,
+                   archenv::absolute_humidity(18.,95.),1e-12,"ordinary RH95 target is unchanged");
+    }
+}
+
 // Ao/Af has two distinct switches: onset at the surface dew point
 // and the change of the mean humidity law at X_in = X_sat(T_e).
 void testAoafHumiditySwitches() {
@@ -910,6 +946,7 @@ int main() {
     testCoilEnthalpyPartials();
     testReheatPartials();
     testOneSidedCoilPartials();
+    testRh95ZeroLiftContinuity();
     testAoafHumiditySwitches();
     testCoolingFloorUsesCoilOnly();
     testHumidityBlockSolve();

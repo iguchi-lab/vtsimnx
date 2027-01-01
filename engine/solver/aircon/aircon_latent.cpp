@@ -423,6 +423,27 @@ void evaluateReheat(LatentProcessResult& result, const AirconValidationData& dat
         linearizeLimitedReheat(result,tIn,tOut,xIn,kAirDensity*std::abs(airFlowRate),moistEnthalpyEnabled,*partials);
 }
 
+// RH95 is the target for wet discharge, not an independent latent-only
+// cooling command. With no reheat the saturated cooling path bounds the
+// water removal per temperature drop: its convex saturation curve gives
+// at least as much removal as a single-surface contact/bypass mixture.
+// This leaves RH95 unchanged for inlet RH <= 95% and makes the cooling
+// law continuous at zero lift for any unsaturated inlet.
+void applyRh95Coil(double tIn, double tOut, double xIn,
+                   LatentProcessResult& result, CoilPartials* partials) {
+    result.regime = "rh95";
+    const double target = std::max(0.0, archenv::absolute_humidity(tOut,kDefaultSupplyRhPercent));
+    const double sensibleBound = xIn - (archenv::absolute_humidity(tIn,100.) -
+                                       archenv::absolute_humidity(tOut,100.));
+    result.supplyX = std::min(xIn,std::max(target,sensibleBound));
+    if (!partials || !(result.supplyX < xIn)) return;
+    if (sensibleBound > target)
+        *partials = {-archenv::absolute_humidity_slope(tIn,100.),
+                      archenv::absolute_humidity_slope(tOut,100.),1.,0.};
+    else
+        *partials = {0.,archenv::absolute_humidity_slope(tOut,kDefaultSupplyRhPercent),0.,0.};
+}
+
 LatentProcessResult evaluateProcess(const AirconValidationData& validData, CoilLaw law,
                                     double sensibleHeatCapacity, double airFlowRate,
                                     const VertexProperties& nodeProps, bool moistEnthalpyEnabled,
@@ -480,11 +501,7 @@ LatentProcessResult evaluateProcess(const AirconValidationData& validData, CoilL
     } else if (law == CoilLaw::Aoaf) {
         applyAoafCoil(nodeProps,tIn,tOut,xIn,airFlowRate,result,partials);
     } else {
-        result.regime = "rh95";
-        const double x95 = std::max(0.0, archenv::absolute_humidity(tOut, kDefaultSupplyRhPercent));
-        result.supplyX = std::min(xIn, x95);
-        if (partials && x95 < xIn)
-            *partials = {0.,archenv::absolute_humidity_slope(tOut,kDefaultSupplyRhPercent),0.,0.};
+        applyRh95Coil(tIn,tOut,xIn,result,partials);
     }
     finishMoisture(result, tOut, xIn, airFlowRate, partials);
     result.latentHeatCapacity = result.condensationRateKgPerS * archenv::vapor_latent_heat(tOut);
