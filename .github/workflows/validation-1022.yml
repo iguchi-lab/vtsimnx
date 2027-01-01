@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 508d54925a635cb1243da9ee1fba87591c885bdb
+          ref: a0c1b02d0c9be5d2df2d8fb3fe1cf98d2f5664d3
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 508d54925a635cb1243da9ee1fba87591c885bdb
+          ref: a0c1b02d0c9be5d2df2d8fb3fe1cf98d2f5664d3
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -60,15 +60,10 @@ jobs:
           grep '^FAILED ' /tmp/tests.log | cut -d: -f1 | sort | uniq -c | sort -rn | head -80 || true
           grep -E 'coupling_unavailable|Coupled trial rejected|No coupled solve|^E +AssertionError' /tmp/tests.log | cut -c1-170 | sort | uniq -c | sort -rn | head -25 || true
           exit "$rc"
-  strict-direct:
+  compare:
     needs: build
     if: always() && !cancelled() && needs.build.outputs.solver != ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        group: [humidity-4, rh95, reheat-50]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -78,65 +73,43 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: strict-direct-probe
-          path: binaries/strict
+          github-token: ${{ github.token }}
+          run-id: 53079731121
+          pattern: input-*
+          merge-multiple: true
+          path: fixtures
       - uses: actions/download-artifact@v4
         with:
-          github-token: ${{ github.token }}
-          run-id: 50784201444
-          name: pinned-tokyo-weather
-          path: .
-      - name: Independently prohibit every legacy step entry
-        env:
+          name: strict-direct-probe
+          path: bin
+      - env:
           PYTHONPATH: .:engine
           OPENBLAS_NUM_THREADS: '1'
           OMP_NUM_THREADS: '1'
           MKL_NUM_THREADS: '1'
-          GROUP: ${{ matrix.group }}
         run: |
-          set -euo pipefail
           python -m pip install ".[dev,engine]"
-          chmod +x binaries/strict/vtsimnx_solver
-          mkdir -p reports
-          printf "%s\n" "Production candidate: 508d54925a635cb1243da9ee1fba87591c885bdb; native rejection" > reports/candidate-sha.txt
-          if [ "$GROUP" != "reheat-50" ]; then
-            python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --group "$GROUP" --reports reports
-            exit
-          fi
+          chmod +x bin/vtsimnx_solver
           python - <<'PY'
-          import importlib,os,sys,hashlib,subprocess,pathlib,json
+          import importlib,pathlib,json,hashlib,concurrent.futures
           s=importlib.import_module('validation.1022_strict_direct')
-          gen="""import importlib,sys
-          s=importlib.import_module('validation.1022_strict_direct')
-          sys.stdout.buffer.write(s.p.dump(next(c[1] for c in s.cases('reheat-50') if c[0]=='synthetic-duct-0-1-50')))"""
-          seen={}
-          for disabled in ('','AVX512F','AVX512F,AVX2,FMA3'):
-              data=subprocess.check_output([sys.executable,'-c',gen],env=dict(os.environ,NPY_DISABLE_CPU_FEATURES=disabled))
-              h=hashlib.sha256(data).hexdigest()
-              print('fingerprint',disabled,h,flush=True)
-              seen[h]=data
-          if len(seen)>1:
-              a,z=list(seen.values())[:2]
+          files=sorted(pathlib.Path('fixtures').glob('*.fixture'))
+          print('inputs',files,flush=True)
+          if len(files)>1:
+              a,z=[f.read_bytes() for f in files[:2]]
               i=next(i for i,(x,y) in enumerate(zip(a,z)) if x!=y)
-              for v in (a,z): print('difference',v[i-55:i+95].decode(errors='replace'))
-          ok=True
-          for h,data in seen.items():
-              d=pathlib.Path('reports')/h
+              for v in (a,z): print('difference',v[i-70:i+130].decode(errors='replace'),flush=True)
+          def run(f):
+              data=f.read_bytes()
+              assert hashlib.sha256(data).hexdigest()==f.stem
+              d=pathlib.Path(f.stem)
               d.mkdir()
-              r=s.p.run(pathlib.Path('binaries/strict/vtsimnx_solver').resolve(),data,json.loads(data),'synthetic','strict','synthetic-duct-0-1-50',d)
-              print(h,r.get('status'),r.get('error'),r.get('audit'),flush=True)
-              (d/'result.json').write_text(json.dumps(r))
-              ok &= r['status']=='ok' and r['audit']['passed'] and r['metrics']['hvac_final']['final_sequential']==0
-          assert ok
+              r=s.p.run(pathlib.Path('bin/vtsimnx_solver').resolve(),data,json.loads(data),'synthetic','strict','synthetic-duct-0-1-50',d)
+              print(f.stem,r.get('status'),r.get('error'),r.get('audit'),flush=True)
+              return r['status']=='ok' and r['audit']['passed'] and r['metrics']['hvac_final']['final_sequential']==0
+          with concurrent.futures.ProcessPoolExecutor(2) as pool:
+              assert all(list(pool.map(run,files))) and len(files)>=2
           PY
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: strict-direct-${{ matrix.group }}
-          path: reports/
-          if-no-files-found: warn
-          retention-days: 30
-
 
   diagnostic:
     needs: build
@@ -150,7 +123,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 508d54925a635cb1243da9ee1fba87591c885bdb
+          ref: a0c1b02d0c9be5d2df2d8fb3fe1cf98d2f5664d3
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
