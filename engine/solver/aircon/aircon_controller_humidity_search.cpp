@@ -65,6 +65,21 @@ void reopenInterval(HumiditySearchBracket& b, double floor, double requested,
 
 // Near fan-only operation a small room setpoint step can still move
 // the supply temperature by more than the fan acceptance band.
+// A small search error cannot settle a point outside the physical range.
+// Give the bracket a one-sided residual there. Inside the range we keep
+// the original target, and the solver always checks the actual outlet.
+double humiditySearchError(const AirconValidationData& data, const VertexProperties& unit,
+                           double flow, bool moist, double desired) {
+    const double error = data.airconTemp - desired;
+    constexpr double band = aircon::tol::kTempBandK;
+    if (std::abs(error) > band) return error;
+    if (data.airconTemp > data.indoorTemp) return error + band;
+    if (error < 0. && data.airconTemp <
+        aircon::latent::minimumCoolingOutletTemperature(data,unit,flow,moist))
+        return error - band;
+    return error;
+}
+
 double humidityStepTolerance(bool dryTarget) {
     return dryTarget ? aircon::tol::kBracketSpanK : aircon::tol::kSetpointK;
 }
@@ -149,7 +164,8 @@ bool AirconController::advanceHumidityOvercoolSearch(const std::string& airconKe
         ? aircon::latent::humidityRequestedOutletTemperature(
             context.validData, nodeProps, context.airFlowRate, moistEnthalpyEnabled_)
         : context.validData.indoorTemp;
-    const double error = context.validData.airconTemp - desiredCoil;
+    const double error = humiditySearchError(context.validData, nodeProps, context.airFlowRate,
+                                             moistEnthalpyEnabled_, desiredCoil);
     const bool dryFanTrial = !fanDone && aircon::humidity_control::coupledEnabled() &&
         getAirconKeys().size() == 1 && airconHumidityPassthrough(nodeProps);
     const double next = nextHumiditySetpoint(bracket, floor, requested, old, error,
