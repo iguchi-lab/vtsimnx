@@ -36,7 +36,7 @@ bool validMoistControlState(const VertexProperties& node, bool refresh, bool fix
                (requested || node.current_mode == AirconRequestedMode::Off);
     if (!requested) return false;
     if (node.aircon_control_state == AirconControlState::CapacityLimited)
-        return refresh || (fixedFan && cooling);
+        return refresh || fixedFan;
     return !refresh && node.aircon_control_state == AirconControlState::SetpointControlled;
 }
 
