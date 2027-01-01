@@ -315,7 +315,7 @@ struct CoupledSystem {
             !terms.moistureLinks[coil].empty() || terms.genByVertex.count(coil)) return false;
         const double mass=terms.inflow[coil].front().second;
         if (!(mass>1e-8)) return false;
-        if (aircon::airflow::isDuctCentralModel(tg[coil])) {
+        if (tg[coil].calc_p) {
             water->mixing[coil]=true;
             terms.outSum[coil]=mass;
         } else if (std::abs(terms.outSum[coil]-mass)>massTol) return false;
@@ -368,7 +368,7 @@ struct CoupledSystem {
         for (const auto& [i,j] : reducedCooling)
             units.push_back({vertexAtRow[i],vertexAtRow[j],y[np+j],y[np+i],
                              water->terms.inflow[vertexAtRow[i]].front().second,np+j,np+i,
-                              aircon::airflow::isDuctCentralModel(tg[vertexAtRow[i]]),moist.enabled});
+                              tg[vertexAtRow[i]].calc_p,moist.enabled});
         cooling=core::humidity::reduceCoolingFleet(tg,ctx,std::move(units),water->tolerance,out.humidity,&out.assemblyFailure);
         return cooling.has_value();
     }

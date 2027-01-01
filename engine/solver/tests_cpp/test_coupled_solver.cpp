@@ -1392,7 +1392,7 @@ void directCoolingWater(SimulationConstants c, const std::string& latent="rh95",
     const bool accepted=tryPrediction(vent,thermal,c,logs,TrialMode(
         c.moistEnthalpyEnabled ? "newton_moist_coupled" : "auto_hvac"),&reason,false,nullptr,&humidity);
     check(accepted && thermal.getLastThermalConverged(),
-          std::string("sensible cooling water trial: ")+(reason?reason:"none"));
+          std::string("sensible cooling water trial ")+model+": "+(reason?reason:"none"));
     const auto& unit=thermal.getNode("AC");
     const double tr=thermal.getNode("R").current_t;
     const bool limited=rating<1. || surfaceFloor>5.;
