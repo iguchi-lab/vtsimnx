@@ -157,11 +157,13 @@ struct CoupledSystem {
     std::vector<HeatRow> heatRows;
     std::vector<int> outlets;
     struct CoolingRow {
-        int outlet, inlet;
+        int outlet;
+        Vertex inlet;
     };
     std::vector<CoolingRow> reducedCooling;
     struct CapacityRow {
-        int outlet, inlet, room;
+        int outlet, room;
+        Vertex inlet;
         double rating, target, sign;
         std::optional<std::size_t> cooling;
         bool reheat, moistDuty;
@@ -191,12 +193,13 @@ struct CoupledSystem {
         // the coil heat equation can be replaced by a capacity constraint.
         if (!water && !EquipmentTopology{vg,tg}.moistAirconTopology(v,
             net.incidentEdges(v))) return;
-        const int room=full.colIndices[i].front(), j=airconInlet(i,room);
-        if (j<0) return;
+        const int room=full.colIndices[i].front();
+        const auto inlet=airconInlet(i);
+        if (!inlet) return;
         auto intake=massTerms(vg,ac.in_node,ac.key);
         intake.erase(std::remove_if(intake.begin(),intake.end(),
             [](const auto& term){ return term.second<0.; }),intake.end());
-        capacityRows.push_back({i,j,room,*rating-.01,
+        capacityRows.push_back({i,room,*inlet,*rating-.01,
             ac.current_requested_pre_temp,heating ? 1. : -1.,cooling,reheat,humidity,std::move(intake)});
     }
 
@@ -317,7 +320,7 @@ struct CoupledSystem {
     // that solve are also used for the response to every P/T column.
     bool prepareCoolingWaterRow(const CoolingRow& row) const {
         auto& terms=water->terms;
-        const auto coil=vertexAtRow[row.outlet], inlet=vertexAtRow[row.inlet];
+        const auto coil=vertexAtRow[row.outlet], inlet=row.inlet;
         if (terms.inflow[coil].size()!=1 || terms.inflow[coil].front().first!=inlet ||
             !terms.moistureLinks[coil].empty() || terms.genByVertex.count(coil)) return false;
         const double mass=terms.inflow[coil].front().second;
@@ -372,10 +375,12 @@ struct CoupledSystem {
         auto& ctx=water->network.humiditySolverContext();
         std::vector<core::humidity::CoolingWaterUnit> units;
         units.reserve(reducedCooling.size());
-        for (const auto& [i,j] : reducedCooling)
-            units.push_back({vertexAtRow[i],vertexAtRow[j],y[np+j],y[np+i],
-                             water->terms.inflow[vertexAtRow[i]].front().second,np+j,np+i,
-                              tg[vertexAtRow[i]].calc_p,moist.enabled});
+        for (const auto& [i,inlet] : reducedCooling) {
+            const int j=plan.row[inlet];
+            units.push_back({vertexAtRow[i],inlet,temperatureAt(inlet,y,np),y[np+i],
+                             water->terms.inflow[vertexAtRow[i]].front().second,j<0 ? -1 : np+j,np+i,
+                             tg[vertexAtRow[i]].calc_p,moist.enabled});
+        }
         cooling=core::humidity::reduceCoolingFleet(tg,ctx,std::move(units),water->tolerance,out.humidity,&out.assemblyFailure);
         return cooling.has_value();
     }
@@ -621,12 +626,21 @@ struct CoupledSystem {
         return true;
     }
 
-    int airconInlet(int i, int room) const {
-        const auto& ac=tg[vertexAtRow[i]];
-        if (ac.in_node==ac.set_node) return room;
-        for (int j=0;j<nt;++j)
-            if (tg[vertexAtRow[j]].key==ac.in_node && (!water || tg[vertexAtRow[j]].calc_x)) return j;
-        return -1;
+    std::optional<Vertex> airconInlet(int i) const {
+        const auto& keys=vent.getKeyToVertex();
+        const auto key=keys.find(tg[vertexAtRow[i]].in_node);
+        if (key==keys.end()) return {};
+        const Vertex v=plan.thermalIndex[key->second];
+        // A prescribed temperature has no Newton column; an eliminated
+        // wall is not an equipment air node.
+        if (plan.row[v]>=nt) return {};
+        return v;
+    }
+
+    template<class Values>
+    double temperatureAt(Vertex v, const Values& values, int offset=0) const {
+        const int j=plan.row[v];
+        return j<0 ? tg[v].current_t : values[offset+j];
     }
 
     bool eligibleTransport(const EdgeProperties& e) const {
@@ -698,9 +712,9 @@ struct CoupledSystem {
             controlled[j] = true;
             outlets.push_back(i);
             if (water && ac.current_mode==AirconRequestedMode::Cooling) {
-                const int inlet=airconInlet(i,j);
-                if (inlet<0) return false;
-                reducedCooling.push_back({i,inlet});
+                const auto inlet=airconInlet(i);
+                if (!inlet) return false;
+                reducedCooling.push_back({i,*inlet});
             }
             constrain(i,j,ac.current_pre_temp);
         }
@@ -769,12 +783,12 @@ struct CoupledSystem {
     // capacity margins >= 0, and at least one vanishes. Scale K to W
     // for the common residual test; reserve a feasible-side floor.
     void addCapacityRow(const CapacityRow& cap, const Vec& y, Evaluation& ev, const Mat* dx) const {
-        const int i=cap.outlet, j=cap.inlet, r=np+i;
+        const int i=cap.outlet, j=plan.row[cap.inlet], r=np+i;
         const auto& ac=tg[vertexAtRow[i]];
         const auto* loads=cap.cooling ? &ev.reducedCoolingLoads[*cap.cooling] : nullptr;
         const double m=mass(cap.intake,ev);
-        const double ti=y[np+j], to=y[np+i];
-        const double xi=ev.humidityAt(tg,vertexAtRow[j]);
+        const double ti=temperatureAt(cap.inlet,y,np), to=y[np+i];
+        const double xi=ev.humidityAt(tg,cap.inlet);
         const double xo=water ? ev.humidityAt(tg,vertexAtRow[i]) : xi;
         const auto h=thermal_moist_air::linearizeTransport(ti,xi,to,xo,m,cap.moistDuty);
         constexpr double scale=100.;
@@ -794,17 +808,17 @@ struct CoupledSystem {
         if (active==0) ev.jac(r,np+cap.room)=-scale*cap.sign;
         else if (active==1) {
             const double s=-cap.sign;
-            ev.jac(r,np+j)=s*h.dSourceT;
+            if (j>=0) ev.jac(r,np+j)=s*h.dSourceT;
             ev.jac(r,np+i)=s*h.dTargetT;
-            heat.addReducedHumidityColumn(ev,dx,r,vertexAtRow[j],s*h.dSourceX);
+            heat.addReducedHumidityColumn(ev,dx,r,cap.inlet,s*h.dSourceX);
             heat.addReducedHumidityColumn(ev,dx,r,vertexAtRow[i],s*h.dTargetX);
             pressureRows().addMassColumns(ev.jac,r,cap.intake,s*h.dMass,ev,dx);
         } else if (active==2) ev.jac(r,np+i)=-scale*cap.sign;
         else {
             const auto& d=loads->surfacePartials;
-            ev.jac(r,np+j)=scale*d.dInT;
+            if (j>=0) ev.jac(r,np+j)=scale*d.dInT;
             ev.jac(r,np+i)=scale*d.dOutT;
-            heat.addReducedHumidityColumn(ev,dx,r,vertexAtRow[j],scale*d.dInX);
+            heat.addReducedHumidityColumn(ev,dx,r,cap.inlet,scale*d.dInX);
             pressureRows().addMassColumns(ev.jac,r,cap.intake,scale*d.dMass,ev,dx);
         }
     }
@@ -1263,13 +1277,13 @@ struct TrialCandidate {
         return feasible || deferCoilLimit(ac, "reheat_capacity");
     }
 
-    bool verifyMoistAircon(int i, int room, const CoilFlow& flow) {
+    bool verifyMoistAircon(int i, const CoilFlow& flow) {
         const auto& ac = model.tg[model.vertexAtRow[i]];
-        const int inlet=model.airconInlet(i,room);
+        const auto inlet=model.airconInlet(i);
         const bool duct = aircon::airflow::isDuctCentralModel(ac);
-        if (inlet<0 || !flow.oneWay())
-            return reject("duct_transport");
-        const double xi = ev.humidityAt(model.tg,model.vertexAtRow[inlet]);
+        if (!inlet || !flow.oneWay()) return reject("duct_transport");
+        const double ti=model.temperatureAt(*inlet,model.x);
+        const double xi = ev.humidityAt(model.tg,*inlet);
         const double xo = ev.humidityAt(model.tg,model.vertexAtRow[i]);
         std::optional<double> checkedSupplyX;
         const bool reheat=ac.current_mode==AirconRequestedMode::Cooling && aircon::humidity_control::simultaneous(ac);
@@ -1282,12 +1296,12 @@ struct TrialCandidate {
             if (std::abs(xo-loads.supplyX)>aircon::tol::kSupplyX ||
                 !aircon::latent::unsaturatedBeforeAndAfterSerialization(model.x[i],xo))
                 return reject("cooling_water");
-            if (!verifyCoolingLimits(ac,loads,model.x[inlet],reheat)) return false;
+            if (!verifyCoolingLimits(ac,loads,ti,reheat)) return false;
         } else if (std::abs(xi-xo)>aircon::tol::kSupplyX) return reject("heating_water");
-        if (!reheat && !feasibleRacTrial(ac,model.x[inlet],xi,model.x[i],flow.equivalent,true,
+        if (!reheat && !feasibleRacTrial(ac,ti,xi,model.x[i],flow.equivalent,true,
                               &result.rejection,controlOnly,checkedSupplyX)) return false;
         const auto heat = duct ? thermal_moist_air::signedSensibleHeatW : thermal_moist_air::signedProcessedHeatW;
-        duties.emplace_back(model.vertexAtRow[i],heat(model.x[inlet],xi,model.x[i],xo,
+        duties.emplace_back(model.vertexAtRow[i],heat(ti,xi,model.x[i],xo,
             duct && !model.moist.enabled ? flow.volume : flow.equivalent,model.moist.enabled));
         return true;
     }
@@ -1299,16 +1313,14 @@ struct TrialCandidate {
         for (int i : model.outlets) {
             const auto& ac = model.tg[model.vertexAtRow[i]];
             if (!model.water && ac.calc_p && !aircon::capacity::directRoomUnit(ac)) continue;
-            // The setpoint names the controlled room; the actual return may differ.
-            const int room = model.full.colIndices[i].front();
             const auto flow = coilFlow(ac);
             if (model.water) {
-                if (!verifyMoistAircon(i,room,flow)) return false;
+                if (!verifyMoistAircon(i,flow)) return false;
                 continue;
             }
-            const int inlet=model.airconInlet(i,room);
-            if (inlet<0 || !flow.oneWay()) return reject("coil_transport");
-            if (!feasibleRacTrial(ac,model.x[inlet],model.tg[model.vertexAtRow[inlet]].current_x,
+            const auto inlet=model.airconInlet(i);
+            if (!inlet || !flow.oneWay()) return reject("coil_transport");
+            if (!feasibleRacTrial(ac,model.temperatureAt(*inlet,model.x),model.tg[*inlet].current_x,
                                   model.x[i],flow.equivalent,constants.humidityCalc,&result.rejection,controlOnly)) return false;
         }
         return true;

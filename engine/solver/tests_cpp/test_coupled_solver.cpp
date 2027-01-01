@@ -1297,7 +1297,7 @@ void fixedFlowMoistTX(SimulationConstants c) {
 // Heating uses the same signed capacity and temperature margins as
 // cooling, including a small fixed circulation whose outlet guard binds.
 void directCapacityBound(SimulationConstants c, bool wet, bool guard, const std::string& model,
-                         bool heating=true, bool remote=false) {
+                         bool heating=true, bool remote=false, bool prescribed=false) {
     c.humidityCalc=c.moistureCouplingEnabled=c.moistEnthalpyEnabled=wet;
     c.ventilationMoistDensity=c.ventilationMassBalance=false;
     c.temperatureRelaxation=c.humidityRelaxation=1.;
@@ -1331,6 +1331,10 @@ void directCapacityBound(SimulationConstants c, bool wet, bool guard, const std:
     std::vector<EdgeProperties> walls{wall};
     if (remote) {
         auto ret=room; ret.key="RET"; ret.calc_p=false; ret.v=0.;
+        if (prescribed) {
+            ret.calc_t=ret.calc_x=false;
+            ret.current_t=heating ? 10. : 30.;
+        }
         nodes.push_back(ret);
         flows.push_back(fixed("R","RET",volume));
         auto loss=edge("conductance","OA","RET",0.); loss.conductance=20.;
@@ -1357,6 +1361,7 @@ void directCapacityBound(SimulationConstants c, bool wet, bool guard, const std:
                            to,x[thermal.getKeyToVertex().at("AC")]) :
                            mass*archenv::SPECIFIC_HEAT_AIR*(to-ti));
     if (remote) check(std::abs(ti-tr)>1e-3,"remote inlet differs from controlled room");
+    if (prescribed) check(ti==(heating ? 10. : 30.),"prescribed return temperature remains fixed");
     check(sign*(target-tr)>0. && sign*(bound-to)>=0. && q>0. && q<=rating*1000. &&
           unit.aircon_control_state==AirconControlState::CapacityLimited &&
           thermal.getLastThermalMaxBalance()<1e-5,"direct signed physical constraints");
@@ -1703,6 +1708,8 @@ int main() {
                     directCapacityBound(c,false,guard,model,false);
             for (bool heating : {false,true})
                 directCapacityBound(c,false,false,"DUCT_CENTRAL",heating,true);
+            for (bool heating : {false,true})
+                directCapacityBound(c,true,false,"DUCT_CENTRAL",heating,true,true);
             // A retired experiment switch must not remove coupled limits.
             setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS","0",1);
             for (bool guard : {false,true})
