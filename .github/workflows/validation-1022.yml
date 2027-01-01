@@ -8,32 +8,36 @@ permissions:
   actions: read
 jobs:
   build:
+    outputs:
+      solver: ${{ steps.artifact.outputs.artifact-id }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: e16759339cbfc541518efac27a9ad42ad22db3a3
+          ref: 3e25744887eae400ae0e94ff1bb2c88dea7cf1b7
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
-          cmake --build engine/build-solver -j"$(nproc)"
+          cmake --build engine/build-solver -j"$(nproc)" --target vtsimnx_solver
       - uses: actions/upload-artifact@v4
+        id: artifact
         with:
           name: strict-direct-probe
           path: engine/build/vtsimnx_solver
           if-no-files-found: error
           retention-days: 3
+      - run: cmake --build engine/build-solver -j"$(nproc)"
       - run: ctest --test-dir engine/build-solver --output-on-failure --timeout 300
   python:
     needs: build
-    if: always() && !cancelled()
+    if: always() && !cancelled() && needs.build.outputs.solver != ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: e16759339cbfc541518efac27a9ad42ad22db3a3
+          ref: 3e25744887eae400ae0e94ff1bb2c88dea7cf1b7
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -52,7 +56,7 @@ jobs:
         run: python -m pytest tests_py -m "not perf" -n logical --dist worksteal -q --tb=short
   strict-direct:
     needs: build
-    if: always() && !cancelled()
+    if: always() && !cancelled() && needs.build.outputs.solver != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -88,7 +92,7 @@ jobs:
           python -m pip install ".[dev,engine]"
           chmod +x binaries/strict/vtsimnx_solver
           mkdir -p reports
-          printf "%s\n" "Production candidate: e16759339cbfc541518efac27a9ad42ad22db3a3; native rejection" > reports/candidate-sha.txt
+          printf "%s\n" "Production candidate: 3e25744887eae400ae0e94ff1bb2c88dea7cf1b7; native rejection" > reports/candidate-sha.txt
           python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --group "$GROUP" --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
