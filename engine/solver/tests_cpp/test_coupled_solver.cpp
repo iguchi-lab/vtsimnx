@@ -529,6 +529,21 @@ void hvac(SimulationConstants c) {
           "automatic selection retains the required water rows");
     check(TrialMode(selectedMode(vent, thermal, c)).automatic(),
           "automatic sensible HVAC keeps PT selection");
+    unsetenv("VTSIMNX_BETA_COUPLING");
+    const auto savedMode=ac.current_mode;
+    const auto savedState=ac.aircon_control_state;
+    ac.current_mode=AirconRequestedMode::Cooling;
+    ac.aircon_control_state=AirconControlState::CapacityLimited;
+    for (auto control : {AirconControlMode::TemperaturePriority,
+                         AirconControlMode::HumidityPriority,
+                         AirconControlMode::TemperatureHumidity}) {
+        ac.control_mode=control;
+        check(TrialMode(selectedMode(vent,thermal,c)).automatic() && eligibleMoistState(thermal),
+              "direct fixed circulation remains eligible with unknown pressure and cooling limit");
+    }
+    ac.control_mode=AirconControlMode::TemperaturePriority;
+    ac.current_mode=savedMode;
+    ac.aircon_control_state=savedState;
     for (const char* name : {"", "0", "sequential_hvac", "unknown"}) {
         setenv("VTSIMNX_BETA_COUPLING", name, 1);
         const char* selected = selectedMode(vent, thermal, policy);

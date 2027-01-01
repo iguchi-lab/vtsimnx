@@ -3,7 +3,6 @@
 #include "core/coupled_solver.h"
 #include "aircon/aircon_airflow.h"
 #include "aircon/aircon_capacity.h"
-#include "aircon/aircon_latent.h"
 #include "hrv/hrv_controller.h"
 #include "network/humidity_network.h"
 
@@ -42,24 +41,18 @@ bool validMoistControlState(const VertexProperties& node, bool refresh, bool fix
 }
 
 // CoupledSystem checks circulation, independent setpoint rows and physical heat limits.
-bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bool fixedFan,
-                         bool prescribedTransport) {
-    // In a TX problem the direct unit prescribes circulation and the
-    // effective room temperature; the outer humidity controller still
-    // owns different targets and capacity changes.
-    const bool prescribedDirect = prescribedTransport && aircon::capacity::directRoomUnit(node);
-    const bool directHumidity = prescribedDirect &&
-        (node.control_mode == AirconControlMode::HumidityPriority ||
-         node.control_mode == AirconControlMode::TemperatureHumidity);
+bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bool fixedFan) {
+    // Direct circulation and the effective room target are prescribed by
+    // equipment control, independently of the building pressure unknowns.
+    // The assembled topology still proves fixed, forward circulation.
+    const bool direct = aircon::capacity::directRoomUnit(node);
     if (!node.calc_t || node.v != 0. || node.moisture_capacity != 0. ||
-        (node.control_mode != AirconControlMode::TemperaturePriority && !fixedFan && !directHumidity)) return false;
+        (node.control_mode != AirconControlMode::TemperaturePriority && !fixedFan && !direct)) return false;
 
     const bool duct = aircon::airflow::isDuctCentralModel(node);
     const bool refresh = duct && refreshDuctLimit && node.on;
     const bool cooling = node.current_mode == AirconRequestedMode::Cooling;
-    const bool directCooling=aircon::capacity::directRoomTemperatureControl(node) &&
-        cooling && aircon::latent::usesPhysicalCoil(node);
-    if (!validMoistControlState(node, refresh, fixedFan || prescribedDirect || directCooling)) return false;
+    if (!validMoistControlState(node, refresh, fixedFan || direct)) return false;
     if (!(node.on && cooling) && node.aircon_moisture_removal_kg_s != 0.) return false;
 
     // A duct needs an established fan setting. A direct unit has fixed flow.
@@ -68,7 +61,7 @@ bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bo
                (!node.on || refresh || node.current_pre_temp == node.current_requested_pre_temp ||
                 (fixedFan && (node.aircon_step.humidity_overcool_hold ||
                     node.aircon_control_state == AirconControlState::CapacityLimited)));
-    return !node.calc_p && aircon::capacity::directRoomUnit(node);
+    return !node.calc_p && direct;
 }
 
 const char* moistPtMode(const SimulationConstants& c) {
@@ -86,13 +79,13 @@ bool supportsWaterElimination(const SimulationConstants& c) {
            (!c.temperatureCalc || c.temperatureRelaxation == 1.) && c.humidityRelaxation == 1.;
 }
 
-bool eligibleMoistState(const ThermalNetwork& thermal, bool refreshDuctLimit, bool prescribedTransport) {
+bool eligibleMoistState(const ThermalNetwork& thermal, bool refreshDuctLimit) {
     const bool fixedFan = !refreshDuctLimit && fixedHumidityDuct(thermal);
     const auto& graph = thermal.getGraph();
     for (auto v : graph.vertices()) {
         const auto& node = graph[v];
         if (!std::isfinite(node.current_x) || node.current_x < 0.) return false;
-        if (node.type == "aircon" && !eligibleMoistAircon(node, refreshDuctLimit, fixedFan, prescribedTransport)) return false;
+        if (node.type == "aircon" && !eligibleMoistAircon(node, refreshDuctLimit, fixedFan)) return false;
         if (node.type == "hrv" && (node.calc_t || node.calc_x)) return false;
         if (node.type == "layer" && (node.calc_x || node.calc_p || node.v != 0. ||
                                      node.moisture_capacity != 0.)) return false;
@@ -112,8 +105,9 @@ bool fixedHumidityDuct(const ThermalNetwork& thermal) {
 
 // The selected numerical path does not change the equipment's load basis.
 static bool eligibleHvacUnit(const VertexProperties& ac, const ThermalNetwork& thermal) {
-    return (ac.control_mode == AirconControlMode::TemperaturePriority || fixedHumidityDuct(thermal)) &&
-           (aircon::airflow::isDuctCentralModel(ac) || aircon::capacity::directRoomUnit(ac));
+    return aircon::capacity::directRoomUnit(ac) ||
+           (aircon::airflow::isDuctCentralModel(ac) &&
+            (ac.control_mode == AirconControlMode::TemperaturePriority || fixedHumidityDuct(thermal)));
 }
 
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
