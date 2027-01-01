@@ -9,25 +9,6 @@
 namespace coupled_solver {
 namespace {
 
-const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& thermal, bool moist) {
-    const auto& tg = thermal.getGraph();
-    // With fixed density, sensible heat and no latent feedback, X is
-    // downstream of P,T even with moisture sources and material storage.
-    std::size_t temperatures = 0, pressures = 0;
-    bool hasHumidity = false;
-    for (auto v : tg.vertices()) {
-        hasHumidity |= tg[v].calc_x;
-        if (tg[v].calc_t && ++temperatures > kReducedUnknownLimit) return nullptr;
-    }
-    const auto& vg = vent.getGraph();
-    for (auto v : vg.vertices()) {
-        if (vg[v].calc_p && temperatures + ++pressures > kReducedUnknownLimit) return nullptr;
-    }
-    if (!pressures) return nullptr;
-    if (moist && !hasHumidity) return nullptr;
-    return moist || hrv::hasRecovery(thermal) ? TrialMode::hvacName : TrialMode::directName;
-}
-
 bool validMoistControlState(const VertexProperties& node, bool refresh, bool fixedFan) {
     const bool cooling = node.current_mode == AirconRequestedMode::Cooling;
     const bool requested = cooling || node.current_mode == AirconRequestedMode::Heating;
@@ -110,7 +91,7 @@ static bool eligibleHvacUnit(const VertexProperties& ac, const ThermalNetwork& t
             (ac.control_mode == AirconControlMode::TemperaturePriority || fixedHumidityDuct(thermal)));
 }
 
-const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
+const char* selectedMode(const VentilationNetwork&, const ThermalNetwork& thermal,
                          const SimulationConstants& constants) {
     // Automatic HVAC follows the configured energy equation, including
     // when selected explicitly. Preserve overrides for specific methods.
@@ -138,7 +119,9 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
         return TrialMode::automaticName;
     }
 
-    return passiveMode(vent, thermal, moist);
+    // Choose the equation set, then let Schur reduction and the actual
+    // assembled row counts determine its supported size.
+    return moist || hrv::hasRecovery(thermal) ? TrialMode::hvacName : TrialMode::directName;
 }
 
 } // namespace coupled_solver

@@ -1405,6 +1405,42 @@ void fixedHeatingFleet(SimulationConstants c, int dt) {
     check(thermal.getLastThermalMaxBalance()<1e-5,"five-unit thermal balance");
 }
 
+// Passive heat transport must not be excluded by the raw node count or
+// lack of pressure unknowns. Schur reduction operates on the real rows.
+void largePrescribedPressureWall(SimulationConstants c) {
+    c.pressureCalc=c.temperatureCalc=true;
+    c.humidityCalc=c.moistureCouplingEnabled=c.moistEnthalpyEnabled=false;
+    c.temperatureRelaxation=1.;
+    VertexProperties a{},b{};
+    a.key="A"; a.type="normal"; a.current_t=20.;
+    b.key="B"; b.type="normal"; b.current_t=0.;
+    std::vector<VertexProperties> nodes{a,b};
+    std::vector<EdgeProperties> walls;
+    std::string previous="A";
+    for (int k=0;k<80;++k) {
+        VertexProperties layer{};
+        layer.key="W"+std::to_string(k); layer.type="layer";
+        layer.calc_t=true; layer.current_t=10.;
+        nodes.push_back(layer);
+        auto e=edge("conductance",previous,layer.key,0.);
+        e.conductance=10.; walls.push_back(e); previous=layer.key;
+    }
+    auto e=edge("conductance",previous,"B",0.);
+    e.conductance=10.; walls.push_back(e);
+    VentilationNetwork vent; ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData(nodes,{},c,logs);
+    thermal.buildFromData(nodes,walls,{},c,logs);
+    const TrialMode mode(selectedMode(vent,thermal,c));
+    check(mode.name==TrialMode::directName,"large wall selects direct Newton");
+    const auto result=predict(vent,thermal,c,Method::DirectNewton);
+    check(result.accepted && result.pressures==0 && result.walls>0 &&
+          result.fullHeatResidual<1e-5,"large wall joint row reduction");
+    for (int k=0;k<80;++k)
+        check(std::abs(thermal.getNode("W"+std::to_string(k)).current_t-
+                       20.*(80.-k)/81.)<1e-6,"series conduction across 80 layers");
+}
+
 // Water reduction must not turn sensible transport into enthalpy transport.
 // Its full thermal postprocess has no dry-row edge cache.
 void directCoolingWater(SimulationConstants c, const std::string& latent="rh95",
@@ -1640,6 +1676,7 @@ int main() {
             prescribedTemperaturePX(c,true);
             fixedHeatingFleet(c,30);
             fixedHeatingFleet(c,7200);
+            largePrescribedPressureWall(c);
             directCoolingWater(c);
             directCoolingWater(c,"rh95",8.,5.,"DUCT_CENTRAL");
             directCoolingWater(c,"rh95",8.,5.,"IDEAL");
