@@ -1060,8 +1060,15 @@ bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result,
     if (tryOppositeCoilTangent(model,y,ev,result,d,iteration,budget)) return true;
     if (iteration+1>=budget) return false;
     ++iteration;
-    const auto step=newton::recoveryDirection(ev.jac,ev.residual,d.size()!=0);
-    return tryCoupledStep(model,y,ev,result,step);
+    // Try the scaled QR recovery with and without Tikhonov damping. Both
+    // directions use the same physical residual decrease gate; no case-specific
+    // fallback or tolerance is introduced.
+    const auto damped=newton::recoveryDirection(ev.jac,ev.residual,true);
+    if (tryCoupledStep(model,y,ev,result,damped)) return true;
+    if (iteration+1>=budget) return false;
+    ++iteration;
+    const auto full=newton::recoveryDirection(ev.jac,ev.residual,false);
+    return tryCoupledStep(model,y,ev,result,full);
 }
 
 // A duct trial can switch between a prescribed room temperature and a
