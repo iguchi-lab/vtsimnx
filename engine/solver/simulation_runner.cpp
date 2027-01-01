@@ -214,6 +214,23 @@ struct AutoBandControl {
         }
     }
 
+    // Recompute free room temperatures from the original timestep.
+    // Only a fully automatic, untimed group may release its boundaries.
+    bool releaseForReselection(const simulation::Context& ctx) {
+        const auto& c = ctx.constants;
+        if (choices.size() != ctx.aircon.getAirconKeys().size() ||
+            c.airconControlIntervalTimesteps >= 2) return false;
+        for (const auto& [key, mode] : choices) {
+            const auto& ac = ctx.thermal.getNode(key);
+            if (ac.control_mode != AirconControlMode::TemperaturePriority ||
+                ac.min_on_timesteps.value_or(c.airconMinOnTimesteps) ||
+                ac.min_off_timesteps.value_or(c.airconMinOffTimesteps)) return false;
+        }
+        for (auto& choice : choices) choice.second = Mode::Off;
+        restart = canSelectEarly = false;
+        return true;
+    }
+
     // The previous OFF trial already provides the free room temperature.
     // Only seed an ON trial beyond every applicable restart band. No
     // flow, thermal history or duration is committed by this prediction.
@@ -763,6 +780,7 @@ static void solveWithBand(simulation::Context& ctx, TimestepResult& timestepResu
     simulation::AutoBandProfile profile;
     profile.steps = 1;
     std::optional<simulation::Error> failedOn;
+    decltype(band.choices) rejected;
     for (std::size_t pass = 0; pass < effectiveMaxAirconControlIterations(constants); ++pass) {
         band.apply(ctx);
         thermalNetwork.notifyChanged(ThermalChange::AirconValues);
@@ -777,9 +795,10 @@ static void solveWithBand(simulation::Context& ctx, TimestepResult& timestepResu
         } catch (const simulation::ReverseLoadLimit& limit) {
             // Count the free response against the existing AUTO pass budget.
             // The common restore below discards the entire failed ON state.
+            if (failedOn) throw *failedOn;
+            rejected = band.choices;
+            if (!band.releaseForReselection(ctx)) throw;
             failedOn = limit;
-            band.choices.front().second = AirconRequestedMode::Off;
-            band.canSelectEarly = false;
         } catch (const simulation::Error&) {
             if (!failedOn) throw;
             restoreAuto(ThermalChange::Pattern);
@@ -790,9 +809,8 @@ static void solveWithBand(simulation::Context& ctx, TimestepResult& timestepResu
         profile.discardedMs += std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - begin).count();
         restoreAuto(failedOn ? ThermalChange::Pattern : ThermalChange::AirconValues);
-        // reconsider() runs before commit. A violated OFF bound would
-        // restart this unit, so return the original failure without cycling.
-        if (failedOn && band.choices.front().second != AirconRequestedMode::Off) throw *failedOn;
+        // A free response must select a different set of active boundaries.
+        if (failedOn && band.choices == rejected) throw *failedOn;
     }
     if (failedOn) throw *failedOn;
     throw simulation::Error(simulation::ErrorCode::AirconMaxIterations,

@@ -1032,7 +1032,10 @@ bool crossCoilBoundary(const CoupledSystem& model, Vec& y, Evaluation& ev, Resul
     if (!std::isfinite(other.norm())) return false;
     const Vec correction=newton::direction(other.jac,other.residual);
     if (!correction.size()) return false;
-    return tryCoupledStep(model,y,ev,result,d+correction);
+    if (tryCoupledStep(model,y,ev,result,d+correction)) return true;
+    // Let AUTO reconsider its active set only after both tangents fail.
+    if (!model.duct) result.rejection="coil_lift_crossing";
+    return false;
 }
 
 bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result, int& iteration, int budget) {
@@ -1569,7 +1572,7 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
             // temperature. A bounded trial must still prove unmet demand.
             ductTrial.failedSetpoint = true;
             if (ductTrial.tryLimit(ev)) continue;
-            return reject("newton_step");
+            return reject(result.rejection ? result.rejection : "newton_step");
         }
     }
     return reject("iteration_limit");
