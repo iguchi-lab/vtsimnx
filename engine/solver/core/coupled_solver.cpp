@@ -1050,25 +1050,19 @@ bool tryCoupledStep(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& 
         [&](const Evaluation& trial,double scale) { return newton::sufficientDecrease(ev.norm(),trial.norm(),scale); });
 }
 
-// When a Newton segment crosses zero coil lift, the opposite branch
-// can have a different residual and tangent. Linearize there once, but
-// accept only a decrease of the original, fully assembled residual.
-bool tryOppositeCoilTangent(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result,
-                       const Vec& d, int& iteration, int budget) {
-    if (!d.size() || model.reducedCooling.empty() || iteration+1>=budget) return false;
+// A rejected Newton segment can cross a flow, coil or equipment active
+// set. Try its tangent once as a coupled predictor-corrector. Acceptance
+// still requires a decrease from the original fully assembled residual.
+bool tryTrialTangent(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result,
+                     const Vec& d, int& iteration, int budget) {
+    if (!d.size() || iteration+1>=budget) return false;
     const Vec probe=y+d;
-    if (!valid(probe,model.nt,false)) return false;
-    const auto crosses = [&](const auto& coil) {
-        const int in=model.np+coil.inlet, out=model.np+coil.outlet;
-        return (y[in]>y[out]) != (probe[in]>probe[out]);
-    };
-    if (!std::any_of(model.reducedCooling.begin(),model.reducedCooling.end(),crosses)) return false;
+    if (!valid(probe,model.nt,model.duct.has_value())) return false;
     ++iteration;
     const auto other=model.evaluate(probe,result);
     if (!std::isfinite(other.norm())) return false;
     const Vec correction=newton::direction(other.jac,other.residual);
-    if (!correction.size()) return false;
-    return tryCoupledStep(model,y,ev,result,d+correction);
+    return correction.size() && tryCoupledStep(model,y,ev,result,d+correction);
 }
 
 bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result, int& iteration, int budget) {
@@ -1087,7 +1081,7 @@ bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result,
             return true;
         }
     }
-    if (tryOppositeCoilTangent(model,y,ev,result,d,iteration,budget)) return true;
+    if (tryTrialTangent(model,y,ev,result,d,iteration,budget)) return true;
     if (iteration+1>=budget) return false;
     ++iteration;
     // Try the scaled QR recovery with and without Tikhonov damping. Both
