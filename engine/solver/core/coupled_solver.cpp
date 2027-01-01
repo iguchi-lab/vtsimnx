@@ -175,7 +175,8 @@ struct CoupledSystem {
                          std::optional<std::size_t> cooling, bool humidity) {
         const auto v=vertexAtRow[i];
         const auto& ac=tg[v];
-        const auto mode=cooling ? OperationMode::Cooling : OperationMode::Heating;
+        const bool heating=ac.current_mode==AirconRequestedMode::Heating;
+        const auto mode=heating ? OperationMode::Heating : OperationMode::Cooling;
         const auto rating=aircon::capacity::resolveMaxHeatCapacity(ac,mode);
         const bool reheat=cooling && aircon::humidity_control::simultaneous(ac) &&
             aircon::airflow::isDuctCentralModel(ac);
@@ -194,7 +195,7 @@ struct CoupledSystem {
         intake.erase(std::remove_if(intake.begin(),intake.end(),
             [](const auto& term){ return term.second<0.; }),intake.end());
         capacityRows.push_back({i,j,full.colIndices[i].front(),*rating-.01,
-            ac.current_requested_pre_temp,cooling ? -1. : 1.,cooling,reheat,humidity,std::move(intake)});
+            ac.current_requested_pre_temp,heating ? 1. : -1.,cooling,reheat,humidity,std::move(intake)});
     }
 
     void bindCapacityConstraints(ThermalNetwork& net, bool humidity) {
@@ -203,9 +204,12 @@ struct CoupledSystem {
             const auto& row=reducedCooling[k];
             bindCapacityRow(net,row.outlet,row.inlet,k,humidity);
         }
-        for (int i : outlets)
-            if (tg[vertexAtRow[i]].current_mode==AirconRequestedMode::Heating)
+        for (int i : outlets) {
+            const auto mode=tg[vertexAtRow[i]].current_mode;
+            if (mode==AirconRequestedMode::Heating ||
+                (mode==AirconRequestedMode::Cooling && !humidity && !water))
                 bindCapacityRow(net,i,full.colIndices[i].front(),std::nullopt,humidity);
+        }
     }
     std::vector<std::pair<int,double>> unconstrainedRows;
     std::vector<double> x;
