@@ -1,4 +1,4 @@
-name: Trace pressure and heat convergence
+name: Trace standard duct rejections
 on:
   push:
     branches: [validation/1022-standard-rejection]
