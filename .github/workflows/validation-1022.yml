@@ -1,7 +1,7 @@
 name: Cross-check humidity and standard conditions
 on:
   push:
-    branches: [validation/1022-airflow-crosscheck]
+    branches: [validation/1022-acceptance-matrix]
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [humidity-4, humidity-6, duct-4-enthalpy, duct-6-enthalpy, rh95]
+        group: [humidity-4, humidity-6, reheat-50, reheat-55, reheat-60, tokyo-4-sensible, tokyo-4-enthalpy, tokyo-6-sensible, tokyo-6-enthalpy, duct-4-sensible, duct-6-sensible, tx-0, tx-1]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53065254723
+          run-id: 53067439301
           name: strict-direct-probe
           path: binaries/strict
       - uses: actions/download-artifact@v4
@@ -45,7 +45,7 @@ jobs:
           python -m pip install ".[dev,engine]"
           chmod +x binaries/strict/vtsimnx_solver
           mkdir -p reports
-          printf "%s\n" "Production candidate: f8eaf0649be7b3a3669b61766df800e55d3fa20c; validation-only entry trap" > reports/candidate-sha.txt
+          printf "%s\n" "Production candidate: 40d166af8f3b5deb6888adce7e0b18095a80cb8c; validation-only entry trap" > reports/candidate-sha.txt
           python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --group "$GROUP" --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
