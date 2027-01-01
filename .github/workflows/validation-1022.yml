@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: c31b43f18a7d702453a7e56b45f57d9f7e2368f0
+          ref: db6a78865ea687c5ac3821f9f3e98e2ec114ff83
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: c31b43f18a7d702453a7e56b45f57d9f7e2368f0
+          ref: db6a78865ea687c5ac3821f9f3e98e2ec114ff83
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -68,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [humidity-4, humidity-6, tokyo-4-sensible, tokyo-4-enthalpy, tokyo-6-sensible, tokyo-6-enthalpy, duct-4-sensible, duct-6-sensible, duct-4-enthalpy, duct-6-enthalpy]
+        group: [humidity-4, humidity-6, duct-4-sensible, duct-6-sensible, duct-4-enthalpy, duct-6-enthalpy, tx-0, tx-1]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -98,7 +98,7 @@ jobs:
           python -m pip install ".[dev,engine]"
           chmod +x binaries/strict/vtsimnx_solver
           mkdir -p reports
-          printf "%s\n" "Production candidate: c31b43f18a7d702453a7e56b45f57d9f7e2368f0; native rejection" > reports/candidate-sha.txt
+          printf "%s\n" "Production candidate: db6a78865ea687c5ac3821f9f3e98e2ec114ff83; native rejection" > reports/candidate-sha.txt
           python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --group "$GROUP" --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
@@ -121,7 +121,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: c31b43f18a7d702453a7e56b45f57d9f7e2368f0
+          ref: db6a78865ea687c5ac3821f9f3e98e2ec114ff83
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -165,12 +165,23 @@ jobs:
           python - <<'PY'
           import xml.etree.ElementTree as ET,collections,re
           rows=collections.Counter()
+          details=collections.Counter()
           for f in ET.parse('/tmp/res.xml').iter('testcase'):
               err=f.find('failure')
               if err is None: continue
               m=re.search(r'Coupled trial rejected: (\w+)|No coupled solve|Final coupled state|[Cc]apacity constraint',err.text or '')
               key=m.group(0) if m else 'other'
-              rows[f.get('classname').split('.')[-1],key]+=1
+              name=f.get('classname').split('.')[-1]
+              rows[name,key]+=1
+              if __import__('os').environ.get('SCENARIO')=='paired' and name in {
+                      'test_rac_enthalpy_capacity','test_heating_constraint','test_room_humidity_control',
+                      'test_duct_operating_point','test_control_consistency','test_dry_coupling_default',
+                      'test_convergence_acceptance','test_room_condensation','test_aircon_saturation'} and details[name,key]<2:
+                  details[name,key]+=1
+                  print('FAILDETAIL',name,f.get('name'),key)
+                  print('  ',(err.get('message') or '')[:600])
+                  evidence=[line.strip() for line in (err.text or '').splitlines() if line.startswith('E ') or 'Mismatched' in line or 'Max absolute' in line]
+                  for line in evidence[-7:]: print('  ',line[:500])
           for k,n in rows.most_common(65): print('FAILMAP',n,*k)
           PY
           grep '^FAILED .*test_hrv' /tmp/pytest.log | cut -c1-250 || true
