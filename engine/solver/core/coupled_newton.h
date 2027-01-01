@@ -57,6 +57,28 @@ inline Eigen::VectorXd recoveryDirection(const Eigen::MatrixXd& jac, const Eigen
     return step;
 }
 
+// Use the equilibrated residual gradient when a QR direction is not descending.
+// It is a common least-squares descent direction, not a mode-specific fallback.
+inline Eigen::VectorXd gradientDirection(const Eigen::MatrixXd& jac, const Eigen::VectorXd& residual) {
+    if (!jac.rows() || !jac.cols() || !jac.allFinite() || !residual.allFinite()) return {};
+    Eigen::MatrixXd a=jac;
+    Eigen::VectorXd rhs=-residual;
+    for (Eigen::Index i=0;i<a.rows();++i) {
+        const double scale=a.row(i).cwiseAbs().maxCoeff();
+        if (scale>0.) { a.row(i)/=scale; rhs[i]/=scale; }
+    }
+    Eigen::VectorXd columns=Eigen::VectorXd::Ones(a.cols());
+    for (Eigen::Index j=0;j<a.cols();++j) {
+        const double scale=a.col(j).cwiseAbs().maxCoeff();
+        if (scale>0.) { columns[j]=scale; a.col(j)/=scale; }
+    }
+    Eigen::VectorXd step=(a.transpose()*rhs).cwiseQuotient(columns);
+    if (!step.allFinite()) return {};
+    const double scale=step.cwiseAbs().maxCoeff();
+    if (!(scale>0.) || !std::isfinite(scale)) return {};
+    return step/scale;
+}
+
 // A Newton direction predicts a residual reduction proportional to its
 // step length. Demand a small fraction of that decrease rather than
 // accepting an almost unchanged residual at a flow-direction reversal.
