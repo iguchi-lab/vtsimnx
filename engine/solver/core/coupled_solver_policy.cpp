@@ -128,8 +128,9 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
     if (!constants.temperatureCalc ||
         constants.ventilationMoistDensity || constants.temperatureRelaxation != 1.0)
         return nullptr;
-    const bool moist = constants.humidityCalc;
-    if (moist && (!constants.moistureCouplingEnabled || constants.humidityRelaxation != 1.0 ||
+    // A downstream humidity solve is not a coupled unknown.
+    const bool moist = constants.humidityCouplingActive();
+    if (moist && (constants.humidityRelaxation != 1.0 ||
                   constants.latentCouplingMode != 0 || coupling_options::condensation().enabled()))
         return nullptr;
     const auto& units = thermal.nodeGroups().aircons;

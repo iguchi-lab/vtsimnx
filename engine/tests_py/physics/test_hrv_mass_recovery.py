@@ -530,8 +530,8 @@ def test_hrv_liquid_equilibrium_four_port_ledger(summer, recovery, balance, fixe
 
 
 @pytest.mark.parametrize("summer", [False, True])
-def test_reduced_ptx_hrv_without_pressure_keeps_sequential(summer, solver_workdir, monkeypatch):
-    """Temperature and humidity only remain on their existing route."""
+def test_reduced_ptx_hrv_without_pressure(summer, solver_workdir, monkeypatch):
+    """Fixed-flow T/X uses the same recovery rows as P/T/X."""
     from copy import deepcopy
     monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
     raw = case(.01, moist=True, summer=summer, fixed=True)
@@ -546,5 +546,5 @@ def test_reduced_ptx_hrv_without_pressure_keeps_sequential(summer, solver_workdi
     base, _ = run("base_hrv_fixed")
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     head, log = run("passive_pt_hrv_fixed")
-    assert "[beta-coupling] newton_moist_coupled" not in log
+    assert "[beta-coupling] newton_moist_coupled accepted=1" in log
     assert head == base

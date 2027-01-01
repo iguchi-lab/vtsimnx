@@ -1452,7 +1452,7 @@ static bool supportsTrial(const SimulationConstants& c, Method method, bool duct
         return method == Method::CoupledNewton && (!duct || (c.pressureCalc && c.moistEnthalpyEnabled)) &&
                supportsWaterElimination(c);
     return c.temperatureCalc && (c.pressureCalc
-        ? (!c.humidityCalc || method == Method::CoupledNewton)
+        ? (!c.humidityCouplingActive() || method == Method::CoupledNewton)
         : method == Method::CoupledNewton && !duct && supportsWaterElimination(c));
 }
 
