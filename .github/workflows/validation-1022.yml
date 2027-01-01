@@ -1,7 +1,7 @@
-name: Verify pressure recovery
+name: Check coupled merit
 on:
   push:
-    branches: [validation/1022-pressure-stagnation]
+    branches: [validation/1022-coupled-merit]
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,11 +14,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 5d495f14496c372722ae6ecedd627fbf68b26a4b
+          ref: b2c1237b3fb0d2aec19c6f2a22027ae5842e3e5b
       - name: Build isolated production candidate
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 5d495f14496c372722ae6ecedd627fbf68b26a4b
+          test "$(git rev-parse HEAD)" = b2c1237b3fb0d2aec19c6f2a22027ae5842e3e5b
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
       - name: Build validation-only legacy-entry trap
@@ -75,7 +75,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [humidity-4, humidity-6, rh95]
+        group: [humidity-4, humidity-6, rh95, duct-4-enthalpy, duct-6-enthalpy, reheat-50, reheat-55, reheat-60]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -105,7 +105,7 @@ jobs:
           python -m pip install ".[dev,engine]"
           chmod +x binaries/strict/vtsimnx_solver
           mkdir -p reports
-          printf "%s\n" "Production candidate: 5d495f14496c372722ae6ecedd627fbf68b26a4b; validation-only entry trap" > reports/candidate-sha.txt
+          printf "%s\n" "Production candidate: b2c1237b3fb0d2aec19c6f2a22027ae5842e3e5b; validation-only entry trap" > reports/candidate-sha.txt
           python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --group "$GROUP" --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
