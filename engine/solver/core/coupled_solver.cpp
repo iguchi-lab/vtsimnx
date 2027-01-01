@@ -186,7 +186,7 @@ struct CoupledSystem {
         // must establish the same source-free fixed circulation before
         // the coil heat equation can be replaced by a capacity constraint.
         if (!water && !EquipmentTopology{vg,tg}.moistAirconTopology(v,
-            net.directTContext().topology.incidentEdges[v])) return;
+            net.incidentEdges(v))) return;
         auto intake=massTerms(vg,ac.in_node,ac.key);
         intake.erase(std::remove_if(intake.begin(),intake.end(),
             [](const auto& term){ return term.second<0.; }),intake.end());
@@ -624,7 +624,7 @@ struct CoupledSystem {
         if (!coupled) return groups.aircons.empty() && groups.recovery.empty();
         for (auto v : groups.aircons) {
             if (!temperatureEnabled || !tg[v].calc_t || (water &&
-                !equipment.moistAirconTopology(v,net.directTContext().topology.incidentEdges[v]))) return false;
+                !equipment.moistAirconTopology(v,net.incidentEdges(v)))) return false;
         }
         for (auto v : groups.recovery)
             if (!bindRecovery(vg,tg,net,v,water != nullptr,extra,recovery)) return false;
