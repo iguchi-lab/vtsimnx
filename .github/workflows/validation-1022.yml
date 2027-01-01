@@ -68,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [tx-0, tx-1]
+        group: [humidity-4, humidity-6, reheat-50, reheat-55, reheat-60, tokyo-4-sensible, tokyo-4-enthalpy, tokyo-6-sensible, tokyo-6-enthalpy, duct-4-sensible, duct-6-sensible, duct-4-enthalpy, duct-6-enthalpy, tx-0, tx-1]
     steps:
       - uses: actions/checkout@v4
         with:
