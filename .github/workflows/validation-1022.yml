@@ -244,7 +244,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [tokyo-4-sensible, tokyo-4-enthalpy, tokyo-6-sensible, tokyo-6-enthalpy, tx-0, tx-1, duct-4-sensible, duct-4-enthalpy, duct-6-sensible, duct-6-enthalpy]
+        group: [reheat-60, reheat-50, reheat-55, tokyo-4-sensible, tokyo-4-enthalpy, tokyo-6-sensible, tokyo-6-enthalpy, tx-0, tx-1, duct-4-sensible, duct-4-enthalpy, duct-6-sensible, duct-6-enthalpy]
     steps:
       - uses: actions/checkout@v4
         with:

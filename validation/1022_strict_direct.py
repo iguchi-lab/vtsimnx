@@ -9,10 +9,15 @@ p = importlib.import_module("validation.1022_probe")
 
 
 def cases(group):
-    if group.startswith(("tokyo-", "duct-")):
+    if group.startswith("reheat-"):
+        rh = group.split("-")[1]
+        for name, model, kind in p.synthetic_cases("duct"):
+            if name.endswith("-"+rh):
+                yield name, model, kind
+    elif group.startswith(("tokyo-", "duct-")):
         _, grade, transport = group.split("-")
         for name, model, kind in p.tokyo_cases(int(grade), transport):
-            if kind in ("auto", "fixed") and name.endswith(("-05p-std",) if group.startswith("duct-") else ("-ac4-bf", "-ac4-coil_aoaf")):
+            if kind in ("auto", "fixed") and name.endswith(("-05p-std",) if group.startswith("duct-") else ("-ac4-std", "-ac4-bf", "-ac4-coil_aoaf")):
                 yield name, model, kind
     else:
         fixed = int(group.split("-")[1])
@@ -43,7 +48,7 @@ def main():
         reports.append(dict(case=name, input_sha256=hashlib.sha256(data).hexdigest(), **row))
         (args.reports / "strict.json").write_text(json.dumps(reports, indent=2, ensure_ascii=False))
         print(name, row.get("status"), row.get("legacy_calls"), row.get("audit"), flush=True)
-    assert len(reports) == (2 if args.group.startswith("duct-") else 4 if args.group.startswith("tokyo-") else 3)
+    assert len(reports) == (2 if args.group.startswith("duct-") else 6 if args.group.startswith("tokyo-") else 4 if args.group == "reheat-60" else 2 if args.group.startswith("reheat-") else 3)
     assert all(row["status"] == "ok" and row["legacy_calls"] == 0 and
                row["metrics"]["hvac_final"]["final_sequential"] == 0 and
                row["audit"]["passed"] for row in reports), "Strict legacy-entry prohibition or physical audit failed"
