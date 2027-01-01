@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 1e8531d7835f5af1459e00446b9ef71bfb0c5dce
+          ref: e0ca8ad0581b9ac876099abda0ec52e4afe9e2bc
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 1e8531d7835f5af1459e00446b9ef71bfb0c5dce
+          ref: e0ca8ad0581b9ac876099abda0ec52e4afe9e2bc
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -98,7 +98,7 @@ jobs:
           python -m pip install ".[dev,engine]"
           chmod +x binaries/strict/vtsimnx_solver
           mkdir -p reports
-          printf "%s\n" "Production candidate: 1e8531d7835f5af1459e00446b9ef71bfb0c5dce; native rejection" > reports/candidate-sha.txt
+          printf "%s\n" "Production candidate: e0ca8ad0581b9ac876099abda0ec52e4afe9e2bc; native rejection" > reports/candidate-sha.txt
           python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --group "$GROUP" --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
@@ -121,7 +121,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 1e8531d7835f5af1459e00446b9ef71bfb0c5dce
+          ref: e0ca8ad0581b9ac876099abda0ec52e4afe9e2bc
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
