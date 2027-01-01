@@ -238,6 +238,7 @@ def run(exe, data, model, kind, mode, name, reports, save_series=None):
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=1800)
             row.update(returncode=p.returncode, wall_s=time.monotonic()-start)
             lines = p.stderr.decode(errors="replace").splitlines()
+            print(name, Counter(l for l in lines if l.startswith("GATE ")),flush=True)
             events = [line.split("\t")[1:] for line in lines if line.startswith("SEQ_PROBE\t")]
             rejects = [line.split("\t")[1:] for line in lines if line.startswith("ACCEPTANCE_PROBE\t")]
             if rejects:
