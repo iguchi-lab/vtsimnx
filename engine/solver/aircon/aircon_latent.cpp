@@ -315,8 +315,12 @@ void limitReheatDuty(LatentProcessResult& result, double limit, double xIn, Eval
     // 全熱は吹出湿度について単調なので、挟み込みを保つ Illinois 法で
     // 能力上限の吹出湿度を求める（二分法 50 回の代わり。数回で収束する）。
     // 解は常に能力以内の側（hi）を採る。
-    const double xTol = aircon::tol::kDryCoilX * 1e-2;  // 1e-12 kg/kg(DA)
-    const double fTol = 1e-9 * std::max(1.0, std::abs(limit));
+    // This root feeds the condensate Newton residual (kg/s). A coarse
+    // equipment tolerance makes the returned supply humidity jump between
+    // neighboring iterates. Resolve the bracket to roundoff on each scale.
+    constexpr double relative = 32. * std::numeric_limits<double>::epsilon();
+    const double xTol = std::min(1e-12, relative * std::abs(hi));
+    const double fTol = relative * std::max(1.0, std::abs(limit));
     int side = 0;
     double fHiTrue = fHi;  // Illinois の重み付け前の f(hi)
     for (int i = 0; i < 60 && hi - lo > xTol && -fHiTrue > fTol; ++i) {
