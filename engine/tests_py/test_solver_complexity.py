@@ -55,7 +55,7 @@ LIMITS = [
     ("core/ventilation/pressure_mixed_passive_network.cpp", "bool buildPassiveModel", 21, 4),
     ("core/ventilation/pressure_mixed_passive_network.cpp", "tryNativeMixedPassive", 9, 3),
     ("core/ventilation/pressure_native_constraints.h", "void forEachGaugeAnchor", 12, 3),
-    ("core/ventilation/pressure_native_constraints.h", "std::unordered_map<int, PressureComponent> pressureComponents", 11, 3),
+    ("core/ventilation/pressure_components.h", "std::unordered_map<int, PressureComponent> pressureComponents", 11, 3),
     ("core/ventilation/pressure_newton.cpp", "const char* dampedDirection", 8, 3),
     ("core/ventilation/pressure_newton.cpp", "const char* armijoStep", 10, 2),
     ("app/vtsimnx_app.cpp", "int runVtsimnxSolverApp", 25, 4),
