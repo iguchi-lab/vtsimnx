@@ -1,76 +1,19 @@
-name: Verify provisional airflow rejection
+name: Trace standard duct rejections
 on:
   push:
-    branches: [validation/1022-provisional-airflow]
+    branches: [validation/1022-airflow-crosscheck]
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: f8eaf0649be7b3a3669b61766df800e55d3fa20c
-      - name: Build isolated production candidate
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = f8eaf0649be7b3a3669b61766df800e55d3fa20c
-          bash engine/scripts/install_solver_apt_deps.sh
-          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
-      - name: Build validation-only legacy-entry trap
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path('engine/solver/simulation_inner_coupling.cpp')
-          s=p.read_text()
-          s=s.replace("    if (trial) trial->record", '    lastFailure = solved ? "accepted" : (rejection ? rejection : "unclassified");\n    if (trial) trial->record')
-          s='static thread_local const char* lastFailure="none";\n'+s
-          token='        ScopedTimer timer(ctx.timings, "performCoupledCalculation", loopMeta);'
-          assert s.count(token)==1
-          trap=r'''        if (std::getenv("VTSIMNX_PROBE_SEQUENTIAL")) {
-              std::cerr << "SEQ_PROBE\t" << loopMeta
-                        << '\t' << (mode.name.empty() ? "-" : mode.name)
-                        << "\t" << (attempt ? lastFailure : "skipped") << "\t" << state.solveDuct << "\t" << (attempt ? "attempted" : "not_attempted")
-                        << "\t-\t" << state.refinePressure << '\t' << ctx.constants.pressureCalc
-                        << ctx.constants.temperatureCalc << ctx.constants.humidityCalc << "\t-\n";
-              if (std::string_view(std::getenv("VTSIMNX_PROBE_SEQUENTIAL")) == "strict") {
-                  std::cerr.flush();
-                  std::exit(86);
-              }
-          }
-          '''
-          p.write_text('#include <string_view>\n#include <cstdlib>\n#include <iostream>\n'+s.replace(token,trap+token))
-          a=Path('engine/solver/simulation_acceptance.cpp')
-          out=[]
-          for i,line in enumerate(a.read_text().splitlines()):
-              out.append(line.replace('return std::nullopt;', '{ std::fprintf(stderr,"GATE '+str(i+1)+'\\n"); return std::nullopt; }'))
-          a.write_text('#include <cstdio>\n'+'\n'.join(out)+'\n')
-          PY
-          cmake --build engine/build-solver -j"$(nproc)"
-          ctest --test-dir engine/build-solver --output-on-failure
-          mkdir -p binaries/strict
-          cp engine/build/vtsimnx_solver binaries/strict/
-          sha256sum binaries/strict/vtsimnx_solver
-          git diff -- engine/solver/simulation_inner_coupling.cpp
-      - uses: actions/upload-artifact@v4
-        with:
-          name: strict-direct-probe
-          path: binaries/strict/vtsimnx_solver
-          if-no-files-found: error
-          retention-days: 3
   strict-direct:
-    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        group: [reheat-50, reheat-55, reheat-60]
+        group: [humidity-4, humidity-6, duct-4-enthalpy, duct-6-enthalpy, rh95]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -80,6 +23,8 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: 53065254723
           name: strict-direct-probe
           path: binaries/strict
       - uses: actions/download-artifact@v4
