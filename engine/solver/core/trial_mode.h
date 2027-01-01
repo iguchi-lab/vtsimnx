@@ -23,11 +23,11 @@ struct TrialMode {
     bool coupledHvac() const { return automatic() || name == hvacName; }
     // Sequential comparisons keep the load basis without a coupled trial.
     bool usesHvacLoads() const { return coupledHvac() || name == "sequential_hvac"; }
-    bool coupled() const { return coupledHvac() || moist(); }
+    bool coupled() const { return coupledHvac() || moist() || name == directName; }
     bool useNewton(bool selected) const { return coupled() && (!automatic() || selected); }
     std::optional<Method> method() const {
-        if (coupled()) return Method::CoupledNewton;
         if (name == directName) return Method::DirectNewton;
+        if (coupled()) return Method::CoupledNewton;
         if (name == "newton") return Method::Newton;
         return std::nullopt;
     }

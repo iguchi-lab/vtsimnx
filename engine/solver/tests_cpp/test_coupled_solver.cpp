@@ -1451,10 +1451,14 @@ void largePrescribedPressureWall(SimulationConstants c) {
     vent.buildFromData(nodes,{},c,logs);
     thermal.buildFromData(nodes,walls,{},c,logs);
     const TrialMode mode(selectedMode(vent,thermal,c));
-    check(mode.name==TrialMode::directName,"large wall selects direct Newton");
+    check(mode.name==TrialMode::directName && mode.coupled() &&
+          mode.method()==Method::DirectNewton,"large wall selects coupled direct Newton");
     const auto result=predict(vent,thermal,c,Method::DirectNewton);
     check(result.accepted && result.pressures==0 && result.walls>0 &&
           result.fullHeatResidual<1e-5,"large wall joint row reduction");
+    check(tryPrediction(vent,thermal,c,logs,mode) &&
+          thermal.getLastThermalConverged() && thermal.getLastThermalMaxBalance()<1e-5,
+          "runtime direct path executes the same joint trial and checks heat balance");
     for (int k=0;k<80;++k)
         check(std::abs(thermal.getNode("W"+std::to_string(k)).current_t-
                        20.*(80.-k)/81.)<1e-6,"series conduction across 80 layers");

@@ -1687,7 +1687,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                                    profile ? &*profile : nullptr, solveDuct,
                                    refreshLimit && *refreshLimit, humidity, appliedPhaseHeat, controlOnly});
     if (profile) profile->enter(NewtonProfile::Control);
-    if (result.accepted && *method == Method::CoupledNewton && !coupledWater)
+    if (result.accepted && direct && !coupledWater)
         postprocessSensibleTrial(vent,thermal,constants,logs,result);
     if (rejection) *rejection = result.rejection;
     if (refreshLimit) *refreshLimit = result.accepted &&
