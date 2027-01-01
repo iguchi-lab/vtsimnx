@@ -518,13 +518,21 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
 
             const auto invalidOutlet = ctx.constants.humidityCalc
                 ? ctx.aircon.invalidCoolingOutlet(ctx.thermal, step.flowRates) : std::string{};
-            if (!invalidOutlet.empty()) {
-                if (!rejectCandidate(invalidOutlet))
+            // After the controller has stopped changing its command, a
+            // provisional duty cannot become a feasible operating point by
+            // rechecking the same airflow. Let the search restore its own
+            // snapshot. Without a speculative flow, keep the normal gate.
+            const bool invalid = !invalidOutlet.empty();
+            if (invalid || step.controlOnly) {
+                const bool advanced = rejectCandidate(invalid ? invalidOutlet : "provisional coil duty");
+                if (!advanced && invalid)
                     throw simulation::Error(simulation::ErrorCode::CapacityConstraintUnresolved, invalidOutlet);
-                control.requireNextCandidate();
-                recordPass("invalid_outlet");
-                heatSources.humidityLatent = acceptedLatent;
-                continue;
+                if (advanced) {
+                    control.requireNextCandidate();
+                    recordPass("invalid_outlet");
+                    heatSources.humidityLatent = acceptedLatent;
+                    continue;
+                }
             }
             // Reuse this check unless humidity control or condensation moves the boundary.
             const auto accepted = evaluateAcceptedState(ctx, initial, heatSources, step);
