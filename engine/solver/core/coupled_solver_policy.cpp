@@ -59,13 +59,13 @@ bool supportsWaterElimination(const SimulationConstants& c) {
            (!c.temperatureCalc || c.temperatureRelaxation == 1.) && c.humidityRelaxation == 1.;
 }
 
-bool eligibleMoistState(const ThermalNetwork& thermal, bool refreshDuctLimit) {
-    const bool fixedFan = !refreshDuctLimit && fixedHumidityDuct(thermal);
+bool eligibleMoistState(const ThermalNetwork& thermal, FanCommand command) {
+    const bool fixedFan = command == FanCommand::Prescribed;
     const auto& graph = thermal.getGraph();
     for (auto v : graph.vertices()) {
         const auto& node = graph[v];
         if (!std::isfinite(node.current_x) || node.current_x < 0.) return false;
-        if (node.type == "aircon" && !eligibleMoistAircon(node, refreshDuctLimit, fixedFan)) return false;
+        if (node.type == "aircon" && !eligibleMoistAircon(node, command == FanCommand::RefreshLimit, fixedFan)) return false;
         if (node.type == "hrv" && (node.calc_t || node.calc_x)) return false;
         if (node.type == "layer" && (node.calc_x || node.calc_p || node.v != 0. ||
                                      node.moisture_capacity != 0.)) return false;

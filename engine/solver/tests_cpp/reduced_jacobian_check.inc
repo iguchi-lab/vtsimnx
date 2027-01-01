@@ -69,7 +69,8 @@ static void checkState(VentilationNetwork& vent, ThermalNetwork& thermal,
     const bool wet = c.needsCoupledHumidity();
     CoupledSystem model(vent, thermal, wet);
     Result result;
-    require(!wet || model.prepareMoist(thermal,c), "Jacobian audit: moist model");
+    require(!wet || model.prepareMoist(thermal,c,duct ? FanCommand::Joint : FanCommand::Prescribed),
+            "Jacobian audit: moist model");
     const std::vector<double> prior(thermal.getGraph().vertexCount(),0.);
     require(!wet || model.prepareReducedHumidity(thermal,c,humidity,c.latentCouplingActive()?&prior:nullptr),
             "Jacobian audit: humidity model");

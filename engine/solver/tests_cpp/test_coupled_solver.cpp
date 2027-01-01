@@ -1103,8 +1103,10 @@ void moistDuctFan(SimulationConstants c) {
             // capacity is sufficient again. A fixed fan cannot own this row.
             ac.aircon_control_state = AirconControlState::CapacityLimited;
             ac.current_pre_temp = set + (heating ? -1. : 1.);
-            check(!eligibleMoistState(thermal) && eligibleMoistState(thermal,true),
-                  "only a bounded duct trial may refresh a moist limit");
+            check(!eligibleMoistState(thermal,FanCommand::Joint) &&
+                  eligibleMoistState(thermal,FanCommand::RefreshLimit) &&
+                  eligibleMoistState(thermal,FanCommand::Prescribed),
+                  "joint fan must refresh its limit; prescribed fan solves the effective target");
             bool refresh = true;
             reason = nullptr;
             const bool released = tryPrediction(vent,thermal,c,logs,ptx,&reason,true,&refresh,&humidity);

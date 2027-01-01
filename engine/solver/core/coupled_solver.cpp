@@ -265,8 +265,9 @@ struct CoupledSystem {
           plan(workspace(thermal,eliminateWater)),
           pi(plan.pi), ti(plan.ti), vertexAtRow(plan.vertexAtRow), full(plan.full) {}
 
-    bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants, bool refreshDuctLimit = false) {
-        if (!(constants.timestep > 0) || !eligibleMoistState(net, refreshDuctLimit)) return false;
+    bool prepareMoist(ThermalNetwork& net, const SimulationConstants& constants,
+                      FanCommand command = FanCommand::Prescribed) {
+        if (!(constants.timestep > 0) || !eligibleMoistState(net, command)) return false;
         if (constants.ventilationMoistDensity &&
             !ventilation::flow_curve::runtimeTuning().massBalance) return false;
         auto& ctx = net.directTContext();
@@ -375,11 +376,10 @@ struct CoupledSystem {
         auto& ctx=water->network.humiditySolverContext();
         std::vector<core::humidity::CoolingWaterUnit> units;
         units.reserve(reducedCooling.size());
-        for (const auto& [i,inlet] : reducedCooling) {
+        for (const auto& [i,inlet] : reducedCooling)
             units.push_back({vertexAtRow[i],inlet,temperatureAt(inlet,y,np),y[np+i],
                              water->terms.inflow[vertexAtRow[i]].front().second,temperatureColumn(inlet,np),np+i,
                              tg[vertexAtRow[i]].calc_p,moist.enabled});
-        }
         cooling=core::humidity::reduceCoolingFleet(tg,ctx,std::move(units),water->tolerance,out.humidity,&out.assemblyFailure);
         return cooling.has_value();
     }
@@ -1502,6 +1502,10 @@ struct TrialInputs {
     HumidityNetwork* humidity = nullptr;
     const std::vector<double>* appliedPhaseHeat = nullptr;
     bool* controlOnly = nullptr;
+    FanCommand fanCommand() const {
+        if (!solveDuct) return FanCommand::Prescribed;
+        return refresh ? FanCommand::RefreshLimit : FanCommand::Joint;
+    }
 };
 
 // Eligibility and assembly failures precede Newton iteration. Preserve the
@@ -1510,7 +1514,7 @@ static const char* prepareTrial(const TrialInputs& in, CoupledSystem& model,
                                 Result& result, bool eliminateWater) {
     const bool coupled = in.method == Method::CoupledNewton;
     if (eliminateWater) {
-        if (!model.prepareMoist(in.thermal, in.constants, in.solveDuct && in.refresh))
+        if (!model.prepareMoist(in.thermal, in.constants, in.fanCommand()))
             return "moist_ineligible";
         if (!model.prepareReducedHumidity(in.thermal, in.constants, in.humidity, in.appliedPhaseHeat))
             return "humidity_elimination_ineligible";

@@ -63,7 +63,9 @@ struct Result {
 Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method);
 bool supportsWaterElimination(const SimulationConstants& constants);
-bool eligibleMoistState(const ThermalNetwork& thermal, bool refreshDuctLimit = false);
+// A prescribed fan command keeps the outer controller's effective target.
+enum class FanCommand { Prescribed, Joint, RefreshLimit };
+bool eligibleMoistState(const ThermalNetwork& thermal, FanCommand command = FanCommand::Prescribed);
 // Humidity-priority control owns the fan command and effective temperature.
 // Only the sensible-transport fixed-boundary numerical trial is eligible.
 bool fixedHumidityDuct(const ThermalNetwork& thermal);
