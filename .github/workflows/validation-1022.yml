@@ -1,4 +1,4 @@
-name: Provisional airflow annual regression
+name: Provisional airflow 55-case annual regression
 on:
   push:
     branches: [validation/1022-airflow-annual]
