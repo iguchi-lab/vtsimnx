@@ -1,4 +1,4 @@
-name: Cross-check humidity and standard conditions
+name: Complete strict annual matrix after acceptance refinement
 on:
   push:
     branches: [validation/1022-acceptance-matrix]
