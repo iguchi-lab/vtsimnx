@@ -102,6 +102,15 @@ def main():
             if row["baseline"]["status"]==row["candidate"]["status"]=="ok":
                 try:
                     row["differences"]=compare_series(temp/"baseline",temp/"candidate")
+                    unit,=(u for u in model["nodes"] if u["type"]=="aircon")
+                    schema=json.loads((temp/"baseline"/"schema.json").read_bytes())["series"]
+                    for field,key in [("thermal.temperature",unit["set_node"]),("aircon.room_rh",unit["key"])]:
+                        a,b=[probe.series(temp/label,schema,field,model["simulation"]["index"]["length"],key)
+                             for label in ("baseline","candidate")]
+                        diff=np.abs(a-b)
+                        idx=int(np.nanargmax(diff))
+                        print("CONTROL",name,field,key,idx,a[idx],b[idx],diff[idx],np.nanmean(diff),flush=True)
+                    print("AUDIT",name,row["baseline"]["control_audit"],row["candidate"]["control_audit"],flush=True)
                 except (AssertionError, ValueError, OSError) as exc:
                     row["comparison_error"]=f"{type(exc).__name__}: {exc}"
         result.append(row)
