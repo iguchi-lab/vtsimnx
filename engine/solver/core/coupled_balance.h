@@ -24,6 +24,10 @@ struct Evaluation {
     std::vector<Flow> flows;
     double mass = 0., heat = 0.;
     const char* assemblyFailure = nullptr;
+    bool checkAssembly(bool success, const char* reason) {
+        if (!success) assemblyFailure = reason;
+        return success;
+    }
     double coilHeat = 0.;
     bool coolingFeasible = true;
     bool provisionalTemperature = false;

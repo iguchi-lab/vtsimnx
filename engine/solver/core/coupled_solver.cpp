@@ -410,15 +410,12 @@ struct CoupledSystem {
         // At fixed P/T solve the same water and condensate equations for
         // each density iterate. Never commit a lagged flow or phase.
         for (int iter=0;iter<(density ? 32 : 8);++iter) {
-            if ((density || iter==0) && !prepareWaterRows(exchanger,y,out,maxNorm)) return false;
-            if (density && !exchanger.recoveryPhaseSet(y,out,out.wetRecovery)) return false;
-            if (!exchanger.recoveryFixedHumidity(y,out,fixed)) return false;
+            if ((density || iter==0) && !prepareWaterRows(exchanger,y,out,maxNorm)) return out.checkAssembly(false, "water_rows");
+            if (density && !exchanger.recoveryPhaseSet(y,out,out.wetRecovery)) return out.checkAssembly(false, "recovery_phase");
+            if (!exchanger.recoveryFixedHumidity(y,out,fixed)) return out.checkAssembly(false, "recovery_boundary");
             const auto stats=core::humidity::solveHumidityImplicitStep(
                 tg,water->terms,water->dt,water->tolerance,ctx,fixed.empty() ? nullptr : &fixed);
-            if (!stats.converged || !ctx.solver) {
-                out.assemblyFailure="humidity_linear_solve";
-                return false;
-            }
+            if (!stats.converged || !ctx.solver) return out.checkAssembly(false, "humidity_linear_solve");
             result.humidities=static_cast<int>(water->terms.updateVertices.size());
             // Equipment roles are fixed within this P/T trial. Only water rows
             // change, including the fixed-saturation rows of a wet exchanger.
@@ -427,18 +424,21 @@ struct CoupledSystem {
                 if (density) sampled[ctx.rowAt(v)]=out.humidity[v];
                 out.humidity[v]=ctx.xSolved[v];
             }
-            if (!solveCoolingRows(y,out,cooling)) return false;
+            if (!solveCoolingRows(y,out,cooling)) return out.checkAssembly(false, "cooling_water_rows");
             std::vector<bool> desired;
-            if (!exchanger.recoveryPhaseSet(y,out,desired)) return false;
+            if (!exchanger.recoveryPhaseSet(y,out,desired)) return out.checkAssembly(false, "recovery_phase");
             if (desired!=out.wetRecovery) {
                 out.wetRecovery=std::move(desired);
                 continue;
             }
-            if (!density) return waterResponse(exchanger,y,out,cooling,sensitivity,false);
+            if (!density)
+                return out.checkAssembly(waterResponse(exchanger,y,out,cooling,sensitivity,false),
+                                         "water_sensitivity");
             const auto step=resolveDensity(exchanger,y,out,sensitivity,sampled,cooling,tol);
-            if (step!=DensityStep::Iterate) return step==DensityStep::Converged;
+            if (step!=DensityStep::Iterate)
+                return out.checkAssembly(step==DensityStep::Converged, "water_density");
         }
-        return false;
+        return out.checkAssembly(false, "water_iteration_limit");
     }
 
     // Compute F_PT and (for variable density) F_X of X = F(P,T,X).
