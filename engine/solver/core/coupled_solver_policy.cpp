@@ -121,8 +121,12 @@ static bool eligibleHvacUnit(const VertexProperties& ac, const ThermalNetwork& t
 
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
                          const SimulationConstants& constants) {
-    if (const char* mode = coupling_options::requestedMode()) return mode;
-    if (constants.needsCoupledHumidity())
+    // Automatic HVAC follows the configured energy equation, including
+    // when selected explicitly. Preserve overrides for specific methods.
+    const char* mode = coupling_options::requestedMode();
+    const bool water = constants.needsCoupledHumidity();
+    if (mode && !(water && TrialMode(mode).automatic())) return mode;
+    if (water)
         return !constants.pressureCalc && hrv::hasRecovery(thermal) ? nullptr : moistPtMode(constants);
     // Concentration is transported after the accepted thermal state.
     if (!constants.temperatureCalc ||

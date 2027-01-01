@@ -520,6 +520,11 @@ void hvac(SimulationConstants c) {
     policy.moistEnthalpyEnabled = true;
     const char* moistDefault = selectedMode(vent, thermal, policy);
     check(moistDefault && std::string(moistDefault) == "newton_moist_coupled", "explicit enthalpy selects PTX");
+    setenv("VTSIMNX_BETA_COUPLING", "auto_hvac", 1);
+    check(TrialMode(selectedMode(vent, thermal, policy)).moist(),
+          "automatic selection retains the required water rows");
+    check(TrialMode(selectedMode(vent, thermal, c)).automatic(),
+          "automatic sensible HVAC keeps PT selection");
     for (const char* name : {"", "0", "sequential_hvac", "unknown"}) {
         setenv("VTSIMNX_BETA_COUPLING", name, 1);
         const char* selected = selectedMode(vent, thermal, policy);
