@@ -171,7 +171,7 @@ struct CoupledSystem {
 
     // A single signed MCP row replaces the setpoint equation of each
     // eligible coil. The room balance and water equations do not change.
-    void bindCapacityRow(ThermalNetwork& net, int i, int j,
+    void bindCapacityRow(ThermalNetwork& net, int i,
                          std::optional<std::size_t> cooling, bool humidity) {
         const auto v=vertexAtRow[i];
         const auto& ac=tg[v];
@@ -180,9 +180,9 @@ struct CoupledSystem {
         const auto rating=aircon::capacity::resolveMaxHeatCapacity(ac,mode);
         const bool reheat=cooling && aircon::humidity_control::simultaneous(ac) &&
             aircon::airflow::isDuctCentralModel(ac);
-        const bool fixedRoom = !ac.calc_p && ac.in_node==ac.set_node &&
+        const bool fixedTemperatureFlow = !ac.calc_p &&
             ac.control_mode==AirconControlMode::TemperaturePriority;
-        if ((!fixedRoom && !reheat) ||
+        if ((!fixedTemperatureFlow && !reheat) ||
             !rating || !(*rating>.01) || !std::isfinite(ac.current_requested_pre_temp) ||
             (ac.aircon_control_state!=AirconControlState::CapacityLimited &&
              ac.current_pre_temp!=ac.current_requested_pre_temp)) return;
@@ -191,10 +191,12 @@ struct CoupledSystem {
         // the coil heat equation can be replaced by a capacity constraint.
         if (!water && !EquipmentTopology{vg,tg}.moistAirconTopology(v,
             net.incidentEdges(v))) return;
+        const int room=full.colIndices[i].front(), j=airconInlet(i,room);
+        if (j<0) return;
         auto intake=massTerms(vg,ac.in_node,ac.key);
         intake.erase(std::remove_if(intake.begin(),intake.end(),
             [](const auto& term){ return term.second<0.; }),intake.end());
-        capacityRows.push_back({i,j,full.colIndices[i].front(),*rating-.01,
+        capacityRows.push_back({i,j,room,*rating-.01,
             ac.current_requested_pre_temp,heating ? 1. : -1.,cooling,reheat,humidity,std::move(intake)});
     }
 
@@ -202,13 +204,13 @@ struct CoupledSystem {
         if (!aircon::capacity::directCapacityEnabled()) return;
         for (std::size_t k=0;k<reducedCooling.size();++k) {
             const auto& row=reducedCooling[k];
-            bindCapacityRow(net,row.outlet,row.inlet,k,humidity);
+            bindCapacityRow(net,row.outlet,k,humidity);
         }
         for (int i : outlets) {
             const auto mode=tg[vertexAtRow[i]].current_mode;
             if (mode==AirconRequestedMode::Heating ||
                 (mode==AirconRequestedMode::Cooling && !humidity && !water))
-                bindCapacityRow(net,i,full.colIndices[i].front(),std::nullopt,humidity);
+                bindCapacityRow(net,i,std::nullopt,humidity);
         }
     }
     std::vector<std::pair<int,double>> unconstrainedRows;
@@ -622,7 +624,7 @@ struct CoupledSystem {
         const auto& ac=tg[vertexAtRow[i]];
         if (ac.in_node==ac.set_node) return room;
         for (int j=0;j<nt;++j)
-            if (tg[vertexAtRow[j]].key==ac.in_node && tg[vertexAtRow[j]].calc_x) return j;
+            if (tg[vertexAtRow[j]].key==ac.in_node && (!water || tg[vertexAtRow[j]].calc_x)) return j;
         return -1;
     }
 
@@ -1301,15 +1303,17 @@ struct TrialCandidate {
             !ev.jac.fullPivLu().isInvertible()) return reject("full_jacobian");
         for (int i : model.outlets) {
             const auto& ac = model.tg[model.vertexAtRow[i]];
-            if (!model.water && !aircon::capacity::directRoomUnit(ac)) continue;
-            // The constraint column names the solved inlet, not the previous state.
+            if (!model.water && ac.calc_p && !aircon::capacity::directRoomUnit(ac)) continue;
+            // The setpoint names the controlled room; the actual return may differ.
             const int room = model.full.colIndices[i].front();
             const auto flow = coilFlow(ac);
             if (model.water) {
                 if (!verifyMoistAircon(i,room,flow)) return false;
                 continue;
             }
-            if (!feasibleRacTrial(ac,model.x[room],model.tg[model.vertexAtRow[room]].current_x,
+            const int inlet=model.airconInlet(i,room);
+            if (inlet<0 || !flow.oneWay()) return reject("coil_transport");
+            if (!feasibleRacTrial(ac,model.x[inlet],model.tg[model.vertexAtRow[inlet]].current_x,
                                   model.x[i],flow.equivalent,constants.humidityCalc,&result.rejection,controlOnly)) return false;
         }
         return true;

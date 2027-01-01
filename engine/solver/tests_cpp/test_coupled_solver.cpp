@@ -1297,7 +1297,7 @@ void fixedFlowMoistTX(SimulationConstants c) {
 // Heating uses the same signed capacity and temperature margins as
 // cooling, including a small fixed circulation whose outlet guard binds.
 void directCapacityBound(SimulationConstants c, bool wet, bool guard, const std::string& model,
-                         bool heating=true) {
+                         bool heating=true, bool remote=false) {
     c.humidityCalc=c.moistureCouplingEnabled=c.moistEnthalpyEnabled=wet;
     c.ventilationMoistDensity=c.ventilationMassBalance=false;
     c.temperatureRelaxation=c.humidityRelaxation=1.;
@@ -1310,7 +1310,7 @@ void directCapacityBound(SimulationConstants c, bool wet, bool guard, const std:
     room.current_t=target; room.current_x=.004; room.v=40.;
     ac.key="AC"; ac.type="aircon"; ac.calc_t=true; ac.calc_x=wet;
     ac.current_t=target+sign*2.; ac.current_x=.004; ac.on=true; ac.model=model;
-    ac.in_node=ac.set_node="R"; ac.outside_node="OA";
+    ac.in_node=remote ? "RET" : "R"; ac.set_node="R"; ac.outside_node="OA";
     ac.current_mode=heating ? AirconRequestedMode::Heating : AirconRequestedMode::Cooling;
     ac.current_pre_temp=ac.current_requested_pre_temp=target;
     ac.aircon_control_state=AirconControlState::SetpointControlled;
@@ -1325,12 +1325,21 @@ void directCapacityBound(SimulationConstants c, bool wet, bool guard, const std:
     };
     auto gap=edge("gap","R","OA",0.); gap.a=.01; gap.n=1.;
     auto wall=edge("conductance","OA","R",0.); wall.conductance=80.;
-    const std::vector<EdgeProperties> flows={fixed("OA","R",.02),fixed("R","OA",.019),
-        fixed("R","AC",volume),fixed("AC","R",volume),gap};
+    std::vector<VertexProperties> nodes{oa,room,ac};
+    std::vector<EdgeProperties> flows={fixed("OA","R",.02),fixed("R","OA",.019),
+        fixed(remote ? "RET" : "R","AC",volume),fixed("AC","R",volume),gap};
+    std::vector<EdgeProperties> walls{wall};
+    if (remote) {
+        auto ret=room; ret.key="RET"; ret.calc_p=false; ret.v=0.;
+        nodes.push_back(ret);
+        flows.push_back(fixed("R","RET",volume));
+        auto loss=edge("conductance","OA","RET",0.); loss.conductance=20.;
+        walls.push_back(loss);
+    }
     VentilationNetwork vent; ThermalNetwork thermal; HumidityNetwork humidity;
     std::ostringstream logs;
-    vent.buildFromData({oa,room,ac},flows,c,logs);
-    thermal.buildFromData({oa,room,ac},{wall},flows,c,logs);
+    vent.buildFromData(nodes,flows,c,logs);
+    thermal.buildFromData(nodes,walls,flows,c,logs);
     ThermalSolverLinearDirect::captureUnconstrainedTemperatureReference(thermal);
     std::vector<double> history(thermal.getGraph().vertexCount());
     for (auto v : thermal.getGraph().vertices()) history[v]=thermal.getGraph()[v].current_x;
@@ -1341,11 +1350,13 @@ void directCapacityBound(SimulationConstants c, bool wet, bool guard, const std:
           std::string("direct signed capacity MCP ")+model+(reason ? reason : ""));
     const auto& unit=thermal.getNode("AC");
     const double tr=thermal.getNode("R").current_t,to=unit.current_t;
+    const double ti=thermal.getNode(unit.in_node).current_t;
     const double mass=volume*archenv::DENSITY_DRY_AIR;
     const auto& x=humidity.humiditySolverContext().xSolved;
-    const double q=sign*(wet ? mass*thermal_moist_air::enthalpyRise(tr,x[thermal.getKeyToVertex().at("R")],
+    const double q=sign*(wet ? mass*thermal_moist_air::enthalpyRise(ti,x[thermal.getKeyToVertex().at(unit.in_node)],
                            to,x[thermal.getKeyToVertex().at("AC")]) :
-                           mass*archenv::SPECIFIC_HEAT_AIR*(to-tr));
+                           mass*archenv::SPECIFIC_HEAT_AIR*(to-ti));
+    if (remote) check(std::abs(ti-tr)>1e-3,"remote inlet differs from controlled room");
     check(sign*(target-tr)>0. && sign*(bound-to)>=0. && q>0. && q<=rating*1000. &&
           unit.aircon_control_state==AirconControlState::CapacityLimited &&
           thermal.getLastThermalMaxBalance()<1e-5,"direct signed physical constraints");
@@ -1690,6 +1701,8 @@ int main() {
             for (bool guard : {false,true})
                 for (const std::string model : {"RAC","CRIEPI"})
                     directCapacityBound(c,false,guard,model,false);
+            for (bool heating : {false,true})
+                directCapacityBound(c,false,false,"DUCT_CENTRAL",heating,true);
             for (const std::string latent : {"bf","coil_aoaf"}) {
                 directCoolingWater(c,latent);
                 directCoolingWater(c,latent,.3);
