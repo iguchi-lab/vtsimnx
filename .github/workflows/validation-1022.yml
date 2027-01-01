@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: c0a39e90e1656fc60ba135f09e22a458e974c05b
+          ref: c91f9bf8785d9813d223ab0c40bb4f9fb134d4ca
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: c0a39e90e1656fc60ba135f09e22a458e974c05b
+          ref: c91f9bf8785d9813d223ab0c40bb4f9fb134d4ca
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -98,7 +98,7 @@ jobs:
           python -m pip install ".[dev,engine]"
           chmod +x binaries/strict/vtsimnx_solver
           mkdir -p reports
-          printf "%s\n" "Production candidate: c0a39e90e1656fc60ba135f09e22a458e974c05b; native rejection" > reports/candidate-sha.txt
+          printf "%s\n" "Production candidate: c91f9bf8785d9813d223ab0c40bb4f9fb134d4ca; native rejection" > reports/candidate-sha.txt
           python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --group "$GROUP" --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
@@ -108,3 +108,58 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+
+  diagnostic:
+    needs: build
+    if: always() && !cancelled() && needs.build.outputs.solver != ''
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [paired, candidate]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: c91f9bf8785d9813d223ab0c40bb4f9fb134d4ca
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53067540056
+          name: sequential-probe
+          path: /tmp/original
+      - uses: actions/download-artifact@v4
+        with:
+          name: strict-direct-probe
+          path: /tmp/candidate
+      - run: python -m pip install ".[dev,engine]"
+      - working-directory: engine
+        env:
+          PYTHONPATH: .:..
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          mkdir -p build
+          chmod +x /tmp/{original,candidate}/vtsimnx_solver
+          sha256sum /tmp/{original,candidate}/vtsimnx_solver
+          if [ "$SCENARIO" = paired ]; then
+            cat > build/vtsimnx_solver <<'SH'
+          #!/bin/sh
+          case "$VTSIMNX_BETA_COUPLING" in
+            0|moist_sequential|sequential_hvac) exec /tmp/original/vtsimnx_solver "$@" ;;
+            *) exec /tmp/candidate/vtsimnx_solver "$@" ;;
+          esac
+          SH
+          else
+            cp /tmp/"$SCENARIO"/vtsimnx_solver build/
+          fi
+          chmod +x build/vtsimnx_solver
+          rc=0
+          python -m pytest tests_py -m "not perf" -n logical --dist worksteal --tb=short -o addopts="" > /tmp/pytest.log 2>&1 || rc=$?
+          tail -n 3 /tmp/pytest.log | cut -c1-240
+          grep '^FAILED ' /tmp/pytest.log | cut -d: -f1 | sort | uniq -c | sort -rn | sed -n '1,55p' || true
+          grep -E '^E +AssertionError|^E +assert ' /tmp/pytest.log | cut -c1-165 | sort | uniq -c | sort -rn | sed -n '1,30p' || true
+          grep '^FAILED .*complexity' /tmp/pytest.log | cut -c1-210 || true
+          exit "$rc"
