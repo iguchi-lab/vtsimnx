@@ -546,13 +546,13 @@ void hvac(SimulationConstants c) {
     c.humidityCalc=true;
     // 自動選択は解法だけを変更する。明示モードは対象判定より先に読む。
     auto policy = c;
-    for (int dt : {59, 60, 3600, 3601}) {
+    for (int dt : {0, 30, 59, 60, 3600, 3601, 7200}) {
         policy.timestep = dt;
         const char* selected = selectedMode(vent, thermal, policy);
-        if (dt == 60 || dt == 3600)
-            check(selected && std::string(selected) == "auto_hvac", "inclusive automatic HVAC time range");
+        if (dt > 0)
+            check(TrialMode(selected).automatic(), "positive time step uses automatic HVAC");
         else
-            check(!selected, "outside automatic HVAC time range");
+            check(!selected, "invalid time step rejected");
     }
     policy = c;
     policy.moistEnthalpyEnabled = true;
@@ -1351,6 +1351,60 @@ void directHeatingBound(SimulationConstants c, bool wet, bool guard, const std::
     coupled_solver::test::checkReducedJacobian(vent,thermal,c,false,false,&humidity);
 }
 
+// The number of independent control rows and the timestep are physical
+// input, not a reason to select the retired sequential method.
+void fixedHeatingFleet(SimulationConstants c, int dt) {
+    c.timestep=dt;
+    c.humidityCalc=c.moistureCouplingEnabled=c.moistEnthalpyEnabled=false;
+    c.temperatureRelaxation=c.humidityRelaxation=1.;
+    VertexProperties oa{};
+    oa.key="OA"; oa.type="normal"; oa.current_t=0.; oa.current_x=.002;
+    std::vector<VertexProperties> nodes{oa};
+    std::vector<EdgeProperties> flows, walls;
+    const auto fixed=[](const std::string& a,const std::string& b,double q) {
+        auto e=edge("fixed_flow",a,b,0.);
+        e.has_prescribed_vol=true; e.current_vol=q;
+        return e;
+    };
+    for (int k=0;k<5;++k) {
+        const std::string r="R"+std::to_string(k), a="AC"+std::to_string(k);
+        VertexProperties room{},ac{};
+        room.key=r; room.type="normal"; room.calc_p=room.calc_t=true;
+        room.current_t=20.; room.current_x=.004; room.v=40.;
+        ac.key=a; ac.type="aircon"; ac.calc_t=true; ac.on=true; ac.model="RAC";
+        ac.current_t=22.; ac.current_x=.004;
+        ac.in_node=ac.set_node=r; ac.outside_node="OA";
+        ac.current_mode=AirconRequestedMode::Heating;
+        ac.current_pre_temp=ac.current_requested_pre_temp=20.;
+        ac.aircon_control_state=AirconControlState::SetpointControlled;
+        ac.ac_spec=nlohmann::json::parse(R"({"Q":{"heating":{"max":0.3},"cooling":{"max":0.3}}})");
+        ac.initializeAirconSpec();
+        nodes.push_back(room); nodes.push_back(ac);
+        flows.push_back(fixed("OA",r,.02)); flows.push_back(fixed(r,"OA",.019));
+        flows.push_back(fixed(r,a,.15)); flows.push_back(fixed(a,r,.15));
+        auto gap=edge("gap",r,"OA",0.); gap.a=.01; gap.n=1.; flows.push_back(gap);
+        auto wall=edge("conductance","OA",r,0.); wall.conductance=80.; walls.push_back(wall);
+    }
+    VentilationNetwork vent; ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData(nodes,flows,c,logs);
+    thermal.buildFromData(nodes,walls,flows,c,logs);
+    const TrialMode mode(selectedMode(vent,thermal,c));
+    check(mode.automatic(),"five fixed units use joint trial");
+    const char* reason=nullptr;
+    check(tryPrediction(vent,thermal,c,logs,mode,&reason), "five-unit Newton convergence");
+    for (int k=0;k<5;++k) {
+        const auto& room=thermal.getNode("R"+std::to_string(k));
+        const auto& ac=thermal.getNode("AC"+std::to_string(k));
+        const double q=.15*archenv::DENSITY_DRY_AIR*archenv::SPECIFIC_HEAT_AIR*
+            (ac.current_t-room.current_t);
+        check(room.current_t<20. && ac.current_t<=60. && q>0. && q<=300. &&
+              ac.aircon_control_state==AirconControlState::CapacityLimited,
+              "five-unit physical capacity limits");
+    }
+    check(thermal.getLastThermalMaxBalance()<1e-5,"five-unit thermal balance");
+}
+
 // Water reduction must not turn sensible transport into enthalpy transport.
 // Its full thermal postprocess has no dry-row edge cache.
 void directCoolingWater(SimulationConstants c, const std::string& latent="rh95",
@@ -1584,6 +1638,8 @@ int main() {
             wallOnlyTX(c);
             prescribedTemperaturePX(c,false);
             prescribedTemperaturePX(c,true);
+            fixedHeatingFleet(c,30);
+            fixedHeatingFleet(c,7200);
             directCoolingWater(c);
             directCoolingWater(c,"rh95",8.,5.,"DUCT_CENTRAL");
             directCoolingWater(c,"rh95",8.,5.,"IDEAL");

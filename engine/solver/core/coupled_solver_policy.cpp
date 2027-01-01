@@ -131,7 +131,7 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
     if (!constants.pressureCalc || !constants.temperatureCalc)
         return supportsWaterElimination(constants) ? TrialMode::hvacName : nullptr;
     if (!units.empty()) {
-        if (units.size() > 4 || constants.timestep < 60 || constants.timestep > 3600) return nullptr;
+        if (!(constants.timestep > 0.) || !std::isfinite(constants.timestep)) return nullptr;
         const auto& tg = thermal.getGraph();
         for (auto v : units)
             if (!eligibleHvacUnit(tg[v],thermal)) return nullptr;
