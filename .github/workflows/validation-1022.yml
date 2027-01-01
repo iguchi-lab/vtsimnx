@@ -1,4 +1,4 @@
-name: Trace standard duct rejections
+name: Cross-check humidity and standard conditions
 on:
   push:
     branches: [validation/1022-airflow-crosscheck]
