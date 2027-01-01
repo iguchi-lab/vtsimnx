@@ -1,7 +1,7 @@
-name: Identify first rejected coupled trial
+name: Trace pressure and heat convergence
 on:
   push:
-    branches: [validation/1022-rejection-map]
+    branches: [validation/1022-residual-history]
   workflow_dispatch:
 permissions:
   contents: read
@@ -45,6 +45,16 @@ jobs:
           }
           '''
           p.write_text('#include <string_view>\n#include <cstdlib>\n#include <iostream>\n'+s.replace(token,trap+token))
+          core=Path('engine/solver/core/coupled_solver.cpp')
+          a=core.read_text()
+          marker='        result.massResidual = ev.mass;'
+          assert a.count(marker)==1
+          core.write_text(a.replace(marker,r'''        if(it>=8) {
+              Eigen::Index row=0;
+              ev.residual.cwiseAbs().maxCoeff(&row);
+              std::fprintf(stderr,"TRACE it=%d mass=%.10g heat=%.10g row=%ld np=%d R=%.10g\n",it,ev.mass,ev.heat,long(row),model.np,ev.residual[row]);
+          }
+          '''+marker))
           PY
           cmake --build engine/build-solver -j"$(nproc)" --target vtsimnx_solver
           mkdir -p binaries/strict

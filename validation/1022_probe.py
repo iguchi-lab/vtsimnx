@@ -253,6 +253,7 @@ def run(exe, data, model, kind, mode, name, reports, save_series=None):
                 (reports/f"{name}-{mode}-block.tsv").write_text("\n".join("\t".join(e) for e in blocks)+"\n")
             row["legacy_calls"] = len(events) if mode != "release" else None
             if events:
+                print(name, *[l for l in lines if l.startswith("TRACE ")][-24:], sep="\n", flush=True)
                 assert all(len(e)==9 for e in events), events[:1]
                 row["first_legacy"] = events[0]
                 row["legacy_reasons"] = dict(Counter("|".join(e[1:7]) for e in events))
