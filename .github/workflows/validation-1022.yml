@@ -1,110 +1,62 @@
-name: Coupled-only solver regression
+name: Isolate explicit reference runs from candidate failures
 on:
   push:
-    branches: [validation/1022-coupled-only]
-  workflow_dispatch:
+    branches: [validation/1022-reference-isolation]
 permissions:
   contents: read
   actions: read
 jobs:
-  build:
-    outputs:
-      solver: ${{ steps.artifact.outputs.artifact-id }}
+  diagnostic:
     runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: c0a39e90e1656fc60ba135f09e22a458e974c05b
-      - run: |
-          bash engine/scripts/install_solver_apt_deps.sh
-          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
-          cmake --build engine/build-solver -j"$(nproc)" --target vtsimnx_solver
-      - uses: actions/upload-artifact@v4
-        id: artifact
-        with:
-          name: strict-direct-probe
-          path: engine/build/vtsimnx_solver
-          if-no-files-found: error
-          retention-days: 3
-      - run: cmake --build engine/build-solver -j"$(nproc)"
-      - run: ctest --test-dir engine/build-solver --output-on-failure --timeout 300
-  python:
-    needs: build
-    if: always() && !cancelled() && needs.build.outputs.solver != ''
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: c0a39e90e1656fc60ba135f09e22a458e974c05b
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/download-artifact@v4
-        with:
-          name: strict-direct-probe
-          path: engine/build
-      - run: |
-          chmod +x engine/build/vtsimnx_solver
-          python -m pip install ".[dev,engine]"
-      - run: python -m pytest vtsimnx/tests -q --tb=short
-      - if: always()
-        working-directory: engine
-        env:
-          PYTHONPATH: .:..
-        run: |
-          rc=0
-          python -m pytest tests_py -m "not perf" -n logical --dist worksteal -q --tb=short > /tmp/tests.log 2>&1 || rc=$?
-          tail -n 8 /tmp/tests.log | cut -c1-240
-          grep '^FAILED ' /tmp/tests.log | cut -d: -f1 | sort | uniq -c | sort -rn | head -80 || true
-          grep -E 'coupling_unavailable|Coupled trial rejected|No coupled solve|^E +AssertionError' /tmp/tests.log | cut -c1-170 | sort | uniq -c | sort -rn | head -25 || true
-          exit "$rc"
-  strict-direct:
-    needs: build
-    if: always() && !cancelled() && needs.build.outputs.solver != ''
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        group: [humidity-4, humidity-6, reheat-50, reheat-55, reheat-60, tokyo-4-sensible, tokyo-4-enthalpy, tokyo-6-sensible, tokyo-6-enthalpy, duct-4-sensible, duct-6-sensible, duct-4-enthalpy, duct-6-enthalpy, tx-0, tx-1]
+        scenario: [original, candidate, paired]
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: c0a39e90e1656fc60ba135f09e22a458e974c05b
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: strict-direct-probe
-          path: binaries/strict
+          github-token: ${{ github.token }}
+          run-id: 53067540056
+          name: sequential-probe
+          path: /tmp/original
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 50784201444
-          name: pinned-tokyo-weather
-          path: .
-      - name: Independently prohibit every legacy step entry
+          run-id: 53074427944
+          name: strict-direct-probe
+          path: /tmp/candidate
+      - run: python -m pip install ".[dev,engine]"
+      - working-directory: engine
         env:
-          PYTHONPATH: .:engine
-          OPENBLAS_NUM_THREADS: '1'
-          OMP_NUM_THREADS: '1'
-          MKL_NUM_THREADS: '1'
-          GROUP: ${{ matrix.group }}
+          PYTHONPATH: .:..
+          SCENARIO: ${{ matrix.scenario }}
         run: |
-          set -euo pipefail
-          python -m pip install ".[dev,engine]"
-          chmod +x binaries/strict/vtsimnx_solver
-          mkdir -p reports
-          printf "%s\n" "Production candidate: c0a39e90e1656fc60ba135f09e22a458e974c05b; native rejection" > reports/candidate-sha.txt
-          python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --group "$GROUP" --reports reports
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: strict-direct-${{ matrix.group }}
-          path: reports/
-          if-no-files-found: warn
-          retention-days: 30
-
+          mkdir -p build
+          chmod +x /tmp/{original,candidate}/vtsimnx_solver
+          sha256sum /tmp/{original,candidate}/vtsimnx_solver
+          if [ "$SCENARIO" = paired ]; then
+            cat > build/vtsimnx_solver <<'SH'
+          #!/bin/sh
+          case "$VTSIMNX_BETA_COUPLING" in
+            0|moist_sequential|sequential_hvac) exec /tmp/original/vtsimnx_solver "$@" ;;
+            *) exec /tmp/candidate/vtsimnx_solver "$@" ;;
+          esac
+          SH
+          else
+            cp /tmp/"$SCENARIO"/vtsimnx_solver build/
+          fi
+          chmod +x build/vtsimnx_solver
+          rc=0
+          python -m pytest tests_py -m "not perf" -n logical --dist worksteal --tb=short -o addopts="" > /tmp/pytest.log 2>&1 || rc=$?
+          tail -n 3 /tmp/pytest.log | cut -c1-240
+          grep '^FAILED ' /tmp/pytest.log | cut -d: -f1 | sort | uniq -c | sort -rn | sed -n '1,55p' || true
+          grep -E '^E +AssertionError|^E +assert ' /tmp/pytest.log | cut -c1-165 | sort | uniq -c | sort -rn | sed -n '1,30p' || true
+          grep '^FAILED .*complexity' /tmp/pytest.log | cut -c1-210 || true
+          exit "$rc"
