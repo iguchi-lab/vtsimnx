@@ -46,12 +46,13 @@ bool validMoistControlState(const VertexProperties& node, bool refresh, bool fix
 // CoupledSystem checks circulation, independent setpoint rows and physical heat limits.
 bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bool fixedFan,
                          bool prescribedTransport) {
-    // In a TX problem the direct unit prescribes circulation and the
-    // effective room temperature; the outer humidity controller still
-    // owns different targets and capacity changes.
-    const bool prescribedDirect = prescribedTransport && aircon::capacity::directRoomUnit(node);
-    const bool directHumidity = prescribedDirect &&
-        node.control_mode == AirconControlMode::HumidityPriority;
+    // Direct units use fixed circulation even in a pressure network.
+    // The outer controller prescribes the humidity command. Assembly
+    // verifies fixedDirectCirculation before accepting its T/X rows.
+    const bool direct = aircon::capacity::directRoomUnit(node);
+    const bool directHumidity = direct &&
+        (node.control_mode == AirconControlMode::HumidityPriority ||
+         node.control_mode == AirconControlMode::TemperatureHumidity);
     if (!node.calc_t || node.v != 0. || node.moisture_capacity != 0. ||
         (node.control_mode != AirconControlMode::TemperaturePriority && !fixedFan && !directHumidity)) return false;
 
@@ -60,7 +61,7 @@ bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bo
     const bool cooling = node.current_mode == AirconRequestedMode::Cooling;
     const bool directCooling=aircon::capacity::directRoomTemperatureControl(node) &&
         cooling && aircon::latent::usesPhysicalCoil(node);
-    if (!validMoistControlState(node, refresh, fixedFan || prescribedDirect || directCooling)) return false;
+    if (!validMoistControlState(node, refresh, fixedFan || directHumidity || (prescribedTransport && direct) || directCooling)) return false;
     if (!(node.on && cooling) && node.aircon_moisture_removal_kg_s != 0.) return false;
 
     // A duct needs an established fan setting. A direct unit has fixed flow.
@@ -69,7 +70,7 @@ bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bo
                (!node.on || refresh || node.current_pre_temp == node.current_requested_pre_temp ||
                 (fixedFan && (node.aircon_step.humidity_overcool_hold ||
                     node.aircon_control_state == AirconControlState::CapacityLimited)));
-    return !node.calc_p && aircon::capacity::directRoomUnit(node);
+    return !node.calc_p && direct;
 }
 
 const char* moistPtMode(const SimulationConstants& c) {
