@@ -420,6 +420,10 @@ static void refineRejectedAcceptance(simulation::InnerCouplingContext& inner,
     for (auto v : inner.thermal.nodeGroups().aircons)
         if (graph[v].control_mode != AirconControlMode::TemperaturePriority) return;
     inner.refineMoistureBoundary(1e-6, false);
+    // Reconcile the inflow-based Newton mixer with physical outflow in
+    // the independent water check. Tighten only the rejected PTX trial.
+    if (inner.constants.pressureCalc)
+        inner.constants.ventilationTolerance = std::min(inner.constants.ventilationTolerance, 1e-12);
     inner.changedBoundary = "acceptance_recheck";
 }
 
