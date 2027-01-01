@@ -661,6 +661,12 @@ void hvac(SimulationConstants c) {
           20.,.008,30.,.008,.1,true))<1e-8,"RAC reporting basis");
     ac.aircon_step.rac_enthalpy_load=false;
     ac.current_mode=AirconRequestedMode::Cooling;
+    humidityUnit.current_mode=AirconRequestedMode::Cooling;
+    controlOnly=false;
+    check(!feasibleRacTrial(humidityUnit,27.,.008,4.,.01,false,&reason) &&
+          std::string(reason)=="rac_temperature_guard","standalone humidistat retains guard");
+    check(feasibleRacTrial(humidityUnit,27.,.008,4.,.01,false,&reason,&controlOnly) &&
+          controlOnly,"humidistat guard candidate requires changed control");
     controlOnly=false;
     check(feasibleRacTrial(ac,27,.008,28,.1,true,nullptr,&controlOnly) && controlOnly &&
           !feasibleRacTrial(ac,27,.008,28,.1,true), "opposite cooling load requires control");
