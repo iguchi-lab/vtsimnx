@@ -400,6 +400,19 @@ static void refineRejectedAcceptance(simulation::InnerCouplingContext& inner,
     inner.changedBoundary = "acceptance_recheck";
 }
 
+// Only a speculative airflow has a snapshot to restore. Other provisional
+// duties still have to pass the independent final balance checks.
+static bool rejectOutletTrial(simulation::Context& ctx, CoupledStepData& step) {
+    const auto invalid = ctx.constants.humidityCalc
+        ? ctx.aircon.invalidCoolingOutlet(ctx.thermal, step.flowRates) : std::string{};
+    if (invalid.empty() && !step.controlOnly) return false;
+    if (ctx.aircon.rejectHumidityAirflowCandidate(ctx.thermal, ctx.ventilation, ctx.logs,
+            invalid.empty() ? "provisional coil duty" : invalid)) return true;
+    if (!invalid.empty())
+        throw simulation::Error(simulation::ErrorCode::CapacityConstraintUnresolved, invalid);
+    return false;
+}
+
 static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult& timestepResultOut,
                                std::optional<double> heatingRestartBandK,
                                AutoBandControl& band) {
@@ -494,23 +507,11 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
                 continue;
             }
 
-            const auto invalidOutlet = ctx.constants.humidityCalc
-                ? ctx.aircon.invalidCoolingOutlet(ctx.thermal, step.flowRates) : std::string{};
-            // After the controller has stopped changing its command, a
-            // provisional duty cannot become a feasible operating point by
-            // rechecking the same airflow. Let the search restore its own
-            // snapshot. Without a speculative flow, keep the normal gate.
-            const bool invalid = !invalidOutlet.empty();
-            if (invalid || step.controlOnly) {
-                const bool advanced = rejectCandidate(invalid ? invalidOutlet : "provisional coil duty");
-                if (!advanced && invalid)
-                    throw simulation::Error(simulation::ErrorCode::CapacityConstraintUnresolved, invalidOutlet);
-                if (advanced) {
-                    control.requireNextCandidate();
-                    recordPass("invalid_outlet");
-                    heatSources.humidityLatent = acceptedLatent;
-                    continue;
-                }
+            if (rejectOutletTrial(ctx, step)) {
+                control.requireNextCandidate();
+                recordPass("invalid_outlet");
+                heatSources.humidityLatent = acceptedLatent;
+                continue;
             }
             // Reuse this check unless humidity control or condensation moves the boundary.
             const auto accepted = evaluateAcceptedState(ctx, initial, heatSources, step);

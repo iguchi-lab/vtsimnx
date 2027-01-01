@@ -123,8 +123,8 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
     if (const char* mode = coupling_options::requestedMode()) return mode;
     if (constants.needsCoupledHumidity())
         return !constants.pressureCalc && hrv::hasRecovery(thermal) ? nullptr : moistPtMode(constants);
+    // Concentration is transported after the accepted thermal state.
     if (!constants.temperatureCalc ||
-        constants.concentrationCalc ||
         constants.ventilationMoistDensity || constants.temperatureRelaxation != 1.0)
         return nullptr;
     const bool moist = constants.humidityCalc;
@@ -132,19 +132,20 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
                   constants.latentCouplingMode != 0 || coupling_options::condensation().enabled()))
         return nullptr;
     const auto& units = thermal.nodeGroups().aircons;
+    // Prescribed transport leaves the same T/X equations with or without
+    // equipment. prepareMoist validates the actual nodes before assembly.
+    if (!constants.pressureCalc)
+        return supportsWaterElimination(constants) ? TrialMode::hvacName : nullptr;
     if (!units.empty()) {
         if (units.size() > 4 || constants.timestep < 60 || constants.timestep > 3600 ||
             (!moist && coupling_options::condensation().enabled())) return nullptr;
-        if (!constants.pressureCalc)
-            return supportsWaterElimination(constants) && eligibleMoistState(thermal,false,true)
-                ? TrialMode::hvacName : nullptr;
         const auto& tg = thermal.getGraph();
         for (auto v : units)
             if (!eligibleHvacUnit(tg[v],thermal)) return nullptr;
         return TrialMode::automaticName;
     }
 
-    return constants.pressureCalc ? passiveMode(vent, thermal, moist) : nullptr;
+    return passiveMode(vent, thermal, moist);
 }
 
 } // namespace coupled_solver
