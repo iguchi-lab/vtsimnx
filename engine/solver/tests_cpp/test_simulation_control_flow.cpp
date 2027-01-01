@@ -75,21 +75,19 @@ void testAirflowRetryState() {
     state.coupledIter = 7;
     state.heatSpeed.passes = 3;
     state.refinePressure = true;
-    state.passTemperatureAlpha = 0.25;
     state.snap.temperature = {19.5};
     auto& h = state.history;
-    h.prevRawTemperatureChange = 0.125;
-    h.oscillation.reversals = h.largeOscillation.reversals = 3;
-    h.humidityPending = h.dampMoistureCycle = h.reuseTransportState = true;
+    h.reuseTransportState = true;
+    h.previousReverseLoad = true;
     state.resetForAirflowRetry();
-    expectTrue(std::isinf(h.prevRawTemperatureChange) && !h.oscillation.reversals &&
-               !h.largeOscillation.reversals && !h.humidityPending && !h.dampMoistureCycle &&
-               !h.reuseTransportState, "airflow retry clears obsolete convergence history");
+    expectTrue(!h.previousReverseLoad && !h.reuseTransportState, "airflow change discards history");
     expectTrue(state.coupledIter == 7 && state.heatSpeed.passes == 3 &&
                state.refinePressure &&
-               state.passTemperatureAlpha == 0.25 && state.snap.temperature.at(0) == 19.5,
+               state.snap.temperature.at(0) == 19.5,
                "airflow retry preserves budget, snapshot, search and refinement");
     expectTrue(state.needsTransportSolve(), "new airflow requires fresh transport");
+    state.reuseExactTrial(true, true);
+    expectTrue(!h.reuseTransportState, "refinement prevents reuse of an exact trial");
     h.reuseTransportState = true;
     expectTrue(state.needsTransportSolve(), "pressure refinement overrides reuse");
     state.refinePressure = false;
@@ -352,125 +350,16 @@ void testPressureRefinementOnlyForRemainingPressureError() {
                "disabled pressure: no refinement");
 }
 
-void testLargeTemperatureOscillation() {
-    simulation::detail::LargeTemperatureOscillation state;
-    constexpr double tol = 0.001;
-    // Step 249: a slowly contracting outlet oscillation, far above tolerance.
-    for (double change : {1.1035, -1.09243, 1.08151, -1.07060, 1.05988, -1.04916})
-        expectTrue(!state.update(3, change, tol), "wait for six consecutive reversals");
-    expectTrue(state.update(3, 1.03864, tol), "damp a slowly contracting two-cycle");
-    expectTrue(!state.update(3, -0.005, tol), "leave small changes to the near-tolerance detector");
-    for (int i = 0; i < 16; ++i)
-        expectTrue(!state.update(i % 2, i % 2 ? -1.0 : 1.0, tol), "never combine different nodes");
-    for (int i = 0; i < 16; ++i)
-        expectTrue(!state.update(2, (i % 2 ? -1.0 : 1.0) * std::pow(0.8, i), tol),
-                   "rapid decay needs no extra relaxation");
-    for (int i = 0; i < 16; ++i)
-        expectTrue(!state.update(2, 1.0, tol), "monotone changes are not oscillation");
-}
-
-void testNearToleranceOscillation() {
-    simulation::detail::TemperatureOscillation state;
-    constexpr double tol = 1e-6;
-    for (int i = 0; i < 6; ++i)
-        expectTrue(!state.update(3, (i % 2 ? -4 : 4) * tol, tol), "wait for repeated reversals");
-    expectTrue(state.update(3, 4 * tol, tol), "near-tolerance oscillation detected");
-    expectTrue(!state.update(4, -4 * tol, tol), "switching vertex resets history");
-    for (int i = 0; i < 10; ++i)
-        expectTrue(!state.update(4, 4 * tol, tol), "monotone updates unchanged");
-    for (int i = 0; i < 10; ++i)
-        expectTrue(!state.update(4, (i % 2 ? -2 : 8) * tol, tol), "rapid decay resets history");
-    for (int i = 0; i < 10; ++i)
-        expectTrue(!state.update(4, (i % 2 ? -20 : 20) * tol, tol), "large changes excluded");
-    // 実際の停滞区間の符号付き変化量（単位は許容値の倍数）。
-    const double sequence[] = {-2.2642, 2.6921, -3.0116, 3.4566, -3.8740,
-                               4.4281, -4.5150, 4.7051, -4.8197, 5.0049};
-    bool triggered = false;
-    for (double value : sequence) triggered |= state.update(2, value * tol, tol);
-    expectTrue(triggered, "measured alternating near-tolerance changes");
-    expectTrue(!state.update(2, 0.4 * tol, tol), "sub-tolerance change clears history");
-    // 洗面所での4周期。2回ずつ同じ符号なので連続反転にはならない。
-    const double cycle[] = {-1.4787, -1.5312, 1.4428, 1.5679};
-    for (int i = 0; i < 12; ++i) {
-        expectTrue(!state.persistentCycle(), "wait for sustained small changes");
-        expectTrue(!state.update(5, cycle[i % 4] * tol, tol), "not a two-cycle");
-    }
-    expectTrue(state.persistentCycle(), "persistent four-cycle requests pressure refinement");
-    state.update(6, 2 * tol, tol);
-    expectTrue(!state.persistentCycle(), "a different vertex clears cycle history");
-    for (int i = 0; i < 20; ++i) state.update(6, 2 * tol, tol);
-    expectTrue(!state.persistentCycle(), "persistent one-way changes are not a cycle");
-    state.update(6, 0.5 * tol, tol);
-    expectTrue(!state.persistentCycle(), "below tolerance clears cycle history");
-    // 寝室と吹出口のように最大変化節点が入れ替わる場合。
-    state = {};
-    for (int i = 0; i < 24; ++i) {
-        const int vertex = i % 6 == 5 ? 2 : 1;
-        state.update(vertex, (i % 2 ? -3.4 : 3.5) * tol, tol);
-    }
-    expectTrue(state.switchingCycle(), "detect reversals within alternating dominant vertices");
-    state.update(1, 0.5 * tol, tol);
-    expectTrue(!state.switchingCycle(), "leaving the band clears switching history");
-    for (int i = 0; i < 40; ++i)
-        state.update(i % 2, (i % 2 ? -3 : 3) * tol, tol);
-    expectTrue(!state.persistentCycle(), "never compare signs across different vertices");
-    // 湿り方式で浴室・洗面所間の微小な風向反転が湿度に残る場合。
-    state = {};
-    for (int i = 0; i < 12; ++i)
-        state.update(5, (i % 2 ? -0.09 : 0.12) * tol, tol, true);
-    expectTrue(state.persistentCycle(), "track small reversals while humidity is unsettled");
-    state.update(5, 0.09 * tol, tol, false);
-    expectTrue(!state.persistentCycle(), "settled humidity restores the temperature band");
-    for (int i = 0; i < 30; ++i)
-        state.update(i % 2, (i % 2 ? -0.09 : 0.12) * tol, tol, true);
-    expectTrue(!state.persistentCycle(), "small changes on different vertices are not reversals");
-
-}
-
-void testTemperatureRelaxationAlpha() {
-    using simulation::detail::couplingTemperatureRelaxation;
-    using simulation::detail::kCouplingTemperatureMaxMixedStepK;
-    using simulation::detail::kCouplingTemperatureStallRelaxation;
-    const double tol = 1e-3;
-    expectNear(couplingTemperatureRelaxation(1.0, 1, 12.0, 0.0, tol), 1.0,
-               1e-12, "T-relax: first iter below cap stays 1");
-    expectNear(couplingTemperatureRelaxation(1.0, 2, 5.0, std::numeric_limits<double>::infinity(), tol), 1.0, 1e-12,
-               "alpha without history after an airflow restart is full step");
-    expectNear(couplingTemperatureRelaxation(1.0, 2, 0.01, 12.0, tol), 1.0,
-               1e-12, "T-relax: decreasing delta stays 1");
-    expectNear(couplingTemperatureRelaxation(1.0, 2, 0.005, 0.0052, tol), 1.0,
-               1e-12, "T-relax: near-tol decrease is not stalled");
-    expectNear(couplingTemperatureRelaxation(1.0, 2, 5.0, 5.0, tol),
-               kCouplingTemperatureStallRelaxation, 1e-12,
-               "T-relax: period-2 below cap uses 0.5");
-    expectNear(couplingTemperatureRelaxation(1.0, 2, 59.5, 59.48, tol),
-               kCouplingTemperatureMaxMixedStepK / 59.5, 1e-12,
-               "T-relax: period-2 above cap uses step limit");
-    const double huge = 597.0;
-    const double capped = couplingTemperatureRelaxation(1.0, 1, huge, 0.0, tol);
-    expectNear(capped, kCouplingTemperatureMaxMixedStepK / huge, 1e-12,
-               "T-relax: first-iter cap on huge delta");
-    expectTrue(capped < 0.05, "T-relax: huge delta is strongly damped");
-    expectNear(couplingTemperatureRelaxation(0.3, 2, 59.5, 59.5, tol), 0.3, 1e-12,
-               "T-relax: configured ceiling is respected");
-    // A sub-kelvin oscillation can still be hundreds of times above tolerance.
-    // Solve x = 1.01 - 1.02*x, whose undamped Picard iteration diverges.
-    double x = 0.1;
-    double previousDefect = 0.0;
-    bool converged = false;
-    for (std::size_t iter = 1; iter <= 100; ++iter) {
-        const double candidate = 1.01 - 1.02 * x;
-        const double defect = std::abs(candidate - x);
-        if (defect < tol) {
-            converged = true;
-            break;
-        }
-        const double alpha = couplingTemperatureRelaxation(1.0, iter, defect, previousDefect, tol);
-        x += alpha * (candidate - x);
-        previousDefect = defect;
-    }
-    expectTrue(converged, "T-relax: sub-kelvin Picard cycle converges within the iteration budget");
-    expectNear(x, 0.5, tol, "T-relax: converged state satisfies the fixed-point equation");
+void testTransportInvalidation() {
+    simulation::detail::InnerCouplingState s;
+    s.reuseExactTrial(false, true);
+    expectTrue(s.needsTransportSolve(), "never reuse a rejected trial");
+    s.reuseExactTrial(true, false);
+    expectTrue(s.needsTransportSolve(), "inexact trial requires a fresh solve");
+    s.reuseExactTrial(true, true);
+    expectTrue(!s.needsTransportSolve(), "exact accepted trial can supply mandatory repeat");
+    s.resetForAirflowRetry();
+    expectTrue(s.needsTransportSolve(), "changed airflow invalidates exact trial");
 }
 
 void testUnphysicalTemperatureDetection() {
@@ -1088,9 +977,7 @@ int main() {
     testPressureRefinementOnlyForRemainingPressureError();
     testInnerCouplingMaxIterations();
     testCouplingThresholds();
-    testTemperatureRelaxationAlpha();
-    testLargeTemperatureOscillation();
-    testNearToleranceOscillation();
+    testTransportInvalidation();
     testUnphysicalTemperatureDetection();
     testUnphysicalHumidityDetection();
     testHumidityCouplingFlags();

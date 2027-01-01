@@ -202,24 +202,6 @@ double calculateHumidityChangeByVertex(const Graph& graph, const HumiditySnapsho
     return maxChange;
 }
 
-double couplingTemperatureRelaxation(double configured,
-                                     std::size_t coupledIter,
-                                     double temperatureChange,
-                                     double prevTemperatureChange,
-                                     double temperatureTol) {
-    double alpha = configured;
-    if (!(alpha > 0.0) || alpha > 1.0) alpha = 1.0;
-    const double stallFloor = std::max(1e-12, 10.0 * std::max(0.0, temperatureTol));
-    if (coupledIter >= 2 && temperatureChange > stallFloor &&
-        temperatureChange >= prevTemperatureChange) {
-        alpha = std::min(alpha, kCouplingTemperatureStallRelaxation);
-    }
-    if (temperatureChange > kCouplingTemperatureMaxMixedStepK && temperatureChange > 0.0) {
-        alpha = std::min(alpha, kCouplingTemperatureMaxMixedStepK / temperatureChange);
-    }
-    return alpha;
-}
-
 void restoreTemperaturesByVertex(Graph& graph, const std::vector<double>& prevTemps) {
     simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::StateRestore);
     for (auto v : graph.vertices())
@@ -248,15 +230,6 @@ void invalidateAirconRequiredHeat(Graph& graph) {
     for (auto v : graph.vertices()) {
         if (graph[v].getTypeCode() != VertexProperties::TypeCode::Aircon) continue;
         graph[v].required_heat_w = std::numeric_limits<double>::quiet_NaN();
-    }
-}
-
-void relaxTemperatureByVertex(Graph& graph, const std::vector<double>& prevTemps, double alpha,
-                              TemperatureChange& change) {
-    for (auto v : graph.vertices()) {
-        if (v >= prevTemps.size() || !graph[v].calc_t) continue;
-        graph[v].current_t = prevTemps[v] + alpha * (graph[v].current_t - prevTemps[v]);
-        change.observe(v, graph[v].current_t - prevTemps[v]);
     }
 }
 

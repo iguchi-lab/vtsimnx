@@ -16,10 +16,7 @@ namespace simulation::detail {
 // describes convergence at the previous airflow, not the trial or its budget.
 struct InnerCouplingState {
     struct AirflowHistory {
-        double prevRawTemperatureChange = std::numeric_limits<double>::infinity();
         CouplingChangePredictor changePredictor;
-        TemperatureOscillation oscillation;
-        LargeTemperatureOscillation largeOscillation;
         aircon::airflow::HeatingOutletDrift outletDrift;
         bool previousReverseLoad = false;
 
@@ -33,8 +30,6 @@ struct InnerCouplingState {
             return false;
         }
 
-        bool humidityPending = false;
-        bool dampMoistureCycle = false;
         bool reuseTransportState = false;
     } history;
 
@@ -44,11 +39,14 @@ struct InnerCouplingState {
     std::size_t coupledIter = 0;
     aircon::airflow::HeatSpeedTrial heatSpeed;
     bool refinePressure = false;
-    double passTemperatureAlpha = 1.0;
     bool solveDuct = false;
 
     // Reuse only a verified transport state at the same boundary.
     bool needsTransportSolve() const { return refinePressure || !history.reuseTransportState; }
+
+    void reuseExactTrial(bool solved, bool exactRepeat) {
+        if (solved && exactRepeat && !refinePressure) history.reuseTransportState = true;
+    }
 
     void resetForAirflowRetry() { history = {}; }
 };

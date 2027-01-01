@@ -131,26 +131,6 @@ static void commitAttemptResult(simulation::Context& ctx, CoupledStepData& step,
     commitHeatSources(ctx, heatSources);
 }
 
-static void setTrialRelaxation(simulation::Context& ctx, simulation::InnerCouplingContext& innerCtx,
-                               const simulation::AirconIterationBudget& budget, bool wetDuct,
-                               bool dampDuctRetry, unsigned consecutiveRejections) {
-    // A small alternating pressure/temperature cycle can span
-    // several final checks. Dampen the next trial only, keeping
-    // all tolerances and the independent balance check intact.
-    innerCtx.constants.temperatureRelaxation = ctx.constants.temperatureRelaxation;
-    const bool slowBoundary = wetDuct && budget.boundary > 3 * budget.maxBoundary / 4;
-    // A converging coil boundary can be smaller than the noise from
-    // the room solve. Refine that solve before the boundary budget expires.
-    if (ctx.constants.moistEnthalpyEnabled && budget.boundary > budget.maxBoundary / 2)
-        innerCtx.refineMoistureBoundary(1e-6, ctx.constants.pressureCalc);
-    if (dampDuctRetry || slowBoundary || (ctx.constants.moistEnthalpyEnabled && consecutiveRejections >= 4)) {
-        auto& alpha = innerCtx.constants.temperatureRelaxation;
-        alpha = std::min(alpha, 0.5);
-    }
-    if (dampDuctRetry)
-        innerCtx.constants.humidityRelaxation = std::min(0.5, ctx.constants.humidityRelaxation);
-}
-
 static void resetAttemptMetrics(simulation::Context& ctx) {
     ctx.metrics->reset();
     ctx.automatic.retryStep();
@@ -361,7 +341,7 @@ struct AttemptControl {
             (count == 1 && ctx.aircon.hasCapacityFlowBoost());
     }
 
-    bool prepareDuctTrial(std::size_t iteration) {
+    void prepareDuctTrial(std::size_t iteration) {
         if (tryRestart) ductPoint.seedRestart(ctx.ventilation, unit(), ctx.logs);
 
         // Capacity-driven airflow and the operating-point search take
@@ -374,7 +354,6 @@ struct AttemptControl {
         if (wetDuct && budget.control > budget.maxControl / 2)
             inner.refineMoistureBoundary(aircon::airflow::kFanRatioTol, true);
         prepareFanSpeed(iteration, wetDuct);
-        return wetDuct;
     }
 
     void requireNextCandidate() {
@@ -429,7 +408,7 @@ static void refineRejectedAcceptance(simulation::InnerCouplingContext& inner,
 
 static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult& timestepResultOut,
                                std::optional<double> heatingRestartBandK,
-                               bool dampDuctRetry, AutoBandControl& band) {
+                               AutoBandControl& band) {
     auto* metrics = ctx.metrics;
     resetAttemptMetrics(ctx);
 
@@ -492,9 +471,10 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
             // 湿度連成の前に空調吹出境界を整える（current_x=0 固定境界による室内乾燥を防ぐ）
             ctx.aircon.syncHumidityBoundariesBeforeSolve(ctx.thermal);
             ctx.aircon.prepareAirflowForSolve(ctx.thermal, ctx.ventilation);
-            const bool wetDuct = control.prepareDuctTrial(iteration);
+            control.prepareDuctTrial(iteration);
             try {
-                setTrialRelaxation(ctx, innerCtx, budget, wetDuct, dampDuctRetry, previousRejections);
+                if (ctx.constants.moistEnthalpyEnabled && budget.boundary > budget.maxBoundary / 2)
+                    innerCtx.refineMoistureBoundary(1e-6, ctx.constants.pressureCalc);
                 runInnerCoupling(innerCtx, logEnabled, iteration, initial, step, totalIterations,
                                  heatSources, forceMinTwo && iteration == 0);
             } catch (const simulation::OppositeModeOutletTemperatureError&) {
@@ -659,24 +639,14 @@ struct OutletOffTrial {
     ~OutletOffTrial() { unit.current_mode = scheduled; }
 };
 
-// A failed reverse-load probe belongs to AUTO selection, never to the
-// damped retry for an oscillating moist cooling boundary.
-static bool canRetryMoistCooling(const simulation::Context& ctx, const simulation::Error& error) {
-    const auto& keys = ctx.aircon.getAirconKeys();
-    return ctx.constants.moistEnthalpyEnabled && keys.size() == 1 &&
-        error.code() == simulation::ErrorCode::CouplingMaxIterations &&
-        aircon::airflow::DuctOperatingPoint::enabled(true) &&
-        ctx.thermal.getNode(keys.front()).current_mode == AirconRequestedMode::Cooling;
-}
-
 static AttemptResult solveSelectedModes(simulation::Context& ctx, TimestepResult& timestepResultOut,
                                TimestepAttemptStart& start, AutoBandControl& bandControl) {
     const auto& constants = ctx.constants;
     auto& thermalNetwork = ctx.thermal;
     auto& logs = ctx.logs;
     auto* metrics = ctx.metrics;
-    const auto run = [&](std::optional<double> band, bool damped = false) {
-        return runTimestepAttempt(ctx, timestepResultOut, band, damped, bandControl);
+    const auto run = [&](std::optional<double> band) {
+        return runTimestepAttempt(ctx, timestepResultOut, band, bandControl);
     };
     if (!constants.temperatureCalc) return run(std::nullopt);
 
@@ -707,29 +677,10 @@ static AttemptResult solveSelectedModes(simulation::Context& ctx, TimestepResult
         start.restore(ctx);
         bandControl.apply(ctx);
     };
-    // 同じ設定幅での再試行は1回だけ。再試行中の例外をこの層で捕捉し直さない。
-    const auto runDuctAttempt = [&](std::optional<double> band) {
-        const auto selection = ctx.automatic;
-        try {
-            return run(band);
-        } catch (const simulation::ReverseLoadLimit&) {
-            throw;
-        } catch (const simulation::Error& error) {
-            if (!canRetryMoistCooling(ctx, error)) throw;
-            // 全熱交換器の還気履歴による二周期振動に対する緩和。
-            nlohmann::json event = {{"kind", "duct_moist_coupling_retry"}, {"previous_error", error.what()}};
-            restoreSelected(event);
-            retries.record(std::move(event));
-        }
-        ctx.automatic = selection;
-        attempt.restart();
-        return run(band, true);
-    };
-
     bool outletRetried = false;
     const auto runWithOutletRetry = [&](std::optional<double> band) {
         try {
-            return runDuctAttempt(band);
+            return run(band);
         } catch (const simulation::OppositeModeOutletTemperatureError& error) {
             if (!canRetryOppositeOutlet || outletRetried) throw;
             outletRetried = true;

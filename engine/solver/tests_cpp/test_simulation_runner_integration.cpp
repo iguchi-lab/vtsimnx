@@ -132,7 +132,7 @@ void testReverseDemand() {
     expectTrue(!sample(1,true) && !sample(2,false) && !sample(3,true), "isolated reversal");
     expectTrue(!sample(2,true) && !sample(3,false), "real demand restored");
     sample(2,true);
-    trial.resetForAirflowRetry(false);
+    trial.resetForAirflowRetry();
     expectTrue(!sample(3,true), "airflow retry invalidates history");
     expectTrue(!sample(2,true) && sample(3,true), "consecutive reversal at limit");
 }
