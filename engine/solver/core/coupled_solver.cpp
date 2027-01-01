@@ -347,7 +347,7 @@ struct CoupledSystem {
             units.push_back({vertexAtRow[i],vertexAtRow[j],y[np+j],y[np+i],
                              water->terms.inflow[vertexAtRow[i]].front().second,np+j,np+i,
                               aircon::airflow::isDuctCentralModel(tg[vertexAtRow[i]]),moist.enabled});
-        cooling=core::humidity::reduceCoolingFleet(tg,ctx,std::move(units),water->tolerance,out.humidity);
+        cooling=core::humidity::reduceCoolingFleet(tg,ctx,std::move(units),water->tolerance,out.humidity,&out.assemblyFailure);
         return cooling.has_value();
     }
 
@@ -424,7 +424,7 @@ struct CoupledSystem {
                 if (density) sampled[ctx.rowAt(v)]=out.humidity[v];
                 out.humidity[v]=ctx.xSolved[v];
             }
-            if (!solveCoolingRows(y,out,cooling)) return out.checkAssembly(false, "cooling_water_rows");
+            if (!solveCoolingRows(y,out,cooling)) return false;
             std::vector<bool> desired;
             if (!exchanger.recoveryPhaseSet(y,out,desired)) return out.checkAssembly(false, "recovery_phase");
             if (desired!=out.wetRecovery) {
