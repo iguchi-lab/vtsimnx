@@ -1002,9 +1002,22 @@ bool seedPressure(const CoupledSystem& model, Vec& y, const std::vector<double>&
 
 bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result, int& iteration, int budget) {
     const Vec d=newton::direction(ev.jac,ev.residual);
+    const double previousMass=ev.mass;
     if (d.size() && tryDirection(model,y,ev,d,
         [&](const Vec& trial) { return model.evaluate(trial,result,ev.norm()); },
-        [&](const Evaluation& trial,double scale) { return newton::sufficientDecrease(ev.norm(),trial.norm(),scale); })) return true;
+        [&](const Evaluation& trial,double scale) { return newton::sufficientDecrease(ev.norm(),trial.norm(),scale); })) {
+        // When a pressure-dominated step stalls, use the existing pressure
+        // recovery at the accepted T,X. Keep the step if recovery fails.
+        if (model.water && !model.duct && model.np && iteration>=budget/2 &&
+            ev.mass>massTol && ev.mass/massTol>=ev.heat/heatTol &&
+            ev.mass>0.95*previousMass && iteration+1<budget) {
+            int used=0;
+            if (seedPressure(model,y,ev.humidity,result,used,budget-iteration-1))
+                ev=model.evaluate(y,result);
+            iteration+=used;
+        }
+        return true;
+    }
 
     if (!model.np || ev.mass<=massTol) return false;
     // Recover pressure at fixed T,X on a singular or non-descent step,
