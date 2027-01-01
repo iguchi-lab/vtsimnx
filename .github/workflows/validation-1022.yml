@@ -1,7 +1,7 @@
-name: Check coupled merit
+name: Verify balanced mixer and immediate solution reuse
 on:
   push:
-    branches: [validation/1022-coupled-merit]
+    branches: [validation/1022-balanced-mixer]
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,11 +14,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: b2c1237b3fb0d2aec19c6f2a22027ae5842e3e5b
+          ref: ab842e149593ba9762163e41cc76d492e8eb8b31
       - name: Build isolated production candidate
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = b2c1237b3fb0d2aec19c6f2a22027ae5842e3e5b
+          test "$(git rev-parse HEAD)" = ab842e149593ba9762163e41cc76d492e8eb8b31
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
       - name: Build validation-only legacy-entry trap
@@ -105,7 +105,7 @@ jobs:
           python -m pip install ".[dev,engine]"
           chmod +x binaries/strict/vtsimnx_solver
           mkdir -p reports
-          printf "%s\n" "Production candidate: b2c1237b3fb0d2aec19c6f2a22027ae5842e3e5b; validation-only entry trap" > reports/candidate-sha.txt
+          printf "%s\n" "Production candidate: ab842e149593ba9762163e41cc76d492e8eb8b31; validation-only entry trap" > reports/candidate-sha.txt
           python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --group "$GROUP" --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
