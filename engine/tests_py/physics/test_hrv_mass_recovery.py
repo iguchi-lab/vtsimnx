@@ -104,8 +104,9 @@ def test_hrv_temperature_only(fixed, solver_workdir):
 
 
 @pytest.mark.parametrize("summer", [False, True])
-def test_hrv_moist_enthalpy_four_port_balance(summer, solver_workdir):
-    _, _, s = solve(case(.01, moist=True, summer=summer), solver_workdir)
+@pytest.mark.parametrize("fixed", [False, True])
+def test_hrv_moist_enthalpy_four_port_balance(summer, fixed, solver_workdir):
+    _, _, s = solve(case(.01, moist=True, summer=summer, fixed=fixed), solver_workdir)
     ms = s("vent_mass_flow_rate", "OA->H")
     me = s("vent_mass_flow_rate", "R->H_exhaust")
     def enthalpy(key):

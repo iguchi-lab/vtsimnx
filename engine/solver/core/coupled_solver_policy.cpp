@@ -17,7 +17,6 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
     std::size_t temperatures = 0, pressures = 0;
     bool hasHumidity = false;
     for (auto v : tg.vertices()) {
-        if (tg[v].type == "hrv") return nullptr;
         hasHumidity |= tg[v].calc_x;
         if (tg[v].calc_t && ++temperatures > kReducedUnknownLimit) return nullptr;
     }
@@ -27,8 +26,8 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
         if (vg[v].calc_p && temperatures + ++pressures > kReducedUnknownLimit) return nullptr;
     }
     if (!pressures) return nullptr;
-    if (!moist) return TrialMode::directName;
-    return hasHumidity ? TrialMode::hvacName : nullptr;
+    if (moist && !hasHumidity) return nullptr;
+    return moist || hrv::hasRecovery(thermal) ? TrialMode::hvacName : TrialMode::directName;
 }
 
 bool validMoistControlState(const VertexProperties& node, bool refresh, bool fixedFan) {
@@ -88,8 +87,6 @@ bool supportsWaterElimination(const SimulationConstants& c) {
 }
 
 bool eligibleMoistState(const ThermalNetwork& thermal, bool refreshDuctLimit, bool prescribedTransport) {
-    // TX recovery boundaries require their own verified coupled heat/water rows.
-    if (prescribedTransport && hrv::hasRecovery(thermal)) return false;
     const bool fixedFan = !refreshDuctLimit && fixedHumidityDuct(thermal);
     const auto& graph = thermal.getGraph();
     for (auto v : graph.vertices()) {
@@ -126,8 +123,7 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
     const char* mode = coupling_options::requestedMode();
     const bool water = constants.needsCoupledHumidity();
     if (mode && !(water && TrialMode(mode).automatic())) return mode;
-    if (water)
-        return !constants.pressureCalc && hrv::hasRecovery(thermal) ? nullptr : moistPtMode(constants);
+    if (water) return moistPtMode(constants);
     // Concentration is transported after the accepted thermal state.
     if (!constants.temperatureCalc ||
         constants.ventilationMoistDensity || constants.temperatureRelaxation != 1.0)
