@@ -1,80 +1,19 @@
 name: Trace pressure and heat convergence
 on:
   push:
-    branches: [validation/1022-residual-history]
+    branches: [validation/1022-standard-rejection]
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: 82b9abae20be7961f1bafd450d5c06b350a75657
-      - name: Build isolated production candidate
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = 82b9abae20be7961f1bafd450d5c06b350a75657
-          bash engine/scripts/install_solver_apt_deps.sh
-          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
-      - name: Build validation-only legacy-entry trap
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path('engine/solver/simulation_inner_coupling.cpp')
-          s=p.read_text()
-          s=s.replace("    if (trial) trial->record", '    lastFailure = solved ? "accepted" : (rejection ? rejection : "unclassified");\n    if (trial) trial->record')
-          s='static thread_local const char* lastFailure="none";\n'+s
-          token='        ScopedTimer timer(ctx.timings, "performCoupledCalculation", loopMeta);'
-          assert s.count(token)==1
-          trap=r'''        if (std::getenv("VTSIMNX_PROBE_SEQUENTIAL")) {
-              std::cerr << "SEQ_PROBE\t" << loopMeta
-                        << '\t' << (mode.name.empty() ? "-" : mode.name)
-                        << "\t" << (attempt ? lastFailure : "skipped") << "\t" << state.solveDuct << "\t" << (attempt ? "attempted" : "not_attempted")
-                        << "\t-\t" << state.refinePressure << '\t' << ctx.constants.pressureCalc
-                        << ctx.constants.temperatureCalc << ctx.constants.humidityCalc << "\t-\n";
-              if (std::string_view(std::getenv("VTSIMNX_PROBE_SEQUENTIAL")) == "strict") {
-                  std::cerr.flush();
-                  std::exit(86);
-              }
-          }
-          '''
-          p.write_text('#include <string_view>\n#include <cstdlib>\n#include <iostream>\n'+s.replace(token,trap+token))
-          core=Path('engine/solver/core/coupled_solver.cpp')
-          a=core.read_text()
-          marker='        result.massResidual = ev.mass;'
-          assert a.count(marker)==1
-          core.write_text(a.replace(marker,r'''        if(it>=4) {
-              Eigen::Index row=0;
-              ev.residual.cwiseAbs().maxCoeff(&row);
-              std::fprintf(stderr,"TRACE it=%d mass=%.10g heat=%.10g row=%ld np=%d R=%.10g\n",it,ev.mass,ev.heat,long(row),model.np,ev.residual[row]);
-          }
-          '''+marker))
-          PY
-          cmake --build engine/build-solver -j"$(nproc)" --target vtsimnx_solver
-          mkdir -p binaries/strict
-          cp engine/build/vtsimnx_solver binaries/strict/
-          sha256sum binaries/strict/vtsimnx_solver
-          git diff -- engine/solver/simulation_inner_coupling.cpp
-      - uses: actions/upload-artifact@v4
-        with:
-          name: strict-direct-probe
-          path: binaries/strict/vtsimnx_solver
-          if-no-files-found: error
-          retention-days: 3
   strict-direct:
-    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        group: [humidity-4, humidity-6, rh95, reheat-50, reheat-55, reheat-60]
+        group: [duct-4-enthalpy, duct-6-enthalpy, duct-4-sensible, duct-6-sensible]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -84,6 +23,8 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: 53065028348
           name: strict-direct-probe
           path: binaries/strict
       - uses: actions/download-artifact@v4
