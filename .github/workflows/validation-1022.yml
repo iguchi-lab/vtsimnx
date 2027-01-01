@@ -1,4 +1,4 @@
-name: Check thermal gate after pressure refinement
+name: Audit thermal gate after pressure refinement
 on:
   push:
     branches: [validation/1022-acceptance-flow]
