@@ -7,68 +7,13 @@ permissions:
   contents: read
   actions: read
 jobs:
-  build:
-    outputs:
-      solver: ${{ steps.artifact.outputs.artifact-id }}
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: 9e447de9e2cd8f06114285882c723338a9cb7be3
-      - run: |
-          bash engine/scripts/install_solver_apt_deps.sh
-          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
-          cmake --build engine/build-solver -j"$(nproc)" --target vtsimnx_solver
-      - uses: actions/upload-artifact@v4
-        id: artifact
-        with:
-          name: strict-direct-probe
-          path: engine/build/vtsimnx_solver
-          if-no-files-found: error
-          retention-days: 3
-      - run: cmake --build engine/build-solver -j"$(nproc)"
-      - run: ctest --test-dir engine/build-solver --output-on-failure --timeout 300
-  python:
-    needs: build
-    if: always() && !cancelled() && needs.build.outputs.solver != ''
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: 9e447de9e2cd8f06114285882c723338a9cb7be3
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/download-artifact@v4
-        with:
-          name: strict-direct-probe
-          path: engine/build
-      - run: |
-          chmod +x engine/build/vtsimnx_solver
-          python -m pip install ".[dev,engine]"
-      - run: python -m pytest vtsimnx/tests -q --tb=short
-      - if: always()
-        working-directory: engine
-        env:
-          PYTHONPATH: .:..
-        run: |
-          rc=0
-          python -m pytest tests_py -m "not perf" -n logical --dist worksteal -q --tb=short > /tmp/tests.log 2>&1 || rc=$?
-          tail -n 8 /tmp/tests.log | cut -c1-240
-          grep '^FAILED ' /tmp/tests.log | cut -d: -f1 | sort | uniq -c | sort -rn | head -80 || true
-          grep -E 'coupling_unavailable|Coupled trial rejected|No coupled solve|^E +AssertionError' /tmp/tests.log | cut -c1-170 | sort | uniq -c | sort -rn | head -25 || true
-          exit "$rc"
   strict-direct:
-    needs: build
-    if: always() && !cancelled() && needs.build.outputs.solver != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        group: [humidity-4, humidity-6, rh95, tx-0, tx-1]
+        group: [humidity-4, humidity-6, reheat-50, reheat-55, reheat-60, tokyo-4-sensible, tokyo-4-enthalpy, tokyo-6-sensible, tokyo-6-enthalpy, duct-4-sensible, duct-6-sensible, duct-4-enthalpy, duct-6-enthalpy, tx-0, tx-1]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -78,6 +23,8 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: 53094744575
           name: strict-direct-probe
           path: binaries/strict
       - uses: actions/download-artifact@v4
@@ -109,14 +56,8 @@ jobs:
           retention-days: 30
 
 
-  diagnostic:
-    needs: build
-    if: always() && !cancelled() && needs.build.outputs.solver != ''
+  humidity-regression:
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        scenario: [paired]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -128,101 +69,34 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53067540056
-          name: sequential-probe
-          path: /tmp/original
+          run-id: 53092657686
+          name: strict-direct-probe
+          path: /tmp/53092657686
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: 53094744575
           name: strict-direct-probe
-          path: /tmp/candidate
+          path: /tmp/53094744575
       - run: python -m pip install ".[dev,engine]"
       - working-directory: engine
         env:
           PYTHONPATH: .:..
-          SCENARIO: ${{ matrix.scenario }}
         run: |
           mkdir -p build
-          chmod +x /tmp/{original,candidate}/vtsimnx_solver
-          sha256sum /tmp/{original,candidate}/vtsimnx_solver
-          if [ "$SCENARIO" = paired ]; then
-            cat > build/vtsimnx_solver <<'SH'
-          #!/bin/sh
-          case "$VTSIMNX_BETA_COUPLING" in
-            0|moist_sequential|sequential_hvac) exec /tmp/original/vtsimnx_solver "$@" ;;
-            *) exec /tmp/candidate/vtsimnx_solver "$@" ;;
-          esac
-          SH
-          else
-            cp /tmp/"$SCENARIO"/vtsimnx_solver build/
-          fi
-          chmod +x build/vtsimnx_solver
-          rc=0
-          python -m pytest tests_py -m "not perf" -n logical --dist worksteal --tb=short -o addopts="" --junitxml=/tmp/res.xml > /tmp/pytest.log 2>&1 || rc=$?
-          tail -n 3 /tmp/pytest.log | cut -c1-240
-          grep '^FAILED ' /tmp/pytest.log | cut -d: -f1 | sort | uniq -c | sort -rn | sed -n '1,55p' || true
-          grep -E '^E +AssertionError|^E +assert ' /tmp/pytest.log | cut -c1-165 | sort | uniq -c | sort -rn | sed -n '1,30p' || true
-          grep '^FAILED .*complexity' /tmp/pytest.log | cut -c1-210 || true
+          for id in 53092657686 53094744575; do
+            cp /tmp/$id/vtsimnx_solver build/
+            chmod +x build/vtsimnx_solver
+            rc=0
+            python -m pytest tests_py/test_room_humidity_control.py -o addopts="" --tb=short --junitxml=/tmp/$id.xml > /tmp/$id.txt 2>&1 || rc=$?
+            tail -n 2 /tmp/$id.txt | cut -c1-180
+          done
           python - <<'PY'
-          import xml.etree.ElementTree as ET,collections,re
-          rows=collections.Counter()
-          for f in ET.parse('/tmp/res.xml').iter('testcase'):
-              err=f.find('failure')
-              if err is None: continue
-              m=re.search(r'Coupled trial rejected: (\w+)|No coupled solve|Final coupled state|[Cc]apacity constraint',err.text or '')
-              key=m.group(0) if m else 'other'
-              rows[f.get('classname').split('.')[-1],key]+=1
-          for k,n in rows.most_common(65): print('FAILMAP',n,*k)
+          import xml.etree.ElementTree as ET
+          def failures(run):
+              return {t.get('name'): t.find('failure').text for t in ET.parse(f'/tmp/{run}.xml').iter('testcase') if t.find('failure') is not None}
+          a,b=map(failures,[53092657686,53094744575])
+          print('recovered',a.keys()-b.keys())
+          for k in b.keys()-a.keys(): print('regression',k,b[k][:1200])
+          assert not b
           PY
-          exit "$rc"
-
-  compare:
-    needs: build
-    if: always() && !cancelled() && needs.build.outputs.solver != ''
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 53079731121
-          pattern: input-*
-          merge-multiple: true
-          path: fixtures
-      - uses: actions/download-artifact@v4
-        with:
-          name: strict-direct-probe
-          path: bin
-      - env:
-          PYTHONPATH: .:engine
-          OPENBLAS_NUM_THREADS: '1'
-          OMP_NUM_THREADS: '1'
-          MKL_NUM_THREADS: '1'
-        run: |
-          python -m pip install ".[dev,engine]"
-          chmod +x bin/vtsimnx_solver
-          python - <<'PY'
-          import importlib,pathlib,json,hashlib,concurrent.futures
-          s=importlib.import_module('validation.1022_strict_direct')
-          files=sorted(pathlib.Path('fixtures').glob('*.fixture'))
-          print('inputs',files,flush=True)
-          if len(files)>1:
-              a,z=[f.read_bytes() for f in files[:2]]
-              i=next(i for i,(x,y) in enumerate(zip(a,z)) if x!=y)
-              for v in (a,z): print('difference',v[i-70:i+130].decode(errors='replace'),flush=True)
-          def run(f):
-              data=f.read_bytes()
-              assert hashlib.sha256(data).hexdigest()==f.stem
-              d=pathlib.Path(f.stem)
-              d.mkdir()
-              r=s.p.run(pathlib.Path('bin/vtsimnx_solver').resolve(),data,json.loads(data),'synthetic','strict','synthetic-duct-0-1-50',d)
-              print(f.stem,r.get('status'),r.get('error'),r.get('audit'),flush=True)
-              return r['status']=='ok' and r['audit']['passed'] and r['metrics']['hvac_final']['final_sequential']==0
-          with concurrent.futures.ProcessPoolExecutor(2) as pool:
-              assert all(list(pool.map(run,files))) and len(files)>=2
-          PY
-
