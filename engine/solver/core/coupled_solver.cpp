@@ -1002,9 +1002,17 @@ bool seedPressure(const CoupledSystem& model, Vec& y, const std::vector<double>&
 
 bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result, int& iteration, int budget) {
     const Vec d=newton::direction(ev.jac,ev.residual);
+    // A smooth scaled merit accounts for all balances during line search.
+    // Acceptance still checks the largest defect in each physical block.
+    const auto merit=[&](const Evaluation& e) {
+        if (!std::isfinite(e.norm())) return e.norm();
+        return std::hypot(e.residual.head(model.np).norm()/massTol,
+                          e.residual.tail(e.residual.size()-model.np).norm()/heatTol);
+    };
+    const double initial=merit(ev);
     if (d.size() && tryDirection(model,y,ev,d,
-        [&](const Vec& trial) { return model.evaluate(trial,result,ev.norm()); },
-        [&](const Evaluation& trial,double scale) { return newton::sufficientDecrease(ev.norm(),trial.norm(),scale); })) return true;
+        [&](const Vec& trial) { return model.evaluate(trial,result,initial); },
+        [&](const Evaluation& trial,double scale) { return newton::sufficientDecrease(initial,merit(trial),scale); })) return true;
 
     if (!model.np || ev.mass<=massTol) return false;
     // Recover pressure at fixed T,X on a singular or non-descent step,
