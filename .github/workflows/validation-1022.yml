@@ -21,7 +21,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           p=Path("engine/solver/core/coupled_solver.cpp")
-          s=p.read_text().replace('return reject("newton_step");',r'''{
+          s=p.read_text().replace('if (ductTrial.tryLimit(ev)) continue;\n            return reject("newton_step");',r'''if (ductTrial.tryLimit(ev)) continue; {
               Eigen::Index row;
               ev.residual.cwiseAbs().maxCoeff(&row);
               auto d=newton::direction(ev.jac,ev.residual);
