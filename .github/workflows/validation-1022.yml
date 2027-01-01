@@ -1,7 +1,7 @@
-name: Trace pressure and heat convergence
+name: Verify pressure recovery
 on:
   push:
-    branches: [validation/1022-residual-history]
+    branches: [validation/1022-pressure-stagnation]
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,11 +14,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 82b9abae20be7961f1bafd450d5c06b350a75657
+          ref: 5d495f14496c372722ae6ecedd627fbf68b26a4b
       - name: Build isolated production candidate
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 82b9abae20be7961f1bafd450d5c06b350a75657
+          test "$(git rev-parse HEAD)" = 5d495f14496c372722ae6ecedd627fbf68b26a4b
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
       - name: Build validation-only legacy-entry trap
@@ -49,14 +49,15 @@ jobs:
           a=core.read_text()
           marker='        result.massResidual = ev.mass;'
           assert a.count(marker)==1
-          core.write_text(a.replace(marker,r'''        if(it>=4) {
+          core.write_text(a.replace(marker,r'''        if(it>=8) {
               Eigen::Index row=0;
               ev.residual.cwiseAbs().maxCoeff(&row);
               std::fprintf(stderr,"TRACE it=%d mass=%.10g heat=%.10g row=%ld np=%d R=%.10g\n",it,ev.mass,ev.heat,long(row),model.np,ev.residual[row]);
           }
           '''+marker))
           PY
-          cmake --build engine/build-solver -j"$(nproc)" --target vtsimnx_solver
+          cmake --build engine/build-solver -j"$(nproc)"
+          ctest --test-dir engine/build-solver --output-on-failure
           mkdir -p binaries/strict
           cp engine/build/vtsimnx_solver binaries/strict/
           sha256sum binaries/strict/vtsimnx_solver
@@ -74,7 +75,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [humidity-4, humidity-6, rh95, reheat-50, reheat-55, reheat-60]
+        group: [humidity-4, humidity-6, rh95]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -104,7 +105,7 @@ jobs:
           python -m pip install ".[dev,engine]"
           chmod +x binaries/strict/vtsimnx_solver
           mkdir -p reports
-          printf "%s\n" "Production candidate: 82b9abae20be7961f1bafd450d5c06b350a75657; validation-only entry trap" > reports/candidate-sha.txt
+          printf "%s\n" "Production candidate: 5d495f14496c372722ae6ecedd627fbf68b26a4b; validation-only entry trap" > reports/candidate-sha.txt
           python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --group "$GROUP" --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
