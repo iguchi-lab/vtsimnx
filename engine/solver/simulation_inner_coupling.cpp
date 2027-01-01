@@ -216,10 +216,7 @@ std::optional<TemperatureChange> evaluateFanTrial(
     // A successful joint trial already solved the bounded speed row.
     if (hvacSolved && state.solveDuct && !state.history.reuseTransportState) return trial;
     const auto retry = adjustFan(ctx, state, policy, trial, hvacSolved, logEnabled);
-    if (retry == FanRetry::None) {
-        state.airflowSettled();
-        return trial;
-    }
+    if (retry == FanRetry::None) return trial;
     if (ctx.metrics && ctx.metrics->airconProfile) {
         auto& profile = *ctx.metrics->airconProfile;
         if (retry == FanRetry::Correction) ++profile.heatSpeedTrials;
@@ -230,7 +227,7 @@ std::optional<TemperatureChange> evaluateFanTrial(
     detail::restoreTemperaturesByVertex(ctx.thermal.getGraph(), snap.temperature);
     ctx.ventilation.syncTemperaturesFromThermalNetwork(ctx.thermal, /*calculatedOnly=*/true);
     detail::invalidateAirconRequiredHeat(ctx.thermal.getGraph());
-    state.resetForAirflowRetry(hvacSolved);
+    state.resetForAirflowRetry();
     if (state.coupledIter >= detail::effectiveMaxCouplingIterations(ctx.constants)) {
         throw Error(ErrorCode::CouplingMaxIterations,
                     "Maximum iteration count reached while updating aircon airflow");
@@ -430,7 +427,10 @@ bool tryCoupledPrediction(InnerCouplingContext& ctx, detail::InnerCouplingState&
         solved = tryNewton();
     }
     if (trial) trial->record(solved, rejection);
-    return solved;
+    if (!solved)
+        throw Error(ErrorCode::CouplingMaxIterations,
+                    std::string("Coupled trial rejected: ") + (rejection ? rejection : "unknown"));
+    return true;
 }
 
 bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
@@ -442,7 +442,7 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
     // humidity/latent iteration and outer controls. Snapshot before solving.
     bool controlOnly = false;
     const bool hvacSolved = attempt && tryCoupledPrediction(ctx, state, mode, heatSources, controlOnly);
-    if (state.history.reuseTransportState) {
+    if (!state.needsTransportSolve()) {
         // Humidity still evolves. Refresh HRV return/supply humidity before
         // rebuilding the moisture terms; pressure and dry heat are unchanged.
         hrv::updateSupplyBoundaries(ctx.thermal,ctx.ventilation,false,ctx.logs,
@@ -451,11 +451,13 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
         step = CoupledStepData{};
         step.controlOnly = controlOnly;
     } else {
+        if (needsInnerCoupledIteration(ctx.constants))
+            throw Error(ErrorCode::CouplingMaxIterations, "No coupled solve for this configuration");
         ScopedTimer timer(ctx.timings, "performCoupledCalculation", loopMeta);
         step = performCoupledStepCalculation(ctx.ventilation, ctx.thermal, ctx.constants,
                                              ctx.logs, ctx.timings, loopMeta, metrics, state.refinePressure);
     }
-    if (metrics && !state.history.reuseTransportState) metrics->lastCoupled = hvacSolved;
+    if (metrics && state.needsTransportSolve()) metrics->lastCoupled = hvacSolved;
     observer.finish(ctx.ventilation.getGraph(), state.refinePressure, state.coupledIter);
     return hvacSolved;
 }
@@ -556,7 +558,7 @@ bool finishCouplingTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& 
         }
         // A room-level humidity tolerance can still leave a large
         // capacity error at the inlet. Refresh before testing the coil.
-        if (ctx.refreshDuctLimit && state.newton != detail::InnerCouplingState::NewtonTrial::Idle && humidityActive &&
+        if (ctx.refreshDuctLimit && humidityActive &&
             rawHumidityChange > kHumidityReuseTolerance && coupledIter < detail::effectiveMaxCouplingIterations(ctx.constants))
             return false;
         logInnerCouplingConverged(ctx.logs, logEnabled, coupledIter);
@@ -617,22 +619,11 @@ bool validPrescribedHumidity(const ThermalNetwork& thermal) {
 
 // Reopen the selected solver on a changed boundary; the controller retains
 // ownership of capacity and fan commands.
-coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx, std::size_t outerIteration) {
-    const auto boundary = ctx.changedBoundary;
+coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx) {
     ctx.changedBoundary = {};
     const coupled_solver::TrialMode mode(coupled_solver::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
     if (!ctx.constants.pressureCalc)
         return mode.coupled() && !validPrescribedHumidity(ctx.thermal) ? coupled_solver::TrialMode{} : mode;
-    if (coupled_solver::fixedHumidityDuct(ctx.thermal)) return mode;
-    // A changed physical boundary reopens the same coupled problem. The
-    // common eligibility and final acceptance checks still own feasibility.
-    const bool initial = outerIteration == 0 || ctx.refreshDuctLimit;
-    if (!initial && boundary.empty()) return coupled_solver::TrialMode{};
-    // The existing dry pressure/temperature capacity constraint owns this
-    // boundary. Reopen the Newton trial only after it can own the same bound.
-    if (!initial && boundary == "capacity" && !mode.moist()) return coupled_solver::TrialMode{};
-    if (!initial && mode.moist() && ctx.constants.logVerbosity > 0)
-        ctx.logs << "[beta-coupling] retry moist " << boundary << '\n';
     return mode;
 }
 
@@ -646,23 +637,17 @@ bool hasActiveDuct(const ThermalNetwork& thermal) {
 
 void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                            coupled_solver::TrialMode mode) {
-    using Trial = detail::InnerCouplingState::NewtonTrial;
-    const bool enabled = mode.useNewton(ctx.automatic && ctx.automatic->enabled());
-    state.newton = enabled ? Trial::Ready : Trial::Idle;
     // The humidistat's candidate already prescribes a fan command.
     const bool fixedHumidityFan = mode.coupled() && coupled_solver::fixedHumidityDuct(ctx.thermal);
-    if (enabled && hasActiveDuct(ctx.thermal) && !fixedHumidityFan) {
+    if (mode.coupled() && hasActiveDuct(ctx.thermal) && !fixedHumidityFan) {
         // Respect an active fixed-speed boundary search. Otherwise the
         // same bounded fan-load row can participate in both PT and PTX.
         if (aircon::DuctOptions{}.useNewton) {
             const bool speedOwned = ctx.holdFanSpeed || (ctx.fanSearch && ctx.fanSearch->ownsSpeed());
             state.solveDuct = !speedOwned && (!mode.moist() || ctx.constants.moistEnthalpyEnabled);
-        } else if (!mode.moist()) {
-            state.newton = Trial::WaitingForAirflow;
         }
     }
 
-    // Fixed-fan and sequential trials retain the common outer controller.
     if (!state.solveDuct) ctx.refreshDuctLimit = false;
 }
 
@@ -696,7 +681,6 @@ struct MoistureCoupling {
         // An active duct limit depends on return humidity in both modes.
         if (ctx.refreshDuctLimit && (humidityChanged || !history.reuseTransportState)) {
             history.reuseTransportState = false;
-            state.newton = detail::InnerCouplingState::NewtonTrial::Ready;
         }
     }
 };
@@ -811,7 +795,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
     // Only a supply humidity update can reopen our own active cooling
     // constraint. Never override a controller bracket or a rejected state.
-    const auto mode = selectInnerTrialMode(ctx, outerIteration);
+    const auto mode = selectInnerTrialMode(ctx);
     initializeNewtonTrial(ctx, state, mode);
 
     while (true) {
@@ -819,10 +803,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         ++totalIterations;
         if (metrics) ++metrics->coupledIterations;
 
-        // The first outer pass or an actual fixed-rate phase retry may
-        // take the shortcut. A failed final state check still restarts
-        // with the ordinary coupled solver.
-        const bool hvacTrial = state.takeNewtonTrial();
+        const bool hvacTrial = mode.coupled() && state.needsTransportSolve();
         if (coupledIter == 1 && !mode.name.empty() && !mode.coupled() &&
             coupled_solver::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode)) {
             step = CoupledStepData{};
@@ -889,7 +870,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                                 rawHumidityChange, minCouplingIters, logEnabled)) break;
         const bool exactRepeat = coupledIter < minCouplingIters && delta.firstPassExact &&
                                  hrvSettled && !ctx.refreshDuctLimit;
-        state.scheduleNextTrial(hvacSolved, exactRepeat);
+        if (hvacSolved && exactRepeat && !state.refinePressure) state.history.reuseTransportState = true;
     }
 }
 

@@ -75,48 +75,28 @@ void testAirflowRetryState() {
     state.coupledIter = 7;
     state.heatSpeed.passes = 3;
     state.refinePressure = true;
-    using Trial = simulation::detail::InnerCouplingState::NewtonTrial;
-    state.newton = Trial::WaitingForAirflow;
     state.passTemperatureAlpha = 0.25;
     state.snap.temperature = {19.5};
     auto& h = state.history;
     h.prevRawTemperatureChange = 0.125;
     h.oscillation.reversals = h.largeOscillation.reversals = 3;
     h.humidityPending = h.dampMoistureCycle = h.reuseTransportState = true;
-    state.resetForAirflowRetry(false);
+    state.resetForAirflowRetry();
     expectTrue(std::isinf(h.prevRawTemperatureChange) && !h.oscillation.reversals &&
                !h.largeOscillation.reversals && !h.humidityPending && !h.dampMoistureCycle &&
                !h.reuseTransportState, "airflow retry clears obsolete convergence history");
     expectTrue(state.coupledIter == 7 && state.heatSpeed.passes == 3 &&
-               state.refinePressure && state.newton == Trial::WaitingForAirflow &&
+               state.refinePressure &&
                state.passTemperatureAlpha == 0.25 && state.snap.temperature.at(0) == 19.5,
                "airflow retry preserves budget, snapshot, search and refinement");
-    expectTrue(!state.takeNewtonTrial(), "Newton waits for settled airflow");
-    state.airflowSettled();
-    expectTrue(state.takeNewtonTrial() && !state.takeNewtonTrial(), "consume Newton trial once");
-    state.airflowSettled();
-    expectTrue(!state.takeNewtonTrial(), "settling airflow cannot start an idle trial");
-    state.resetForAirflowRetry(true);
-    expectTrue(!state.takeNewtonTrial(), "pressure refinement retains sequential recovery");
+    expectTrue(state.needsTransportSolve(), "new airflow requires fresh transport");
+    h.reuseTransportState = true;
+    expectTrue(state.needsTransportSolve(), "pressure refinement overrides reuse");
     state.refinePressure = false;
-    state.resetForAirflowRetry(false);
-    expectTrue(!state.takeNewtonTrial(), "failed fixed fan remains sequential");
-    state.resetForAirflowRetry(true);
-    expectTrue(state.takeNewtonTrial() && !state.takeNewtonTrial() && !state.solveDuct &&
-               state.coupledIter == 7, "new fan boundary retries fixed fan once within budget");
-
-    state.scheduleNextTrial(true, true);
-    expectTrue(h.reuseTransportState && !state.takeNewtonTrial(), "exact mandatory PTX repeat");
-    state.scheduleNextTrial(true, false);
-    expectTrue(!state.takeNewtonTrial(), "automatic respects reusable transport");
-    h.reuseTransportState = false;
-    state.scheduleNextTrial(true, false);
-    expectTrue(state.takeNewtonTrial(), "automatic retries changed transport");
-    state.scheduleNextTrial(false, false);
-    expectTrue(!state.takeNewtonTrial(), "rejected PTX stays sequential");
-    state.refinePressure = true;
-    state.scheduleNextTrial(true, true);
-    expectTrue(!state.takeNewtonTrial() && !h.reuseTransportState, "refinement requires fresh transport");
+    expectTrue(!state.needsTransportSolve(), "unchanged transport can be reused");
+    state.resetForAirflowRetry();
+    expectTrue(state.needsTransportSolve() && state.coupledIter == 7,
+               "new fan boundary invalidates transport without resetting the iteration budget");
 }
 
 void expectNear(double actual, double expected, double tol, const std::string& msg) {

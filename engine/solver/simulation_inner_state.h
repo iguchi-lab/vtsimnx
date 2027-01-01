@@ -45,34 +45,12 @@ struct InnerCouplingState {
     aircon::airflow::HeatSpeedTrial heatSpeed;
     bool refinePressure = false;
     double passTemperatureAlpha = 1.0;
-    enum class NewtonTrial { Idle, WaitingForAirflow, Ready };
-    NewtonTrial newton = NewtonTrial::Idle;
-
-    bool takeNewtonTrial() {
-        if (newton != NewtonTrial::Ready) return false;
-        newton = NewtonTrial::Idle;
-        return true;
-    }
-    void airflowSettled() {
-        if (newton == NewtonTrial::WaitingForAirflow) newton = NewtonTrial::Ready;
-    }
     bool solveDuct = false;
 
-    // A new boundary can reuse the selected solver, never its old solution.
-    // Keep sequential recovery after rejection or pressure refinement.
-    bool canRetryNewton(bool solved) const { return solved && !refinePressure; }
+    // Reuse only a verified transport state at the same boundary.
+    bool needsTransportSolve() const { return refinePressure || !history.reuseTransportState; }
 
-    // Reuse a verified exact trial, independently of the mode name.
-    void scheduleNextTrial(bool solved, bool exactRepeat) {
-        if (!canRetryNewton(solved)) return;
-        if (exactRepeat) history.reuseTransportState = true;
-        else if (!history.reuseTransportState) newton = NewtonTrial::Ready;
-    }
-
-    void resetForAirflowRetry(bool solved) {
-        history = {};
-        if (canRetryNewton(solved)) newton = NewtonTrial::Ready;
-    }
+    void resetForAirflowRetry() { history = {}; }
 };
 
 } // namespace simulation::detail
