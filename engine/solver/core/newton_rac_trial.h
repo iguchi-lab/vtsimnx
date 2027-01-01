@@ -48,7 +48,10 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
         return true;
     }
     const auto limit = aircon::capacity::resolveMaxHeatCapacity(ac,mode);
-    if (!limit || !std::isfinite(*limit) || *limit<=0.) return reject("rac_missing_limit");
+    // The explicitly model-less ideal unit has no catalogue rating.
+    // All rated models must still supply a finite positive limit.
+    if ((!limit && ac.model!="IDEAL") || (limit && (!std::isfinite(*limit) || *limit<=0.)))
+        return reject("rac_missing_limit");
     if (humidity && (!std::isfinite(xIn) || xIn<0.)) return reject("rac_invalid_humidity");
     // Only the enthalpy trial has already checked the same coil and reheat constraints.
     if (humidity && !heating && !checkedSupplyX) {
@@ -63,7 +66,7 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
     // reference density, including the pressure model's density correction.
     const double watts = thermal_moist_air::signedProcessedHeatW(inlet,xIn,outlet,xOut,flow,humidity);
     if (!std::isfinite(watts)) return reject("rac_invalid_bound");
-    if (aircon::capacity::runningState(heating ? watts : -watts, *limit) ==
+    if (limit && aircon::capacity::runningState(heating ? watts : -watts, *limit) ==
         AirconControlState::CapacityLimited) {
         // Humidity-priority direct equipment has no dedicated temperature-
         // priority coil constraint. Its existing outer controller owns the

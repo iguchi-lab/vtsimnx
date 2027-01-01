@@ -1314,7 +1314,7 @@ void directHeatingBound(SimulationConstants c, bool wet, bool guard, const std::
 // Water reduction must not turn sensible transport into enthalpy transport.
 // Its full thermal postprocess has no dry-row edge cache.
 void directCoolingWater(SimulationConstants c, const std::string& latent="rh95",
-                        double rating=8., double surfaceFloor=5.) {
+                        double rating=8., double surfaceFloor=5., const std::string& model="RAC") {
     c.humidityCalc = c.moistureCouplingEnabled = true;
     c.moistEnthalpyEnabled = latent!="rh95";
     c.ventilationMoistDensity = c.ventilationMassBalance = false;
@@ -1325,14 +1325,15 @@ void directCoolingWater(SimulationConstants c, const std::string& latent="rh95",
     room.key="R"; room.type="normal"; room.calc_p=room.calc_t=room.calc_x=true;
     room.current_t=27.; room.current_x=.012; room.v=40.;
     ac.key="AC"; ac.type="aircon"; ac.calc_t=ac.calc_x=true;
-    ac.current_t=22.; ac.current_x=.010; ac.on=true; ac.model="RAC";
+    ac.current_t=22.; ac.current_x=.010; ac.on=true; ac.model=model;
     ac.in_node=ac.set_node="R"; ac.outside_node="OA";
     ac.current_mode=AirconRequestedMode::Cooling;
     ac.current_pre_temp=ac.current_requested_pre_temp=27.;
     ac.aircon_control_state=AirconControlState::SetpointControlled;
     ac.ac_spec=nlohmann::json::parse(R"({"Q":{"heating":{"max":8.0},"cooling":{"max":8.0}},"latent_method":"rh95"})");
     ac.ac_spec["latent_method"]=latent;
-    ac.ac_spec["Q"]["cooling"]["max"]=rating;
+    if (model=="IDEAL") ac.ac_spec.erase("Q");
+    else ac.ac_spec["Q"]["cooling"]["max"]=rating;
     ac.ac_spec["bf"]=.2; ac.ac_spec["Af"]=.133; ac.ac_spec["Ao"]=4.84;
     ac.min_coil_temperature=surfaceFloor;
     ac.initializeAirconSpec();
@@ -1542,6 +1543,8 @@ int main() {
             prescribedTemperaturePX(c,false);
             prescribedTemperaturePX(c,true);
             directCoolingWater(c);
+            directCoolingWater(c,"rh95",8.,5.,"DUCT_CENTRAL");
+            directCoolingWater(c,"rh95",8.,5.,"IDEAL");
             for (bool wet : {false,true})
                 for (bool guard : {false,true})
                     for (const std::string model : {"RAC","CRIEPI"})

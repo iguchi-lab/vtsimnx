@@ -178,7 +178,9 @@ struct CoupledSystem {
         const auto rating=aircon::capacity::resolveMaxHeatCapacity(ac,mode);
         const bool reheat=cooling && aircon::humidity_control::simultaneous(ac) &&
             aircon::airflow::isDuctCentralModel(ac);
-        if ((!aircon::capacity::directRoomTemperatureControl(ac) && !reheat) ||
+        const bool fixedRoom = !ac.calc_p && ac.in_node==ac.set_node &&
+            ac.control_mode==AirconControlMode::TemperaturePriority;
+        if ((!fixedRoom && !reheat) ||
             !rating || !(*rating>.01) || !std::isfinite(ac.current_requested_pre_temp) ||
             (ac.aircon_control_state!=AirconControlState::CapacityLimited &&
              ac.current_pre_temp!=ac.current_requested_pre_temp)) return;
@@ -604,7 +606,7 @@ struct CoupledSystem {
 
     int airconInlet(int i, int room) const {
         const auto& ac=tg[vertexAtRow[i]];
-        if (!aircon::airflow::isDuctCentralModel(ac)) return room;
+        if (ac.in_node==ac.set_node) return room;
         for (int j=0;j<nt;++j)
             if (tg[vertexAtRow[j]].key==ac.in_node && tg[vertexAtRow[j]].calc_x) return j;
         return -1;
@@ -1255,7 +1257,7 @@ struct TrialCandidate {
         const auto& ac = model.tg[model.vertexAtRow[i]];
         const int inlet=model.airconInlet(i,room);
         const bool duct = aircon::airflow::isDuctCentralModel(ac);
-        if (inlet<0 || (duct && !flow.oneWay()))
+        if (inlet<0 || !flow.oneWay())
             return reject("duct_transport");
         const double xi = ev.humidityAt(model.tg,model.vertexAtRow[inlet]);
         const double xo = ev.humidityAt(model.tg,model.vertexAtRow[i]);
@@ -1266,7 +1268,7 @@ struct TrialCandidate {
                                       [i](const auto& r){return r.outlet==i;});
             if (it==model.reducedCooling.end()) return reject("cooling_water_row");
             const auto& loads=ev.reducedCoolingLoads[it-model.reducedCooling.begin()];
-            if (model.moist.enabled) checkedSupplyX=loads.supplyX;
+            checkedSupplyX=loads.supplyX;
             if (std::abs(xo-loads.supplyX)>aircon::tol::kSupplyX ||
                 !aircon::latent::unsaturatedBeforeAndAfterSerialization(model.x[i],xo))
                 return reject("cooling_water");
@@ -1589,7 +1591,7 @@ static bool coolingNeedsWater(const TrialInputs& inputs) {
     return std::any_of(units.begin(),units.end(),[&](auto v) {
         const auto& ac=graph[v];
         return ac.on && ac.current_mode==AirconRequestedMode::Cooling &&
-            (aircon::capacity::directRoomUnit(ac) ||
+            (!ac.calc_p ||
              (aircon::airflow::isDuctCentralModel(ac) && aircon::humidity_control::simultaneous(ac)));
     });
 }
