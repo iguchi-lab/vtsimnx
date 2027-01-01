@@ -47,6 +47,10 @@ void testReducedNewton() {
     check(recovery.size()==2 && recovery[0]==-1. && recovery[1]==0. &&
           (singular*recovery+residual).norm()<residual.norm(),
           "rank deficient candidate direction reduces but does not solve residual");
+    const auto damped=newton::recoveryDirection(singular,residual,true);
+    check(damped.size()==2 && damped[0]>-1. && damped[0]<0. && damped[1]==0. &&
+          (singular*damped+residual).norm()<residual.norm(),
+          "damping bounds the trial and leaves the null direction unchanged");
     Eigen::MatrixXd scaled=Eigen::MatrixXd::Zero(2,2);
     scaled(0,0)=1e-18; scaled(1,1)=1e18;
     residual<<1e-18,1e18;

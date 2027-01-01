@@ -1014,53 +1014,26 @@ bool tryCoupledStep(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& 
         [&](const Evaluation& trial,double scale) { return newton::sufficientDecrease(ev.norm(),trial.norm(),scale); });
 }
 
-// When a Newton segment crosses zero coil lift, the opposite branch
-// can have a different residual and tangent. Linearize there once, but
-// accept only a decrease of the original, fully assembled residual.
-bool crossCoilBoundary(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result,
-                       const Vec& d, int& iteration, int budget) {
-    if (!d.size() || model.reducedCooling.empty() || iteration+1>=budget) return false;
-    const Vec probe=y+d;
-    if (!valid(probe,model.nt,model.duct.has_value())) return false;
-    const auto crosses = [&](const auto& coil) {
-        const int in=model.np+coil.inlet, out=model.np+coil.outlet;
-        return (y[in]>y[out]) != (probe[in]>probe[out]);
-    };
-    if (!std::any_of(model.reducedCooling.begin(),model.reducedCooling.end(),crosses)) return false;
-    ++iteration;
-    const auto other=model.evaluate(probe,result);
-    if (!std::isfinite(other.norm())) return false;
-    const Vec correction=newton::direction(other.jac,other.residual);
-    if (!correction.size()) return false;
-    if (tryCoupledStep(model,y,ev,result,d+correction)) return true;
-    // Let AUTO reconsider its active set only after both tangents fail.
-    if (!model.duct) result.rejection="coil_lift_crossing";
-    return false;
-}
-
 bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result, int& iteration, int budget) {
     const Vec d=newton::direction(ev.jac,ev.residual);
     if (tryCoupledStep(model,y,ev,result,d)) return true;
 
-    if (!model.np || ev.mass<=massTol) return crossCoilBoundary(model,y,ev,result,d,iteration,budget);
-    // Recover pressure at fixed T,X on a singular or non-descent step,
-    // charging both the failed search and the pressure solves to the budget.
-    int used=d.size()?1:0;
-    const bool initialized=seedPressure(model,y,ev.humidity,result,used,budget-iteration);
-    iteration+=std::max(0,used-1);
-    if (initialized) {
-        ev=model.evaluate(y,result);
-        return true;
+    // Keep pressure recovery within the same iteration budget. When
+    // pressure is already settled, regularize the full coupled direction
+    // instead of repeating the same non-descent Newton segment.
+    if (model.np && ev.mass>massTol) {
+        int used=d.size()?1:0;
+        const bool initialized=seedPressure(model,y,ev.humidity,result,used,budget-iteration);
+        iteration+=std::max(0,used-1);
+        if (initialized) {
+            ev=model.evaluate(y,result);
+            return true;
+        }
     }
-    // Only a singular fixed-command wet trial may use a least-squares
-    // direction after ordinary pressure recovery. Variable-fan capacity
-    // switching and final full-rank verification retain the original policy.
-    if (d.size() || !model.water || model.duct || iteration+1>=budget) return false;
+    if (!model.water || model.duct || iteration+1>=budget) return false;
     ++iteration;
-    const Vec recovery=newton::recoveryDirection(ev.jac,ev.residual);
-    return recovery.size() && tryDirection(model,y,ev,recovery,
-        [&](const Vec& trial) { return model.evaluate(trial,result,ev.norm()); },
-        [&](const Evaluation& trial,double) { return trial.norm()<ev.norm(); });
+    const auto step=newton::recoveryDirection(ev.jac,ev.residual,d.size()!=0);
+    return tryCoupledStep(model,y,ev,result,step);
 }
 
 // A duct trial can switch between a prescribed room temperature and a
@@ -1572,7 +1545,7 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
             // temperature. A bounded trial must still prove unmet demand.
             ductTrial.failedSetpoint = true;
             if (ductTrial.tryLimit(ev)) continue;
-            return reject(result.rejection ? result.rejection : "newton_step");
+            return reject("newton_step");
         }
     }
     return reject("iteration_limit");

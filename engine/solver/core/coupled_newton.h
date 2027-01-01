@@ -26,7 +26,8 @@ inline Eigen::VectorXd direction(const Eigen::MatrixXd& jac, const Eigen::Vector
 // deficient. Equilibrate rows and columns, then form a recoverable
 // least-squares direction. This does NOT establish a solution: the
 // unscaled residual line search and final full-rank gate still apply.
-inline Eigen::VectorXd recoveryDirection(const Eigen::MatrixXd& jac, const Eigen::VectorXd& residual) {
+inline Eigen::VectorXd recoveryDirection(const Eigen::MatrixXd& jac, const Eigen::VectorXd& residual,
+                                         bool damp = false) {
     if (!jac.rows() || !jac.cols() || !jac.allFinite() || !residual.allFinite()) return {};
     Eigen::MatrixXd a=jac;
     Eigen::VectorXd rhs=-residual;
@@ -40,6 +41,15 @@ inline Eigen::VectorXd recoveryDirection(const Eigen::MatrixXd& jac, const Eigen
         if (scale>0.) { columns[j]=scale; a.col(j)/=scale; }
     }
     if (!rhs.allFinite()) return {};
+    // In equilibrated coordinates minimize ||A d + r||² + 1e-4 ||d||²
+    // with augmented QR, avoiding the squared conditioning of AᵀA.
+    if (damp) {
+        const auto rows=a.rows(), cols=a.cols();
+        a.conservativeResize(rows+cols,cols);
+        a.bottomRows(cols)=0.01*Eigen::MatrixXd::Identity(cols,cols);
+        rhs.conservativeResize(rows+cols);
+        rhs.tail(cols).setZero();
+    }
     const Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd> qr(a);
     if (!qr.rank()) return {};
     Eigen::VectorXd step=qr.solve(rhs).cwiseQuotient(columns);

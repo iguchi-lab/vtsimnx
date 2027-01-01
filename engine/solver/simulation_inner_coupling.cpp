@@ -343,12 +343,9 @@ void solveTransport(InnerCouplingContext& ctx, detail::InnerCouplingState& state
         solved = tryNewton();
     }
     if (trial) trial->record(solved, rejection);
-    if (solved) return;
-    const Error failure(ErrorCode::CouplingMaxIterations,
-                        std::string("Coupled trial rejected: ") + (rejection ? rejection : "unknown"));
-    if (rejection && std::string_view(rejection) == "coil_lift_crossing")
-        throw ReverseLoadLimit(failure);
-    throw failure;
+    if (!solved)
+        throw Error(ErrorCode::CouplingMaxIterations,
+                    std::string("Coupled trial rejected: ") + (rejection ? rejection : "unknown"));
 }
 
 bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
