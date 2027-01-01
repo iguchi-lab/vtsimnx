@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 8564a18cf582235d179c7451e10a065c7cbacf5e
+          ref: ef1462f5e5a933a4240bfb7bfc3c0feaf624aa17
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           python - <<'PY'
@@ -26,6 +26,12 @@ jobs:
               ev.residual.cwiseAbs().maxCoeff(&row);
               auto d=newton::direction(ev.jac,ev.residual);
               std::fprintf(stderr,"DIAG step it=%d np=%d nt=%d row=%d m=%.12g h=%.12g d=%ld\n",it,model.np,model.nt,int(row),ev.mass,ev.heat,long(d.size()));
+              if (d.size()) for (int idx : model.outlets) {
+                  int room=model.full.colIndices[idx].front();
+                  int inlet=model.airconInlet(idx,room);
+                  if(inlet<0) continue;
+                  std::fprintf(stderr,"DIAG ac row=%d in=%d Ti=%.14g To=%.14g dTi=%.14g dTo=%.14g xi=%.14g xo=%.14g\n",idx,inlet,y[model.np+inlet],y[model.np+idx],d[model.np+inlet],d[model.np+idx],ev.humidityAt(model.tg,model.vertexAtRow[inlet]),ev.humidityAt(model.tg,model.vertexAtRow[idx]));
+              }
               if (d.size()) for(double a : {1.,.5,.01,.00001}){
                   Vec z=y+a*d;
                   if(!valid(z,model.nt,inputs.solveDuct))continue;
@@ -33,11 +39,10 @@ jobs:
                   std::fprintf(stderr,"DIAG probe a=%g m=%.12g h=%.12g why=%s\n",a,t.mass,t.heat,t.assemblyFailure?t.assemblyFailure:"ok");
               }
               return reject("newton_step");
-          }''').replace('return reject("cooling_coil_bound");',r'''{
-              std::fprintf(stderr,"DIAG coil Tin=%.14g Tout=%.14g tc=%.14g min=%.14g rh=%.14g limited=%d duct=%d control=%d\n",model.x[inlet],model.x[i],loads.coilTemp,ac.min_coil_temperature,loads.reheatCapacity,int(loads.humidityCapacityLimited),int(duct),int(ac.control_mode));
-              return reject("cooling_coil_bound");
           }''')
-          p.write_text(s)
+          p.write_text(s.replace('*controlOnly=true;', r'''std::fprintf(stderr,"DIAG deferred=%s\n",reason); *controlOnly=true;'''))
+          p=Path("engine/solver/core/newton_rac_trial.h")
+          p.write_text('#include <cstdio>\n'+p.read_text().replace('*controlOnly = true;', r'''std::fprintf(stderr,"DIAG provisional=%d ti=%.13g to=%.13g flow=%.13g\n",__LINE__,inlet,outlet,flow); *controlOnly = true;'''))
           p=Path("engine/solver/simulation_acceptance.cpp")
           p.write_text('#include <cstdio>\n'+p.read_text().replace('return std::nullopt;',r'''{ std::fprintf(stderr,"DIAG gate=%d\n",__LINE__); return std::nullopt; }'''))
           PY
@@ -60,7 +65,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 8564a18cf582235d179c7451e10a065c7cbacf5e
+          ref: ef1462f5e5a933a4240bfb7bfc3c0feaf624aa17
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -121,13 +126,13 @@ jobs:
           python -m pip install ".[dev,engine]"
           chmod +x binaries/strict/vtsimnx_solver
           mkdir -p reports
-          printf "%s\n" "Production candidate: 8564a18cf582235d179c7451e10a065c7cbacf5e; native rejection" > reports/candidate-sha.txt
+          printf "%s\n" "Production candidate: ef1462f5e5a933a4240bfb7bfc3c0feaf624aa17; native rejection" > reports/candidate-sha.txt
           python - <<'PY'
           from pathlib import Path
           p=Path("validation/1022_probe.py")
           p.write_text(p.read_text().replace('            events = [line.split', '''            trace=[l for l in lines if l.startswith("DIAG ")]
                       print("STAGES",Counter(l for l in trace if l.startswith("DIAG gate=")),flush=True)
-                      print(*trace[-10:],sep="\\n",flush=True)
+                      print(*trace[-16:],sep="\\n",flush=True)
                       events = [line.split'''))
           PY
           python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --group "$GROUP" --reports reports
@@ -152,7 +157,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 8564a18cf582235d179c7451e10a065c7cbacf5e
+          ref: ef1462f5e5a933a4240bfb7bfc3c0feaf624aa17
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
