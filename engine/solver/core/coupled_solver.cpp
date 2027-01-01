@@ -171,13 +171,6 @@ struct CoupledSystem {
     // coil. Every room balance and every water row remains unchanged.
     void bindCoolingConstraints() {
         if (!water || !aircon::capacity::directCapacityEnabled()) return;
-        // RH95 has a discontinuous dry/wet boundary at zero lift. Keep
-        // the established fleet policy until that shared water law is
-        // continuous; heating rows do not disable physical cooling rows.
-        if (outlets.size()>1 && std::any_of(reducedCooling.begin(),reducedCooling.end(),
-            [&](const auto& row) {
-                return !aircon::latent::usesPhysicalCoil(tg[vertexAtRow[row.outlet]]);
-            })) return;
         for (auto& row : reducedCooling) {
             const auto& ac=tg[vertexAtRow[row.outlet]];
             const auto rating=aircon::capacity::resolveMaxHeatCapacity(ac,OperationMode::Cooling);
