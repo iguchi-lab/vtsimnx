@@ -1056,7 +1056,6 @@ bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result,
             return true;
         }
     }
-    if (!model.water || model.duct) return false;
     if (tryOppositeCoilTangent(model,y,ev,result,d,iteration,budget)) return true;
     if (iteration+1>=budget) return false;
     ++iteration;
