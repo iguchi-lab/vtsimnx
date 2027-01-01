@@ -10,12 +10,11 @@ namespace coupled_solver {
 namespace {
 
 bool validMoistControlState(const VertexProperties& node, bool refresh, bool fixedFan) {
-    const bool cooling = node.current_mode == AirconRequestedMode::Cooling;
-    const bool requested = cooling || node.current_mode == AirconRequestedMode::Heating;
-    if (!node.on)
-        return node.aircon_control_state == AirconControlState::Off &&
-               (requested || node.current_mode == AirconRequestedMode::Off);
-    if (!requested) return false;
+    // An inactive compressor has no controlled heat row. AUTO, heating
+    // and cooling requests all use the same passive transport equation.
+    if (!node.on) return node.aircon_control_state == AirconControlState::Off;
+    if (node.current_mode != AirconRequestedMode::Cooling &&
+        node.current_mode != AirconRequestedMode::Heating) return false;
     if (node.aircon_control_state == AirconControlState::CapacityLimited)
         return refresh || fixedFan;
     return !refresh && node.aircon_control_state == AirconControlState::SetpointControlled;

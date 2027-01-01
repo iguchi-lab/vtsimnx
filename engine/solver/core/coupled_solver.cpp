@@ -376,9 +376,8 @@ struct CoupledSystem {
         std::vector<core::humidity::CoolingWaterUnit> units;
         units.reserve(reducedCooling.size());
         for (const auto& [i,inlet] : reducedCooling) {
-            const int j=plan.row[inlet];
             units.push_back({vertexAtRow[i],inlet,temperatureAt(inlet,y,np),y[np+i],
-                             water->terms.inflow[vertexAtRow[i]].front().second,j<0 ? -1 : np+j,np+i,
+                             water->terms.inflow[vertexAtRow[i]].front().second,temperatureColumn(inlet,np),np+i,
                              tg[vertexAtRow[i]].calc_p,moist.enabled});
         }
         cooling=core::humidity::reduceCoolingFleet(tg,ctx,std::move(units),water->tolerance,out.humidity,&out.assemblyFailure);
@@ -637,10 +636,15 @@ struct CoupledSystem {
         return v;
     }
 
+    int temperatureColumn(Vertex v, int offset=0) const {
+        const int j=plan.row[v];
+        return j<0 ? -1 : offset+j;
+    }
+
     template<class Values>
     double temperatureAt(Vertex v, const Values& values, int offset=0) const {
-        const int j=plan.row[v];
-        return j<0 ? tg[v].current_t : values[offset+j];
+        const int j=temperatureColumn(v,offset);
+        return j<0 ? tg[v].current_t : values[j];
     }
 
     bool eligibleTransport(const EdgeProperties& e) const {
@@ -783,7 +787,7 @@ struct CoupledSystem {
     // capacity margins >= 0, and at least one vanishes. Scale K to W
     // for the common residual test; reserve a feasible-side floor.
     void addCapacityRow(const CapacityRow& cap, const Vec& y, Evaluation& ev, const Mat* dx) const {
-        const int i=cap.outlet, j=plan.row[cap.inlet], r=np+i;
+        const int i=cap.outlet, j=temperatureColumn(cap.inlet,np), r=np+i;
         const auto& ac=tg[vertexAtRow[i]];
         const auto* loads=cap.cooling ? &ev.reducedCoolingLoads[*cap.cooling] : nullptr;
         const double m=mass(cap.intake,ev);
@@ -808,7 +812,7 @@ struct CoupledSystem {
         if (active==0) ev.jac(r,np+cap.room)=-scale*cap.sign;
         else if (active==1) {
             const double s=-cap.sign;
-            if (j>=0) ev.jac(r,np+j)=s*h.dSourceT;
+            if (j>=0) ev.jac(r,j)=s*h.dSourceT;
             ev.jac(r,np+i)=s*h.dTargetT;
             heat.addReducedHumidityColumn(ev,dx,r,cap.inlet,s*h.dSourceX);
             heat.addReducedHumidityColumn(ev,dx,r,vertexAtRow[i],s*h.dTargetX);
@@ -816,7 +820,7 @@ struct CoupledSystem {
         } else if (active==2) ev.jac(r,np+i)=-scale*cap.sign;
         else {
             const auto& d=loads->surfacePartials;
-            if (j>=0) ev.jac(r,np+j)=scale*d.dInT;
+            if (j>=0) ev.jac(r,j)=scale*d.dInT;
             ev.jac(r,np+i)=scale*d.dOutT;
             heat.addReducedHumidityColumn(ev,dx,r,cap.inlet,scale*d.dInX);
             pressureRows().addMassColumns(ev.jac,r,cap.intake,scale*d.dMass,ev,dx);
@@ -946,16 +950,15 @@ struct CoupledSystem {
                 residual[plan.row[a]]+=q.watts;
                 residual[plan.row[m]]-=q.watts;
             });
+        const auto& ctx=water->network.humiditySolverContext();
         for (int i=0;i<nt;++i) {
             const Vertex v=vertexAtRow[i];
             residual[i]+=water->storageCorrection(v,x[i],ev);
-            // A fixed-drain trial can cross the dew point. The active
-            // phase solve must see it before checking the final state.
-            if (tg[v].calc_x && tg[v].type=="normal" && tg[v].v>0. &&
-                !aircon::latent::unsaturatedBeforeAndAfterSerialization(x[i],ev.humidity[v])) {
-                const auto& ctx=water->network.humiditySolverContext();
-                if (!ctx.roomCondensationActive || !tg[v].calc_t || ctx.rowIndex(v)<0) return false;
-            }
+            // Saturation is a constraint of the enabled room phase model.
+            // Its outer solve must see a fixed-drain trial crossing the dew point.
+            if (ctx.roomCondensationActive && tg[v].calc_x && tg[v].type=="normal" && tg[v].v>0. &&
+                !aircon::latent::unsaturatedBeforeAndAfterSerialization(x[i],ev.humidity[v]) &&
+                (!tg[v].calc_t || ctx.rowIndex(v)<0)) return false;
         }
         return true;
     }

@@ -576,6 +576,12 @@ void hvac(SimulationConstants c) {
               "direct fixed circulation remains eligible with unknown pressure and cooling limit");
     }
     ac.control_mode=AirconControlMode::TemperaturePriority;
+    const bool savedOn=ac.on;
+    ac.on=false;
+    ac.current_mode=AirconRequestedMode::Auto;
+    ac.aircon_control_state=AirconControlState::Off;
+    check(eligibleMoistState(thermal),"inactive AUTO has the same passive water rows");
+    ac.on=savedOn;
     ac.current_mode=savedMode;
     ac.aircon_control_state=savedState;
     for (const char* name : {"", "0", "sequential_hvac", "unknown"}) {
@@ -694,8 +700,17 @@ void hvac(SimulationConstants c) {
         check(!feasibleRacTrial(ac,20.,.003,outlet,.01,true,&reason,&controlOnly,.003) &&
               !controlOnly,"RAC guard is unchanged with outer control");
         controlOnly=false;
-        check(!feasibleRacTrial(duct,20.,.003,outlet,1.,true,&reason,&controlOnly,.003) &&
-              std::string(reason)=="rac_capacity","provisional duct still checks rating");
+        const double ratedOutlet=heating ? 35. : 10.;
+        check(!feasibleRacTrial(duct,20.,.003,ratedOutlet,1.,true,&reason,nullptr,.003) &&
+              std::string(reason)=="rac_capacity","standalone duct cannot exceed rating");
+        check(feasibleRacTrial(duct,20.,.003,ratedOutlet,1.,true,&reason,&controlOnly,.003) &&
+              controlOnly,"over-rating duct duty requires a changed fan command");
+        controlOnly=false;
+        check(!feasibleRacTrial(ac,20.,.003,ratedOutlet,1.,true,&reason,&controlOnly,.003) &&
+              std::string(reason)=="rac_capacity" && !controlOnly,"individual rating remains a hard bound");
+        controlOnly=false;
+        check(feasibleRacTrial(duct,20.,.003,outlet,1.,true,&reason,&controlOnly,.003) &&
+              controlOnly,"guard and rating violations are never final duct states");
     }
     ac.current_mode=AirconRequestedMode::Heating;
     // A failed direct trial must leave the physical state for the fallback solver intact.

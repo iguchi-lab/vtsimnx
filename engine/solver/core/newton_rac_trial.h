@@ -33,12 +33,13 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
         ac.current_mode == AirconRequestedMode::Off) return reject("rac_invalid_state");
     const auto mode = resolveOperationModeForRuntime(ac.current_mode,inlet,outlet);
     const bool heating = mode == OperationMode::Heating;
+    const bool fanOwner=aircon::airflow::remoteDuctTemperatureControl(ac);
     // Keep #286 as a separate numerical guard, not an equipment rating.
     if ((heating && outlet>60.) || (!heating && outlet<5.)) {
         // A temperature-priority individual unit retains its dedicated
         // guard. An outer humidity/fan command must be changed and solved
         // again before any provisional state can be accepted.
-        if (!deferEquipmentBound(ac,controlOnly,aircon::airflow::remoteDuctTemperatureControl(ac)))
+        if (!deferEquipmentBound(ac,controlOnly,fanOwner))
             return reject("rac_temperature_guard");
     }
     const double lift = heating ? outlet-inlet : inlet-outlet;
@@ -70,7 +71,7 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
     if (!std::isfinite(watts)) return reject("rac_invalid_bound");
     if (limit && aircon::capacity::runningState(heating ? watts : -watts, *limit) ==
         AirconControlState::CapacityLimited) {
-        if (!deferEquipmentBound(ac,controlOnly)) return reject("rac_capacity");
+        if (!deferEquipmentBound(ac,controlOnly,fanOwner)) return reject("rac_capacity");
     }
     return true;
 }
