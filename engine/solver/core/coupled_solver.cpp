@@ -1067,11 +1067,7 @@ bool improve(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result,
     if (iteration+1>=budget) return false;
     ++iteration;
     const auto full=newton::recoveryDirection(ev.jac,ev.residual,false);
-    if (tryCoupledStep(model,y,ev,result,full)) return true;
-    if (iteration+1>=budget) return false;
-    ++iteration;
-    const auto descent=newton::gradientDirection(ev.jac,ev.residual);
-    return tryCoupledStep(model,y,ev,result,descent);
+    return tryCoupledStep(model,y,ev,result,full);
 }
 
 // A duct trial can switch between a prescribed room temperature and a
