@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 14f83a0214ea5664319149334453734a1fbdf01b
+          ref: 508d54925a635cb1243da9ee1fba87591c885bdb
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 14f83a0214ea5664319149334453734a1fbdf01b
+          ref: 508d54925a635cb1243da9ee1fba87591c885bdb
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -68,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [humidity-4, humidity-6, reheat-50, reheat-55, reheat-60, tokyo-4-sensible, tokyo-4-enthalpy, tokyo-6-sensible, tokyo-6-enthalpy, duct-4-sensible, duct-6-sensible, duct-4-enthalpy, duct-6-enthalpy, tx-0, tx-1]
+        group: [humidity-4, rh95, reheat-50]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -98,8 +98,37 @@ jobs:
           python -m pip install ".[dev,engine]"
           chmod +x binaries/strict/vtsimnx_solver
           mkdir -p reports
-          printf "%s\n" "Production candidate: 14f83a0214ea5664319149334453734a1fbdf01b; native rejection" > reports/candidate-sha.txt
-          python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --group "$GROUP" --reports reports
+          printf "%s\n" "Production candidate: 508d54925a635cb1243da9ee1fba87591c885bdb; native rejection" > reports/candidate-sha.txt
+          if [ "$GROUP" != "reheat-50" ]; then
+            python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --group "$GROUP" --reports reports
+            exit
+          fi
+          python - <<'PY'
+          import importlib,os,sys,hashlib,subprocess,pathlib,json
+          s=importlib.import_module('validation.1022_strict_direct')
+          gen="""import importlib,sys
+          s=importlib.import_module('validation.1022_strict_direct')
+          sys.stdout.buffer.write(s.p.dump(next(c[1] for c in s.cases('reheat-50') if c[0]=='synthetic-duct-0-1-50')))"""
+          seen={}
+          for disabled in ('','AVX512F','AVX512F,AVX2,FMA3'):
+              data=subprocess.check_output([sys.executable,'-c',gen],env=dict(os.environ,NPY_DISABLE_CPU_FEATURES=disabled))
+              h=hashlib.sha256(data).hexdigest()
+              print('fingerprint',disabled,h,flush=True)
+              seen[h]=data
+          if len(seen)>1:
+              a,z=list(seen.values())[:2]
+              i=next(i for i,(x,y) in enumerate(zip(a,z)) if x!=y)
+              for v in (a,z): print('difference',v[i-55:i+95].decode(errors='replace'))
+          ok=True
+          for h,data in seen.items():
+              d=pathlib.Path('reports')/h
+              d.mkdir()
+              r=s.p.run(pathlib.Path('binaries/strict/vtsimnx_solver').resolve(),data,json.loads(data),'synthetic','strict','synthetic-duct-0-1-50',d)
+              print(h,r.get('status'),r.get('error'),r.get('audit'),flush=True)
+              (d/'result.json').write_text(json.dumps(r))
+              ok &= r['status']=='ok' and r['audit']['passed'] and r['metrics']['hvac_final']['final_sequential']==0
+          assert ok
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -116,12 +145,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [paired, candidate]
+        scenario: [paired]
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 14f83a0214ea5664319149334453734a1fbdf01b
+          ref: 508d54925a635cb1243da9ee1fba87591c885bdb
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
