@@ -6,7 +6,41 @@ permissions:
   actions: read
   contents: read
 jobs:
+  generate:
+    strategy:
+      matrix:
+        worker: [1,2,3,4,5,6]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - env:
+          PYTHONPATH: .:engine
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+        run: |
+          python -m pip install ".[dev,engine]"
+          lscpu | grep 'Model name'
+          python - <<'PY'
+          import importlib,pathlib,hashlib
+          s=importlib.import_module('validation.1022_strict_direct')
+          data=s.p.dump(next(c[1] for c in s.cases('reheat-50') if c[0]=='synthetic-duct-0-1-50'))
+          h=hashlib.sha256(data).hexdigest()
+          print(h)
+          pathlib.Path(h+'.fixture').write_bytes(data)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: input-${{ matrix.worker }}
+          path: '*.fixture'
+          retention-days: 3
   compare:
+    needs: generate
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -17,22 +51,15 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          github-token: ${{ github.token }}
-          run-id: 53074427944
-          name: strict-direct-probe
-          path: bin0
+          pattern: input-*
+          merge-multiple: true
+          path: fixtures
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53076769141
+          run-id: 53078840015
           name: strict-direct-probe
-          path: bin1
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50784201444
-          name: pinned-tokyo-weather
-          path: .
+          path: bin
       - env:
           PYTHONPATH: .:engine
           OPENBLAS_NUM_THREADS: '1'
@@ -40,36 +67,24 @@ jobs:
           MKL_NUM_THREADS: '1'
         run: |
           python -m pip install ".[dev,engine]"
-          chmod +x bin*/vtsimnx_solver
+          chmod +x bin/vtsimnx_solver
           python - <<'PY'
-          import importlib, hashlib, pathlib, concurrent.futures
-          s=importlib.import_module("validation.1022_strict_direct")
-          name,model,kind=next(c for c in s.cases("reheat-50") if c[0]=="synthetic-duct-0-1-50")
-          import os, subprocess, sys, json
-          gen="""import importlib,sys
+          import importlib,pathlib,json,hashlib,concurrent.futures
           s=importlib.import_module('validation.1022_strict_direct')
-          sys.stdout.buffer.write(s.p.dump(next(c[1] for c in s.cases('reheat-50') if c[0]=='synthetic-duct-0-1-50')))"""
-          inputs={}
-          for seed in range(10):
-              data=subprocess.check_output([sys.executable,'-c',gen],env=dict(os.environ,PYTHONHASHSEED=str(seed)))
-              h=hashlib.sha256(data).hexdigest()
-              print('seed',seed,h,flush=True)
-              inputs[h]=data
-              if '387126d5a84cdb736de115f4fab83e5fca9d2c12595acb099f6573a7db0d5201' in inputs and '6f0031cec04259061201989b9a333fa04bce28332685509a3b1eb15f060d5b4d' in inputs: break
-          if len(inputs)>1:
-              a,z=list(inputs.values())[:2]
-              print('equivalent',json.loads(a)==json.loads(z))
+          files=sorted(pathlib.Path('fixtures').glob('*.fixture'))
+          print('inputs',files,flush=True)
+          if len(files)>1:
+              a,z=[f.read_bytes() for f in files[:2]]
               i=next(i for i,(x,y) in enumerate(zip(a,z)) if x!=y)
-              for v in (a,z): print('diff',v[i-45:i+80].decode(errors='replace'))
-          data=inputs['6f0031cec04259061201989b9a333fa04bce28332685509a3b1eb15f060d5b4d']
-          model=json.loads(data)
-          print(name, hashlib.sha256(data).hexdigest(),flush=True)
-          def run(i):
-              d=pathlib.Path('reports'+str(i))
+              for v in (a,z): print('difference',v[i-70:i+130].decode(errors='replace'),flush=True)
+          def run(f):
+              data=f.read_bytes()
+              assert hashlib.sha256(data).hexdigest()==f.stem
+              d=pathlib.Path(f.stem)
               d.mkdir()
-              r=s.p.run(pathlib.Path(f'bin{i}/vtsimnx_solver').resolve(),data,model,kind,"strict",name,d)
-              print(i,r.get('status'),r.get('error'),r.get('audit'),flush=True)
+              r=s.p.run(pathlib.Path('bin/vtsimnx_solver').resolve(),data,json.loads(data),'synthetic','strict','synthetic-duct-0-1-50',d)
+              print(f.stem,r.get('status'),r.get('error'),r.get('audit'),flush=True)
               return r['status']=='ok' and r['audit']['passed'] and r['metrics']['hvac_final']['final_sequential']==0
           with concurrent.futures.ProcessPoolExecutor(2) as pool:
-              assert all(list(pool.map(run,[0,1])))
+              assert all(list(pool.map(run,files))) and len(files)>=2
           PY
