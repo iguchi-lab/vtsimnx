@@ -1579,6 +1579,31 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
             // temperature. A bounded trial must still prove unmet demand.
             ductTrial.failedSetpoint = true;
             if (ductTrial.tryLimit(ev)) continue;
+            if (profile) {
+                Eigen::Index row=0;
+                ev.residual.tail(ev.residual.size()-model.np).cwiseAbs().maxCoeff(&row);
+                const Vec d=newton::direction(ev.jac,ev.residual);
+                std::fprintf(stderr,"NXFAIL it=%d eval=%d np=%d nt=%d water=%d duct=%d mass=%.17g heat=%.17g row=%lld key=%s d=%lld\n",
+                    it,result.evaluations,model.np,model.nt,int(bool(model.water)),int(bool(model.duct)),ev.mass,ev.heat,
+                    static_cast<long long>(row),row<model.nt ? model.tg[model.vertexAtRow[row]].key.c_str() : "equipment",
+                    static_cast<long long>(d.size()));
+                for (std::size_t k=0;k<model.reducedCooling.size();++k) {
+                    const auto& coil=model.reducedCooling[k];
+                    const int in=model.np+coil.inlet, out=model.np+coil.outlet;
+                    const auto& ac=model.tg[model.vertexAtRow[coil.outlet]];
+                    std::fprintf(stderr,"NXFAIL coil=%s state=%d target=%.17g Tin=%.17g Tout=%.17g Xi=%.17g Xo=%.17g dTin=%.17g dTout=%.17g row=%.17g limit=%d\n",
+                        ac.key.c_str(),int(ac.aircon_control_state),ac.current_requested_pre_temp,y[in],y[out],
+                        ev.humidityAt(model.tg,model.vertexAtRow[coil.inlet]),ev.humidityAt(model.tg,model.vertexAtRow[coil.outlet]),
+                        d.size()?d[in]:0.,d.size()?d[out]:0.,ev.residual[out],int(bool(coil.limit)));
+                }
+                if (d.size()) for (double a : {1., .5, .125, .015625, 1./65536.}) {
+                    const Vec z=y+a*d;
+                    if (!valid(z,model.nt,model.duct.has_value())) continue;
+                    const auto t=model.evaluate(z,result);
+                    std::fprintf(stderr,"NXFAIL alpha=%.17g mass=%.17g heat=%.17g failure=%s\n",
+                        a,t.mass,t.heat,t.assemblyFailure?t.assemblyFailure:"none");
+                }
+            }
             return reject("newton_step");
         }
     }
