@@ -366,7 +366,7 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
         step.controlOnly = controlOnly;
     } else {
         if (needsInnerCoupledIteration(ctx.constants))
-            throw Error(ErrorCode::CouplingMaxIterations, "No coupled solve for this configuration");
+            throw Error(ErrorCode::CouplingUnavailable, "No coupled solve for this configuration");
         ScopedTimer timer(ctx.timings, "performCoupledCalculation", loopMeta);
         step = performCoupledStepCalculation(ctx.ventilation, ctx.thermal, ctx.constants,
                                              ctx.logs, ctx.timings, loopMeta, metrics, state.refinePressure);
@@ -527,6 +527,8 @@ bool validPrescribedHumidity(const ThermalNetwork& thermal) {
 // ownership of capacity and fan commands.
 coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx) {
     ctx.changedBoundary = {};
+    // A forced HVAC mode must not turn pressure-only runs into PT.
+    if (!needsInnerCoupledIteration(ctx.constants)) return coupled_solver::TrialMode{};
     const coupled_solver::TrialMode mode(coupled_solver::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
     if (!ctx.constants.pressureCalc)
         return mode.coupled() && !validPrescribedHumidity(ctx.thermal) ? coupled_solver::TrialMode{} : mode;

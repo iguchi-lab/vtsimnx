@@ -392,12 +392,6 @@ enum class AttemptResult { Committed, Reselect };
 static void refineRejectedAcceptance(simulation::InnerCouplingContext& inner,
                                      const CoupledStepData& step, unsigned previousRejections) {
     if (previousRejections != 0 || step.controlOnly || !inner.constants.needsCoupledHumidity()) return;
-    // The humidistat searches a sequence of physically distinct boundaries.
-    // Its existing boundary/condensation refinement policy owns that search;
-    // keep this extra temperature-control retry from tightening later points.
-    const auto& graph=inner.thermal.getGraph();
-    for (auto v : inner.thermal.nodeGroups().aircons)
-        if (graph[v].control_mode != AirconControlMode::TemperaturePriority) return;
     inner.refineMoistureBoundary(1e-6, false);
     // Reconcile the inflow-based Newton mixer with physical outflow in
     // the independent water check. Tighten only the rejected PTX trial.

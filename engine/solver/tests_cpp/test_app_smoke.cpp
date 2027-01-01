@@ -369,23 +369,24 @@ int main() {
             setenv("VTSIMNX_BETA_COUPLING",mode.c_str(),1);
             const auto status = runVtsimnxSolverApp(input.c_str(),output.c_str());
             unsetenv("VTSIMNX_BETA_COUPLING");
-            expectTrue(status == 0, mode + " CLI");
-            if (status != 0) continue;
             const auto result = json::parse(readAll(output));
+            if (mode == "sequential_hvac") {
+                expectTrue(result.value("status","")=="error" &&
+                           result.value("error_code","")=="coupling_unavailable",
+                           "removed sequential mode must not silently accept a PT step");
+                continue;
+            }
+            expectTrue(status == 0 && result.value("status","")=="ok", mode + " CLI");
+            if (status != 0 || !result.contains("metrics")) continue;
             const auto log = readAll(base / result.at("artifact_dir").get<std::string>() / "solver.log");
             const auto& metrics = result.at("metrics");
-            if (mode == "auto_hvac") {
-                const auto& a = metrics.at("auto_hvac");
-                expectTrue(a.at("steps")==16 && a.at("sequential")==0 &&
-                           a.at("newton_selected")==16 && a.at("newton_attempted")==16 &&
-                           a.at("by_state").at("idle").at("accepted")==16 &&
-                           a.at("newton_accepted")==16 && a.at("fallback")==0 &&
-                           countOccurrences(log,"[beta-coupling] auto_hvac accepted=1")==16,
-                           "exactly one trial on selected steps only");
-            } else {
-                expectTrue(!metrics.contains("auto_hvac") && log.find("[beta-coupling]")==std::string::npos,
-                           "fixed sequential mode must not predict");
-            }
+            const auto& a = metrics.at("auto_hvac");
+            expectTrue(a.at("steps")==16 && a.at("sequential")==0 &&
+                       a.at("newton_selected")==16 && a.at("newton_attempted")==16 &&
+                       a.at("by_state").at("idle").at("accepted")==16 &&
+                       a.at("newton_accepted")==16 && a.at("fallback")==0 &&
+                       countOccurrences(log,"[beta-coupling] auto_hvac accepted=1")==16,
+                       "exactly one trial on selected steps only");
         }
 
         model["simulation"]["calc_flag"]["t"] = false;

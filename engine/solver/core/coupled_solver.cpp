@@ -967,6 +967,14 @@ bool tryDirection(const CoupledSystem& model, Vec& y, Evaluation& ev, const Vec&
         if (!valid(candidate, model.nt, model.duct.has_value())) return false;
         auto trial = evaluate(candidate);
         if (!accept(trial,scale)) return false;
+        // Near zero flow a square-root opening can flip almost the
+        // entire mass defect. In that case try the ordinary half step.
+        if (scale == 1. && model.np && ev.mass/massTol >= ev.heat/heatTol &&
+            trial.mass > massTol && trial.mass > 0.5*ev.mass) {
+            Eigen::Index row;
+            ev.residual.head(model.np).cwiseAbs().maxCoeff(&row);
+            if (ev.residual[row]*trial.residual[row] < -0.5*ev.mass*ev.mass) return false;
+        }
         ev = std::move(trial);
         return true;
     });
@@ -1202,10 +1210,11 @@ struct TrialCandidate {
             const auto& loads=ev.reducedCoolingLoads[it-model.reducedCooling.begin()];
             if (model.moist.enabled) checkedSupplyX=loads.supplyX;
             if (std::abs(xo-loads.supplyX)>aircon::tol::kSupplyX ||
-                !aircon::latent::unsaturatedBeforeAndAfterSerialization(model.x[i],xo) ||
-                (!reheat && (loads.reheatCapacity>0. || loads.humidityCapacityLimited ||
-                (aircon::latent::usesPhysicalCoil(ac) && loads.coilTemp<ac.min_coil_temperature))))
+                !aircon::latent::unsaturatedBeforeAndAfterSerialization(model.x[i],xo))
                 return reject("cooling_water");
+            if (!reheat && (loads.reheatCapacity>0. || loads.humidityCapacityLimited ||
+                (aircon::latent::usesPhysicalCoil(ac) && loads.coilTemp<ac.min_coil_temperature)))
+                return reject("cooling_coil_bound");
             if (reheat && !verifyReheat(ac,loads,model.x[inlet])) return false;
         } else if (std::abs(xi-xo)>aircon::tol::kSupplyX) return reject("heating_water");
         if (!reheat && !feasibleRacTrial(ac,model.x[inlet],xi,model.x[i],flow.equivalent,true,

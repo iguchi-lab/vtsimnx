@@ -26,7 +26,8 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
     const bool heating = mode == OperationMode::Heating;
     const bool externalDuct=controlOnly && ac.in_node != ac.set_node &&
         aircon::airflow::isDuctCentralModel(ac) &&
-        ac.control_mode==AirconControlMode::TemperatureHumidity;
+        (ac.control_mode==AirconControlMode::TemperatureHumidity ||
+         ac.control_mode==AirconControlMode::HumidityPriority);
     // Keep #286 as a separate numerical guard, not an equipment rating.
     if ((heating && outlet>60.) || (!heating && outlet<5.)) {
         // At an existing duct fan command, the room-setpoint trial can
