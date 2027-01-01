@@ -9,7 +9,13 @@ p = importlib.import_module("validation.1022_probe")
 
 
 def cases(group):
-    if group.startswith("reheat-"):
+    if group.startswith("humidity-"):
+        yield from p.humidity_annual_cases(int(group.split("-")[1]), "enthalpy")
+    elif group == "rh95":
+        for name, model, kind in p.tokyo_cases(4,"enthalpy"):
+            if name == "auto-4-enthalpy-ac4-std":
+                yield name, model, kind
+    elif group.startswith("reheat-"):
         rh = group.split("-")[1]
         for name, model, kind in p.synthetic_cases("duct"):
             if name.endswith("-"+rh):
@@ -47,8 +53,8 @@ def main():
         row = p.run(args.solver.resolve(strict=True), data, model, kind, "strict", name, args.reports)
         reports.append(dict(case=name, input_sha256=hashlib.sha256(data).hexdigest(), **row))
         (args.reports / "strict.json").write_text(json.dumps(reports, indent=2, ensure_ascii=False))
-        print(name, row.get("status"), row.get("legacy_calls"), row.get("audit"), flush=True)
-    assert len(reports) == (2 if args.group.startswith("duct-") else 6 if args.group.startswith("tokyo-") else 4 if args.group == "reheat-60" else 2 if args.group.startswith("reheat-") else 3)
+        print(name, row.get("status"), row.get("legacy_calls"), row.get("first_legacy"), row.get("error"), row.get("audit"), flush=True)
+    assert len(reports) == (1 if args.group=="rh95" else 2 if args.group.startswith("humidity-") else (2 if args.group.startswith("duct-") else 6 if args.group.startswith("tokyo-") else 4 if args.group == "reheat-60" else 2 if args.group.startswith("reheat-") else 3))
     assert all(row["status"] == "ok" and row["legacy_calls"] == 0 and
                row["metrics"]["hvac_final"]["final_sequential"] == 0 and
                row["audit"]["passed"] for row in reports), "Strict legacy-entry prohibition or physical audit failed"
