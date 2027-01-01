@@ -1173,8 +1173,24 @@ struct TrialCandidate {
     // Stage duty with the verified flow. A rejected trial never mutates equipment.
     std::vector<std::pair<Vertex,double>> duties{};
 
-    bool verifyReheat(const VertexProperties& ac, const aircon::latent::LatentProcessResult& loads,
-                      double inlet) {
+    // A fixed duct command may need a different flow or setpoint.
+    // Only its owner may use a balanced but infeasible trial, and
+    // evaluateAcceptedState refuses the trial until it is solved again.
+    bool deferDuctLimit(const VertexProperties& ac, const char* reason) {
+        if (!controlOnly || !aircon::airflow::isDuctCentralModel(ac)) return reject(reason);
+        *controlOnly=true;
+        return true;
+    }
+
+    bool verifyCoolingLimits(const VertexProperties& ac, const aircon::latent::LatentProcessResult& loads,
+                             double inlet, bool reheat) {
+        if (!reheat) {
+            if (loads.reheatCapacity>0. || loads.humidityCapacityLimited)
+                return reject("cooling_coil_bound");
+            if (aircon::latent::usesPhysicalCoil(ac) && loads.coilTemp<ac.min_coil_temperature)
+                return deferDuctLimit(ac, "cooling_coil_bound");
+            return true;
+        }
         const auto limit=aircon::capacity::resolveMaxHeatCapacity(ac,OperationMode::Cooling);
         const double gross=aircon::latent::totalHeatCapacity(loads);
         if (!limit || !std::isfinite(gross) || !std::isfinite(loads.reheatCapacity))
@@ -1185,12 +1201,7 @@ struct TrialCandidate {
         // unreported reverse duty: gross coil and reheat are separate.
         const bool feasible=gross<=*limit && loads.reheatCapacity>=0. &&
             (!active || inlet<=ac.min_coil_temperature || loads.coilTemp>=ac.min_coil_temperature);
-        if (feasible) return true;
-        // A balanced fixed-fan proposal can inform the existing controller,
-        // but the common final gate must never accept its infeasible duty.
-        if (!controlOnly || !aircon::airflow::isDuctCentralModel(ac)) return reject("reheat_capacity");
-        *controlOnly=true;
-        return true;
+        return feasible || deferDuctLimit(ac, "reheat_capacity");
     }
 
     bool verifyMoistAircon(int i, int room, const CoilFlow& flow) {
@@ -1212,10 +1223,7 @@ struct TrialCandidate {
             if (std::abs(xo-loads.supplyX)>aircon::tol::kSupplyX ||
                 !aircon::latent::unsaturatedBeforeAndAfterSerialization(model.x[i],xo))
                 return reject("cooling_water");
-            if (!reheat && (loads.reheatCapacity>0. || loads.humidityCapacityLimited ||
-                (aircon::latent::usesPhysicalCoil(ac) && loads.coilTemp<ac.min_coil_temperature)))
-                return reject("cooling_coil_bound");
-            if (reheat && !verifyReheat(ac,loads,model.x[inlet])) return false;
+            if (!verifyCoolingLimits(ac,loads,model.x[inlet],reheat)) return false;
         } else if (std::abs(xi-xo)>aircon::tol::kSupplyX) return reject("heating_water");
         if (!reheat && !feasibleRacTrial(ac,model.x[inlet],xi,model.x[i],flow.equivalent,true,
                               &result.rejection,controlOnly,checkedSupplyX)) return false;
