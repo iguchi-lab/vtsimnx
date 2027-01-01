@@ -1112,6 +1112,48 @@ void traceFlowMixing(SimulationConstants c) {
     coupled_solver::test::checkTraceFlowMixing(vent,thermal,c);
 }
 
+// The global temperature switch, not the node flag, determines P/X unknowns.
+void prescribedTemperaturePX(SimulationConstants c, bool moistDensity) {
+    c.temperatureCalc = false;
+    c.pressureCalc = c.humidityCalc = c.moistureCouplingEnabled = true;
+    c.moistEnthalpyEnabled = false;
+    c.ventilationMassBalance = true;
+    c.ventilationMoistDensity = moistDensity;
+    c.humidityRelaxation = 1.;
+    VertexProperties source{}, room{}, sink{};
+    source.key="OA"; source.type="normal"; source.current_t=25.;
+    source.current_x=.012; source.current_p=10.;
+    sink=source; sink.key="OUT"; sink.current_t=10.; sink.current_p=0.;
+    room.key="R"; room.type="normal"; room.current_t=20.; room.current_x=.008;
+    room.current_p=5.; room.v=30.;
+    room.calc_p=room.calc_t=room.calc_x=true;
+    const auto inlet=edge("gap","OA","R",0.), outlet=edge("gap","R","OUT",0.);
+    VentilationNetwork vent; ThermalNetwork thermal; HumidityNetwork humidity;
+    std::ostringstream logs;
+    vent.buildFromData({source,room,sink},{inlet,outlet},c,logs);
+    thermal.buildFromData({source,room,sink},{},{inlet,outlet},c,logs);
+    std::vector<double> history(thermal.getGraph().vertexCount());
+    for (auto v:thermal.getGraph().vertices()) history[v]=thermal.getGraph()[v].current_x;
+    thermal.setMoistEnthalpyHumidityXn(history);
+    const auto r=predict(vent,thermal,c,Method::CoupledNewton);
+    check(r.accepted && r.pressures==1 && r.temperatures==0 && r.humidities==1,
+          "pressure/water reduction without a thermal row");
+    check(tryPrediction(vent,thermal,c,logs,TrialMode(selectedMode(vent,thermal,c)),
+                        nullptr,false,nullptr,&humidity),"P/X automatically selected");
+    const auto& trial=humidity.humiditySolverContext().coupledTrialX;
+    check(trial.size()==1 && trial.front().first==thermal.getKeyToVertex().at("R"),
+          "P/X water trial retains the single unknown");
+    const double x=trial.front().second, p=vent.getNode("R").current_p;
+    const auto mi=branchFlow(inlet,10.,p,25.,20.,.012,x).mass;
+    const auto mo=branchFlow(outlet,p,0.,20.,10.,x,.012).mass;
+    check(mi>0. && std::abs(mi-mo)<1e-9,"P/X independent air balance");
+    const double stored=thermal.getNode("R").effectiveMoistureCapacity()/c.timestep;
+    check(std::abs(stored*(x-.008)+mo*x-mi*.012)<1e-10,
+          "P/X independent water balance");
+    check(thermal.getNode("R").current_t==20. && vent.getNode("R").current_t==20.,
+          "global temperature switch preserves the prescribed room temperature");
+}
+
 // The global pressure switch, not the node flag, determines TX unknowns.
 void fixedFlowMoistTX(SimulationConstants c) {
     c.pressureCalc = false;
@@ -1392,6 +1434,8 @@ int main() {
             roomSweep(c);
             traceFlowMixing(c);
             fixedFlowMoistTX(c);
+            prescribedTemperaturePX(c,false);
+            prescribedTemperaturePX(c,true);
             directCoolingWater(c);
             for (const std::string latent : {"bf","coil_aoaf"}) {
                 directCoolingWater(c,latent);

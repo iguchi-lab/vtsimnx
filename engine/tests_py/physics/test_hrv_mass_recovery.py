@@ -547,4 +547,15 @@ def test_reduced_ptx_hrv_without_pressure(summer, solver_workdir, monkeypatch):
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     head, log = run("passive_pt_hrv_fixed")
     assert "[beta-coupling] newton_moist_coupled accepted=1" in log
-    assert head == base
+    # Keep the exact comparison; identify the affected physical output blocks.
+    differences = {}
+    for name in sorted(head.keys() | base.keys()):
+        a, b = head.get(name, b""), base.get(name, b"")
+        if a == b:
+            continue
+        if len(a) == len(b) and len(a) % 4 == 0:
+            x, y = np.frombuffer(a, dtype="<f4"), np.frombuffer(b, dtype="<f4")
+            differences[name] = (int(np.count_nonzero(x != y)), float(np.max(np.abs(x-y))))
+        else:
+            differences[name] = (len(a), len(b))
+    assert head == base, f"HRV_BINARY_DIFF {differences}"

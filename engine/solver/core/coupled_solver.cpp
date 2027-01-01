@@ -137,7 +137,7 @@ struct CoupledSystem {
     const VentilationNetwork& vent;
     const Graph& vg;
     const Graph& tg;
-    const bool pressureEnabled;
+    const bool pressureEnabled, temperatureEnabled;
     static Assembly& workspace(ThermalNetwork& net, bool wet) {
         auto& ctx = net.directTContext();
         auto& saved = wet ? ctx.moistAssembly : ctx.dryAssembly;
@@ -229,8 +229,9 @@ struct CoupledSystem {
     ThermalSolverLinearDirect::detail::LinearSystem& full;
 
     CoupledSystem(const VentilationNetwork& ventilation, ThermalNetwork& thermal,
-                  bool eliminateWater, bool solvePressure = true)
-        : vent(ventilation), vg(ventilation.getGraph()), tg(thermal.getGraph()), pressureEnabled(solvePressure),
+                  bool eliminateWater, bool solvePressure = true, bool solveTemperature = true)
+        : vent(ventilation), vg(ventilation.getGraph()), tg(thermal.getGraph()),
+          pressureEnabled(solvePressure), temperatureEnabled(solveTemperature),
           plan(workspace(thermal,eliminateWater)),
           pi(plan.pi), ti(plan.ti), vertexAtRow(plan.vertexAtRow), full(plan.full) {}
 
@@ -323,7 +324,8 @@ struct CoupledSystem {
         for (const auto& source : people::sources()) {
             if (!source.n) continue;
             const int i = plan.row[source.room];
-            if (i < 0 || i >= nt) return false;
+            if (i < 0) continue; // buildTerms already uses the prescribed temperature.
+            if (i >= nt) return false;
             water->terms.genByVertex[source.room] +=
                 people::water(source, y[np + i]) - people::water(source, tg[source.room].current_t);
         }
@@ -448,6 +450,7 @@ struct CoupledSystem {
     // Every receiver has one source slot, preceding the edge terms.
     // PT keeps all rows, PTX rebuilds the room rows, and a miss rebuilds all.
     bool updateSourceColumns(int rebuiltRows) {
+        if (!temperatureEnabled) return true;
         // Full positive-sign balance before Schur elimination, including surfaces.
         for (const auto& source : people::sources()) {
             const int column = plan.row[source.room];
@@ -536,7 +539,8 @@ struct CoupledSystem {
 
     bool initializeAssemblyRows(ThermalNetwork& net, Result& result) {
         recordDimensions(result);
-        if (!nt || nt > 256 || np > 256 || plan.wallCount() > 8000000u / nt) return false;
+        if ((!nt && !np) || nt > 256 || np > 256 ||
+            (nt && plan.wallCount() > 8000000u / nt)) return false;
         const int total = nt + result.walls;
         full.A.resize(total);
         full.colIndices.resize(total);
@@ -575,9 +579,10 @@ struct CoupledSystem {
     bool rebuild(ThermalNetwork& net, Result& result, const std::vector<bool>& extra, bool indexed) {
         if (!water || !indexed) {
             plan = Assembly{};
+            plan.pressureEnabled = pressureEnabled;
+            plan.temperatureEnabled = temperatureEnabled;
             if (!indexAssembly(net,extra)) return false;
             plan.np = np;
-            plan.pressureEnabled = pressureEnabled;
         }
         plan.valid = false;
         plan.links.clear();
@@ -610,7 +615,7 @@ struct CoupledSystem {
         for (auto v : net.nodeGroups().air) {
             const auto& unit = tg[v];
             if (unit.type == "aircon" &&
-                (!unit.calc_t || !coupled || (water &&
+                (!temperatureEnabled || !unit.calc_t || !coupled || (water &&
                     !equipment.moistAirconTopology(v,net.directTContext().topology.incidentEdges[v])))) return false;
             if (unit.type != "hrv") continue;
             if (!coupled || !bindRecovery(vg, tg, net, v, water != nullptr, extra, recovery)) return false;
@@ -621,7 +626,7 @@ struct CoupledSystem {
     }
 
     bool prepareThermalRows(ThermalNetwork& net, const std::vector<bool>& extra, Result& result) {
-        const bool indexed = plan.matchesTopology(vg,tg,extra,pressureEnabled);
+        const bool indexed = plan.matchesTopology(vg,tg,extra,pressureEnabled,temperatureEnabled);
         if (indexed && plan.links.size() == tg.edgeCount()) {
             recordDimensions(result);
             result.reusedAssembly = !water ? plan.refresh(tg) && updateSourceColumns(0) :
@@ -881,7 +886,7 @@ struct CoupledSystem {
         }
         applyEquipmentRows(y, out);
         out.mass = np ? out.residual.head(np).lpNorm<Eigen::Infinity>() : 0.;
-        out.heat = out.residual.tail(size-np).lpNorm<Eigen::Infinity>();
+        out.heat = size>np ? out.residual.tail(size-np).lpNorm<Eigen::Infinity>() : 0.;
         if (!out.residual.allFinite() || !out.jac.allFinite())
             out.mass = out.heat = INFINITY;
         return out;
@@ -953,7 +958,7 @@ struct CoupledSystem {
 bool valid(const Vec& y, int nt, bool duct = false) {
     if (duct && !(y[y.size()-1] > 0 && y[y.size()-1] <= 1)) return false;
     const auto t = y.segment(y.size()-nt-(duct ? 2 : 0),nt);
-    return y.allFinite() && t.minCoeff() > -80 && t.maxCoeff() < 120;
+    return y.allFinite() && (!nt || (t.minCoeff() > -80 && t.maxCoeff() < 120));
 }
 
 // The pressure block and full system share trial bounds and projection.
@@ -1324,7 +1329,8 @@ struct TrialCandidate {
         const int n = model.nt, np = model.np;
         auto& ctx = thermal.directTContext();
         ThermalSolverLinearDirect::detail::ensureThermalTopology(thermal,ctx);
-        if (ctx.topology.parameterIndexToVertex.size()+model.recovery.size() != model.x.size()) return reject("topology");
+        const auto calculated = model.temperatureEnabled ? ctx.topology.parameterIndexToVertex.size() : 0;
+        if (calculated+model.recovery.size() != model.x.size()) return reject("topology");
         // No writes to either physical state until the full candidate is checked.
         // A Newton commit changes flow and room temperatures, not the
         // constant rows (no advection or controlled rooms). Preserve the
@@ -1339,7 +1345,7 @@ struct TrialCandidate {
         }
         ctx.solutionReuse.valid = false;
         ctx.postprocessReuse.valid = false;
-        prepareCommittedTopology(thermal,coupled);
+        if (model.temperatureEnabled) prepareCommittedTopology(thermal,coupled);
         auto& tg = thermal.getGraph();
         for (std::size_t i = 0; i < model.x.size(); ++i)
             tg[model.vertexAtRow[i]].current_t = model.x[i];
@@ -1448,12 +1454,10 @@ struct TrialCandidate {
 } // namespace
 
 static bool supportsTrial(const SimulationConstants& c, Method method, bool duct) {
-    if (c.needsCoupledHumidity())
+    if (c.needsCoupledHumidity() || !c.pressureCalc || !c.temperatureCalc)
         return method == Method::CoupledNewton && (!duct || (c.pressureCalc && c.moistEnthalpyEnabled)) &&
                supportsWaterElimination(c);
-    return c.temperatureCalc && (c.pressureCalc
-        ? (!c.humidityCouplingActive() || method == Method::CoupledNewton)
-        : method == Method::CoupledNewton && !duct && supportsWaterElimination(c));
+    return !c.humidityCouplingActive() || method == Method::CoupledNewton;
 }
 
 struct TrialInputs {
@@ -1531,7 +1535,8 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
     auto& vg=inputs.vent.getGraph();
     std::optional<ventilation::PassiveDeadEndReduction> reduction;
     if (direct && constants.pressureCalc && !inputs.solveDuct) reduction.emplace(vg);
-    CoupledSystem model(inputs.vent, inputs.thermal, eliminateWater, constants.pressureCalc);
+    CoupledSystem model(inputs.vent, inputs.thermal, eliminateWater,
+                        constants.pressureCalc, constants.temperatureCalc);
     if (auto reason = prepareTrial(inputs, model, result, eliminateWater)) return reject(reason);
     Vec y(model.unknownCount());
     DuctTrial ductTrial{model, y, result, inputs.refresh};
@@ -1601,7 +1606,7 @@ static Result solveWithHumidityPolicy(const TrialInputs& inputs) {
         return rejected;
     }
     ventilation::flow_curve::applySimulationTuning(c);
-    const bool coupledWater = c.needsCoupledHumidity() || !c.pressureCalc ||
+    const bool coupledWater = c.needsCoupledHumidity() || !c.pressureCalc || !c.temperatureCalc ||
         (inputs.humidity && coolingNeedsWater(inputs) && inputs.method == Method::CoupledNewton && !inputs.solveDuct &&
          supportsWaterElimination(c) && eligibleMoistState(inputs.thermal));
     return solveTrial(inputs, coupledWater, maxIterations);
@@ -1633,9 +1638,11 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                                    refreshLimit && *refreshLimit, humidity, appliedPhaseHeat, controlOnly});
     if (profile) profile->enter(NewtonProfile::Control);
     if (result.accepted && *method == Method::CoupledNewton && !coupledWater) {
-        // Update latent boundaries with the same eta_x and recovery mode as
-        // the sequential path, then compute load before any fan/control trial.
-        hrv::updateSupplyBoundaries(thermal,vent,false,logs,constants.logVerbosity,false,true);
+        // Only unsolved recovery humidity boundaries need a forward update.
+        if (!result.humidities)
+            hrv::updateSupplyBoundaries(thermal,vent,false,logs,constants.logVerbosity,false,true);
+    }
+    if (result.accepted && *method == Method::CoupledNewton && !coupledWater && constants.temperatureCalc) {
         auto& ctx = thermal.directTContext();
         vent.syncTemperaturesFromThermalNetwork(thermal);
         const auto* balancePlan = result.humidities ? nullptr : &ctx.dryAssembly->full.constantRows;

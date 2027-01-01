@@ -20,7 +20,6 @@ const char* passiveMode(const VentilationNetwork& vent, const ThermalNetwork& th
         hasHumidity |= tg[v].calc_x;
         if (tg[v].calc_t && ++temperatures > kReducedUnknownLimit) return nullptr;
     }
-    if (!temperatures) return nullptr;
     const auto& vg = vent.getGraph();
     for (auto v : vg.vertices()) {
         if (vg[v].calc_p && temperatures + ++pressures > kReducedUnknownLimit) return nullptr;
@@ -82,8 +81,9 @@ const char* moistPtMode(const SimulationConstants& c) {
 } // namespace
 
 bool supportsWaterElimination(const SimulationConstants& c) {
-    return (c.pressureCalc || !c.ventilationMoistDensity) && c.temperatureCalc && c.humidityCouplingActive() &&
-           c.temperatureRelaxation == 1. && c.humidityRelaxation == 1.;
+    return (c.pressureCalc || c.temperatureCalc) && (c.pressureCalc || !c.ventilationMoistDensity) &&
+           (!c.moistEnthalpyEnabled || c.temperatureCalc) && c.humidityCouplingActive() &&
+           (!c.temperatureCalc || c.temperatureRelaxation == 1.) && c.humidityRelaxation == 1.;
 }
 
 bool eligibleMoistState(const ThermalNetwork& thermal, bool refreshDuctLimit, bool prescribedTransport) {
@@ -125,8 +125,7 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
     if (mode && !(water && TrialMode(mode).automatic())) return mode;
     if (water) return moistPtMode(constants);
     // Concentration is transported after the accepted thermal state.
-    if (!constants.temperatureCalc ||
-        constants.ventilationMoistDensity || constants.temperatureRelaxation != 1.0)
+    if (constants.temperatureCalc && constants.temperatureRelaxation != 1.0)
         return nullptr;
     // A downstream humidity solve is not a coupled unknown.
     const bool moist = constants.humidityCouplingActive();
@@ -134,9 +133,9 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
                   constants.latentCouplingMode != 0 || coupling_options::condensation().enabled()))
         return nullptr;
     const auto& units = thermal.nodeGroups().aircons;
-    // Prescribed transport leaves the same T/X equations with or without
-    // equipment. prepareMoist validates the actual nodes before assembly.
-    if (!constants.pressureCalc)
+    // A prescribed P or T removes its balance rows, not the water system.
+    // prepareMoist validates the equipment before assembly.
+    if (!constants.pressureCalc || !constants.temperatureCalc)
         return supportsWaterElimination(constants) ? TrialMode::hvacName : nullptr;
     if (!units.empty()) {
         if (units.size() > 4 || constants.timestep < 60 || constants.timestep > 3600 ||

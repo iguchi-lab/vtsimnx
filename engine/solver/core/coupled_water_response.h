@@ -25,9 +25,9 @@ void addOccupantColumns(const RecoveryRows& recovery,const Vec& y,Mat& rhs) {
     // d(X generation)/dT, in the same row scaling as the transport system.
     for (const auto& source : people::sources()) {
         if (!source.n) continue;
-        const int row = water->transportRow(source.room);
-        if (row < 0) continue;
-        const int column = rows.np + plan.row[source.room];
+        const int row = water->transportRow(source.room), temperature = plan.row[source.room];
+        if (row < 0 || temperature < 0) continue;
+        const int column = rows.np + temperature;
         const double scale = core::humidity::waterRowScale(tg[source.room].effectiveMoistureCapacity(), water->dt);
         rhs(row, column) += people::waterDerivative(source, y[column]) * scale;
     }
