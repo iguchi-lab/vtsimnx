@@ -67,7 +67,10 @@ struct CoupledAssembly {
         }
         const auto firstWall = std::stable_partition(vertexAtRow.begin(), vertexAtRow.end(),
             [&](Vertex v) { return touchesVent[v] || nodes[v].type != VertexProperties::TypeCode::Layer; });
-        nt = static_cast<int>(firstWall - vertexAtRow.begin());
+        // Retain a pivot when all thermal unknowns are eliminable conduction rows.
+        // The same Schur system then solves wall-only networks without a dummy room.
+        nt = std::max(static_cast<int>(!vertexAtRow.empty()),
+                      static_cast<int>(firstWall - vertexAtRow.begin()));
         for (std::size_t i = 0; i < vertexAtRow.size(); ++i)
             row[vertexAtRow[i]] = static_cast<int>(i);
         for (auto v : vg.vertices()) {

@@ -129,8 +129,7 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
         return nullptr;
     // A downstream humidity solve is not a coupled unknown.
     const bool moist = constants.humidityCouplingActive();
-    if (moist && (constants.humidityRelaxation != 1.0 ||
-                  constants.latentCouplingMode != 0 || coupling_options::condensation().enabled()))
+    if (moist && (constants.humidityRelaxation != 1.0 || constants.latentCouplingMode != 0))
         return nullptr;
     const auto& units = thermal.nodeGroups().aircons;
     // A prescribed P or T removes its balance rows, not the water system.
@@ -138,8 +137,7 @@ const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& t
     if (!constants.pressureCalc || !constants.temperatureCalc)
         return supportsWaterElimination(constants) ? TrialMode::hvacName : nullptr;
     if (!units.empty()) {
-        if (units.size() > 4 || constants.timestep < 60 || constants.timestep > 3600 ||
-            (!moist && coupling_options::condensation().enabled())) return nullptr;
+        if (units.size() > 4 || constants.timestep < 60 || constants.timestep > 3600) return nullptr;
         const auto& tg = thermal.getGraph();
         for (auto v : units)
             if (!eligibleHvacUnit(tg[v],thermal)) return nullptr;

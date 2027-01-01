@@ -1154,6 +1154,38 @@ void prescribedTemperaturePX(SimulationConstants c, bool moistDensity) {
           "global temperature switch preserves the prescribed room temperature");
 }
 
+// A purely conductive temperature block also has a valid Schur pivot.
+void wallOnlyTX(SimulationConstants c) {
+    c.pressureCalc=false;
+    c.temperatureCalc=c.humidityCalc=c.moistureCouplingEnabled=true;
+    c.moistEnthalpyEnabled=c.ventilationMoistDensity=false;
+    c.temperatureRelaxation=c.humidityRelaxation=1.;
+    VertexProperties oa{}, room{}, inner{}, outer{};
+    oa.key="OA"; oa.type="normal"; oa.current_t=0.; oa.current_x=.004;
+    room.key="R"; room.type="normal"; room.current_t=20.; room.current_x=.008;
+    room.v=30.; room.calc_x=true;
+    inner.key="W1"; inner.type="layer"; inner.current_t=10.; inner.calc_t=true;
+    outer=inner; outer.key="W2";
+    auto in=edge("fixed_flow","OA","R",0.), out=edge("fixed_flow","R","OA",0.);
+    in.has_prescribed_vol=out.has_prescribed_vol=true;
+    in.current_vol=out.current_vol=.02;
+    auto a=edge("conductance","R","W1",0.), b=edge("conductance","W1","W2",0.),
+         d=edge("conductance","W2","OA",0.);
+    a.conductance=b.conductance=d.conductance=10.;
+    VentilationNetwork vent; ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData({oa,room,inner,outer},{in,out},c,logs);
+    thermal.buildFromData({oa,room,inner,outer},{a,b,d},{in,out},c,logs);
+    std::vector<double> history(thermal.getGraph().vertexCount());
+    for (auto v:thermal.getGraph().vertices()) history[v]=thermal.getGraph()[v].current_x;
+    thermal.setMoistEnthalpyHumidityXn(history);
+    const auto r=predict(vent,thermal,c,Method::CoupledNewton);
+    check(r.accepted && r.pressures==0 && r.temperatures==1 && r.walls==1 &&
+          r.humidities==1 && r.fullHeatResidual<1e-5,"wall-only TX Schur system");
+    check(std::abs(thermal.getNode("W1").current_t-40./3)<1e-6 &&
+          std::abs(thermal.getNode("W2").current_t-20./3)<1e-6,"independent series conduction balance");
+}
+
 // The global pressure switch, not the node flag, determines TX unknowns.
 void fixedFlowMoistTX(SimulationConstants c) {
     c.pressureCalc = false;
@@ -1434,6 +1466,7 @@ int main() {
             roomSweep(c);
             traceFlowMixing(c);
             fixedFlowMoistTX(c);
+            wallOnlyTX(c);
             prescribedTemperaturePX(c,false);
             prescribedTemperaturePX(c,true);
             directCoolingWater(c);
