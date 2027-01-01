@@ -2,6 +2,7 @@
 #include "core/coupled_solver.h"
 #include "core/coupled_newton.h"
 #include "core/people.h"
+#include "core/humidity/reduced_coil_water.h"
 #include "core/humidity/material_phase.h"
 #include "reduced_jacobian_check.h"
 #include "aircon/aircon_airflow.h"
@@ -1348,7 +1349,20 @@ void moistDirect(SimulationConstants c) {
 }
 } // namespace
 
+static void waterStepBounds() {
+    using core::humidity::feasibleWaterStep;
+    Eigen::VectorXd x(3), decrease(3);
+    x << .008, .002, 0.;
+    decrease << .004, .008, -.001;
+    check(feasibleWaterStep(x,decrease)==.25, "downstream humidity limits joint step");
+    decrease << .008, -.001, 0.;
+    check(feasibleWaterStep(x,decrease)==1., "zero humidity reachable without clipping");
+    decrease[2]=.001;
+    check(feasibleWaterStep(x,decrease)==0., "dry node forbids further drying");
+}
+
 int main() {
+    waterStepBounds();
     testReducedNewton();
     branchSweep();
     materialSweep();

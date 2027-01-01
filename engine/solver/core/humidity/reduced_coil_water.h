@@ -119,6 +119,15 @@ inline bool acceptedFleetWater(const HumiditySolverContext& ctx, const ReducedFl
     return waterBalanceWithin(ctx,x,&fleet,linearTolerance(tolerance));
 }
 
+// X(d + a p) = X(d) - a R p. Restrict the whole Newton segment
+// to nonnegative humidity, including nodes downstream of the coils.
+inline double feasibleWaterStep(const Eigen::VectorXd& x, const Eigen::VectorXd& decrease) {
+    double step = 1.;
+    for (Eigen::Index i=0; i<x.size(); ++i)
+        if (decrease[i]>x[i]) step=std::min(step,x[i]/decrease[i]);
+    return step;
+}
+
 inline std::optional<ReducedFleetWater> reduceCoolingFleet(
         const Graph& graph, const HumiditySolverContext& ctx,
         std::vector<CoolingWaterUnit> units, double tolerance,
@@ -158,13 +167,13 @@ inline std::optional<ReducedFleetWater> reduceCoolingFleet(
         if (iter==16) return reject("coil_iteration_limit");
         Eigen::FullPivLU<Eigen::MatrixXd> lu(fleet.jacobian);
         if (!lu.isInvertible()) return reject("coil_water_singular");
-        const Eigen::VectorXd direction=lu.solve(-residual);
+        // Project the endpoint once so the line search stays on one segment.
+        const Eigen::VectorXd direction=lu.solve(-residual).cwiseMax(-drain);
+        const double step=feasibleWaterStep(x,fleet.response*direction);
         bool accepted=false;
         const double previous=residual.norm();
-        for (double alpha=1.;alpha>=1./4096.;alpha*=.5) {
+        for (double alpha=step;alpha>=1./4096.;alpha*=.5) {
             Eigen::VectorXd candidate=drain+alpha*direction;
-            // A coil which becomes dry can release its drain exactly.
-            candidate=candidate.cwiseMax(0.);
             if (!evaluateFleetWater(graph,ctx,candidate,fleet,x,residual)) continue;
             if (residual.norm()>=previous) continue;
             drain=std::move(candidate);
