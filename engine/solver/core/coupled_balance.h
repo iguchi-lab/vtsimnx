@@ -131,6 +131,7 @@ struct PressureRows {
     int np, nt;
     const Edge* fan;
     const ReducedHumidity* water;
+    const std::vector<std::pair<int,double>>& gauges;
     int unknownCount() const { return np+nt+(fan ? 2 : 0); }
 
     void addFlowColumns(Mat& jac, int row, std::size_t k, double factor,
@@ -224,6 +225,22 @@ struct PressureRows {
         return true;
     }
 
+    // Each unanchored component has one arbitrary pressure datum. Keep
+    // the original mass residual in the merit function and acceptance
+    // check, even when its redundant equation is replaced by the datum.
+    double constrainGauges(const Vec& y, Evaluation& out) const {
+        const auto physical = out.residual.head(np);
+        if (!physical.allFinite()) return INFINITY;
+        double norm = np ? physical.lpNorm<Eigen::Infinity>() : 0.;
+        for (const auto& [row,reference] : gauges) {
+            out.residual[row]=y[row]-reference;
+            out.jac.row(row).setZero();
+            out.jac(row,row)=1.;
+            norm=std::max(norm,std::abs(out.residual[row]));
+        }
+        return norm;
+    }
+
     // The pressure-only initializer fixes T and X at the current trial.
     // It shares both the flow equations and pressure partials with PTX.
     Evaluation pressureSeed(const Vec& y, const std::vector<double>& humidity, Result& result) const {
@@ -236,7 +253,7 @@ struct PressureRows {
             const auto [a,b]=plan.ventilationLinks[k];
             airBalanceRows(a,b,[&](int row,double sign) { addPressureColumns(out.jac,row,k,sign,out); });
         }
-        out.mass=out.residual.lpNorm<Eigen::Infinity>();
+        out.mass=constrainGauges(y,out);
         if (!out.jac.allFinite() || !out.residual.allFinite()) out.mass=INFINITY;
         return out;
     }

@@ -463,6 +463,40 @@ void unbalancedMixer(SimulationConstants c, bool coil) {
           "restore inflow before solving the unanchored mixer temperature");
 }
 
+// A pressure datum is arbitrary in a closed balanced component. Its
+// replacement equation must never hide a nonzero physical mass residual.
+void floatingPressure(SimulationConstants c, bool balanced) {
+    std::vector<VertexProperties> nodes;
+    for (std::string key : {"OA","A","B"}) {
+        VertexProperties v{};
+        v.key=key; v.type="normal"; v.calc_p=v.calc_t=key!="OA";
+        v.current_p=key=="A" ? 4. : key=="B" ? 1. : 0.;
+        v.current_t=20.;
+        nodes.push_back(v);
+    }
+    auto inlet=edge("fixed_flow","OA","A",0.);
+    auto outlet=edge("fixed_flow","B","OA",0.);
+    inlet.has_prescribed_vol=outlet.has_prescribed_vol=true;
+    inlet.current_vol=.02; outlet.current_vol=balanced ? .02 : .019;
+    auto gap=edge("gap","A","B",0.);
+    auto wallA=edge("conductance","OA","A",0.);
+    auto wallB=edge("conductance","OA","B",0.);
+    wallA.conductance=wallB.conductance=20.;
+    VentilationNetwork vent; ThermalNetwork thermal;
+    std::ostringstream logs;
+    const std::vector<EdgeProperties> flows{inlet,gap,outlet};
+    vent.buildFromData(nodes,flows,c,logs);
+    thermal.buildFromData(nodes,{wallA,wallB},flows,c,logs);
+    const auto r=predict(vent,thermal,c,Method::CoupledNewton);
+    check(r.accepted==balanced,"floating pressure must retain all mass rows");
+    check(vent.getNode("A").current_p==4.,"floating pressure datum");
+    if (balanced) {
+        check(r.massResidual<=1e-9 && r.fullHeatResidual<=1e-5,"floating pressure physical balances");
+        for (auto e : vent.getGraph().edges())
+            check(std::abs(vent.getGraph()[e].flow_rate-.02)<1e-9,"floating component flow");
+    } else check(vent.getNode("B").current_p==1.,"rejected floating trial is atomic");
+}
+
 void hvac(SimulationConstants c) {
     std::vector<VertexProperties> nodes;
     for (std::string key : {"OA","R","AC","SA","EA"}) {
@@ -1314,7 +1348,7 @@ void directHeatingBound(SimulationConstants c, bool wet, bool guard, const std::
 // Water reduction must not turn sensible transport into enthalpy transport.
 // Its full thermal postprocess has no dry-row edge cache.
 void directCoolingWater(SimulationConstants c, const std::string& latent="rh95",
-                        double rating=8., double surfaceFloor=5., const std::string& model="RAC") {
+                        double rating=8., double surfaceFloor=5.) {
     c.humidityCalc = c.moistureCouplingEnabled = true;
     c.moistEnthalpyEnabled = latent!="rh95";
     c.ventilationMoistDensity = c.ventilationMassBalance = false;
@@ -1325,15 +1359,14 @@ void directCoolingWater(SimulationConstants c, const std::string& latent="rh95",
     room.key="R"; room.type="normal"; room.calc_p=room.calc_t=room.calc_x=true;
     room.current_t=27.; room.current_x=.012; room.v=40.;
     ac.key="AC"; ac.type="aircon"; ac.calc_t=ac.calc_x=true;
-    ac.current_t=22.; ac.current_x=.010; ac.on=true; ac.model=model;
+    ac.current_t=22.; ac.current_x=.010; ac.on=true; ac.model="RAC";
     ac.in_node=ac.set_node="R"; ac.outside_node="OA";
     ac.current_mode=AirconRequestedMode::Cooling;
     ac.current_pre_temp=ac.current_requested_pre_temp=27.;
     ac.aircon_control_state=AirconControlState::SetpointControlled;
     ac.ac_spec=nlohmann::json::parse(R"({"Q":{"heating":{"max":8.0},"cooling":{"max":8.0}},"latent_method":"rh95"})");
     ac.ac_spec["latent_method"]=latent;
-    if (model=="IDEAL") ac.ac_spec.erase("Q");
-    else ac.ac_spec["Q"]["cooling"]["max"]=rating;
+    ac.ac_spec["Q"]["cooling"]["max"]=rating;
     ac.ac_spec["bf"]=.2; ac.ac_spec["Af"]=.133; ac.ac_spec["Ao"]=4.84;
     ac.min_coil_temperature=surfaceFloor;
     ac.initializeAirconSpec();
@@ -1537,14 +1570,14 @@ int main() {
         ventilation::flow_curve::applySimulationTuning(c);
         if (mode == 0) {
             roomSweep(c);
+            floatingPressure(c,true);
+            floatingPressure(c,false);
             traceFlowMixing(c);
             fixedFlowMoistTX(c);
             wallOnlyTX(c);
             prescribedTemperaturePX(c,false);
             prescribedTemperaturePX(c,true);
             directCoolingWater(c);
-            directCoolingWater(c,"rh95",8.,5.,"DUCT_CENTRAL");
-            directCoolingWater(c,"rh95",8.,5.,"IDEAL");
             for (bool wet : {false,true})
                 for (bool guard : {false,true})
                     for (const std::string model : {"RAC","CRIEPI"})

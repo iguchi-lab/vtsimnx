@@ -18,6 +18,7 @@
 #include "core/ventilation/flow_jacobian.h"
 #include "core/ventilation/mass_flow.h"
 #include "core/ventilation/pressure_solver.h"
+#include "core/ventilation/pressure_components.h"
 #include "core/ventilation/passive_dead_end_reduction.h"
 #include <Eigen/Dense>
 #include <algorithm>
@@ -210,8 +211,17 @@ struct CoupledSystem {
     std::vector<double> x;
     int np = 0, nt = 0;
     std::optional<Duct> duct;
+    std::vector<std::pair<int,double>> pressureGauges;
 
-    PressureRows pressureRows() const { return {vg,plan,np,nt,duct ? &duct->fan : nullptr,water.get()}; }
+    PressureRows pressureRows() const { return {vg,plan,np,nt,duct ? &duct->fan : nullptr,water.get(),pressureGauges}; }
+
+    void bindPressureGauges() {
+        if (!np) return;
+        for (const auto& [root,component] : ventilation::pressureComponents(vg,pi)) {
+            if (component.hasFixedPressure || component.anchorParam<0) continue;
+            pressureGauges.emplace_back(component.anchorParam,vg[component.anchorVertex].current_p);
+        }
+    }
 
     int unknownCount() const { return pressureRows().unknownCount(); }
 
@@ -706,6 +716,7 @@ struct CoupledSystem {
         std::vector<bool> extra(tg.vertexCount(),false);
         if (!prepareEquipment(net,coupled,extra) || !prepareThermalRows(net,extra,result) ||
             !applyControlRows(net,extra,coupled,result)) return false;
+        bindPressureGauges();
         if (profile) profile->enter(NewtonProfile::Schur);
         return walls.eliminateWalls(net,plan,result);
     }
@@ -899,7 +910,7 @@ struct CoupledSystem {
         const auto maxAbs=[](const auto& block) {
             return block.size() ? block.template lpNorm<Eigen::Infinity>() : 0.;
         };
-        out.mass = maxAbs(out.residual.head(np));
+        out.mass = pressureRows().constrainGauges(y,out);
         out.heat = maxAbs(out.residual.tail(size-np));
         if (!out.residual.allFinite() || !out.jac.allFinite())
             out.mass = out.heat = INFINITY;
