@@ -35,7 +35,7 @@ jobs:
           trap=r'''        if (std::getenv("VTSIMNX_PROBE_SEQUENTIAL")) {
               std::cerr << "SEQ_PROBE\t" << loopMeta
                         << '\t' << (mode.name.empty() ? "-" : mode.name)
-                        << "\t" << lastFailure << "\t-\t" << (attempt ? "attempted" : "not_attempted")
+                        << "\t" << (attempt ? lastFailure : "skipped") << "\t" << state.solveDuct << "\t" << (attempt ? "attempted" : "not_attempted")
                         << "\t-\t" << state.refinePressure << '\t' << ctx.constants.pressureCalc
                         << ctx.constants.temperatureCalc << ctx.constants.humidityCalc << "\t-\n";
               if (std::string_view(std::getenv("VTSIMNX_PROBE_SEQUENTIAL")) == "strict") {
