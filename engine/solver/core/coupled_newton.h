@@ -69,7 +69,8 @@ inline bool sufficientDecrease(double previous, double next, double scale) {
 template<class Accept>
 bool backtrack(Eigen::VectorXd& y, const Eigen::VectorXd& d, Accept accept, double initialScale = 1.) {
     Eigen::VectorXd candidate(y.size());
-    for (double scale = initialScale; scale >= initialScale/65536; scale *= 0.5) {
+    double scale=initialScale;
+    for (int probe=0; probe<=16 && scale>0.; ++probe, scale*=0.5) {
         candidate.head(d.size()) = y.head(d.size()) + scale*d;
         const auto fixed = y.size()-d.size();
         if (fixed) candidate.tail(fixed) = y.tail(fixed);
