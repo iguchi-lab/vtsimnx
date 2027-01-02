@@ -1659,10 +1659,12 @@ void moistDirect(SimulationConstants c) {
     sensible.moistEnthalpyEnabled = false;
     const char* ordinaryMode = selectedMode(vent,thermal,sensible);
     check(!ordinaryMode || std::string(ordinaryMode) != "newton_moist_coupled", "no enthalpy activation");
-    check(coupling_options::requestedMode() == nullptr, "moist reference preserves equipment policy");
+    check(ordinaryMode && !coupled_solver::TrialMode(ordinaryMode).method() &&
+          std::string(coupling_options::requestedMode()) == retired, "retired override is explicit for both energy equations");
     unsetenv("VTSIMNX_BETA_COUPLING");
     const char* sensibleDefault = selectedMode(vent,thermal,sensible);
-    check(ordinaryMode == sensibleDefault, "moist reference preserves sensible selection");
+    check(sensibleDefault && coupled_solver::TrialMode(sensibleDefault).coupled() &&
+          !coupled_solver::TrialMode(sensibleDefault).moist(), "default restores sensible coupling");
     setenv("VTSIMNX_BETA_COUPLING","0",1);
     check(std::string(selectedMode(vent,thermal,c)) == "0", "legacy sequential override");
     unsetenv("VTSIMNX_BETA_COUPLING");

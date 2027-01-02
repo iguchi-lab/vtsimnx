@@ -11,7 +11,7 @@ import app.solver_runner as sr
 
 @pytest.mark.parametrize("source_temp,expected", [(20.0, "ok"), (1000.0, "error")])
 def test_solver_provenance(isolated_solver, monkeypatch, source_temp, expected):
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
     monkeypatch.setenv("VTSIMNX_CRIEPI_LIFT_GUARD", "0")
     retired = {
         "VTSIMNX_BETA_MOIST_PT",
@@ -25,7 +25,7 @@ def test_solver_provenance(isolated_solver, monkeypatch, source_temp, expected):
     output = run_case(source_temp=source_temp)
     assert output["status"] == expected
     meta = output["solver_provenance"]
-    assert meta["environment"]["VTSIMNX_BETA_COUPLING"] == "moist_sequential"
+    assert meta["environment"]["VTSIMNX_BETA_COUPLING"] == "auto_hvac"
     assert meta["coupling_default_policy"] == "newton_small_dry_or_passive_moist"
     assert meta["environment"]["VTSIMNX_CRIEPI_LIFT_GUARD"] == "0"
     assert retired.isdisjoint(meta["environment"])

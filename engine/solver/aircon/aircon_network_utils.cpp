@@ -74,13 +74,11 @@ std::vector<SupplyOutlet> supplyOutlets(
         if (node.key == ac.in_node || node.key == ac.set_node ||
             node.getTypeCode() != VertexProperties::TypeCode::Normal || !node.calc_x ||
             node.v > 0.0 || node.moisture_capacity > 0.0 || node.heat_source != 0.0) continue;
-        if (std::none_of(candidates.begin(), candidates.end(),
-                         [target](const auto& c) { return c.vertex == target; }))
-        {
-            double ratio=1.;
-            const auto limit=passiveSupplyLimit(network, av, target, ratio);
-            candidates.push_back({target, limit, ratio});
-        }
+        if (std::any_of(candidates.begin(), candidates.end(),
+                        [target](const auto& c) { return c.vertex == target; })) continue;
+        double ratio=1.;
+        const auto limit=passiveSupplyLimit(network, av, target, ratio);
+        candidates.push_back({target, limit, ratio});
     }
     return candidates;
 }

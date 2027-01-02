@@ -375,9 +375,12 @@ struct CoupledSystem {
     }
 
 
-    void bindSupplyLimit(core::humidity::CoolingWaterUnit& unit,
-                         const std::vector<aircon::network_utils::SupplyOutlet>& plenums,
-                         const Vec& y) const {
+    core::humidity::CoolingWaterUnit coolingUnit(const CoolingRow& row, const Vec& y) const {
+        const auto& [i,inlet,plenums]=row;
+        core::humidity::CoolingWaterUnit unit{
+            vertexAtRow[i],inlet,temperatureAt(inlet,y,np),y[np+i],
+            water->terms.inflow[vertexAtRow[i]].front().second,temperatureColumn(inlet,np),np+i,
+            tg[vertexAtRow[i]].calc_p,moist.enabled};
         for (const auto& outlet : plenums) {
             if (!outlet.supplyXUpperBound) continue;
             const Vertex v=outlet.vertex;
@@ -389,6 +392,7 @@ struct CoupledSystem {
             unit.limitColumn=temperatureColumn(v,np);
             unit.limitSlope=ratio*aircon::latent::saturationHumidityUpperBoundSlope(t);
         }
+        return unit;
     }
 
     bool solveCoolingRows(const Vec& y, Evaluation& out, CoolingResponse& cooling) const {
@@ -396,13 +400,7 @@ struct CoupledSystem {
         auto& ctx=water->network.humiditySolverContext();
         std::vector<core::humidity::CoolingWaterUnit> units;
         units.reserve(reducedCooling.size());
-        for (const auto& [i,inlet,plenums] : reducedCooling) {
-            auto& unit=units.emplace_back(core::humidity::CoolingWaterUnit{
-                vertexAtRow[i],inlet,temperatureAt(inlet,y,np),y[np+i],
-                water->terms.inflow[vertexAtRow[i]].front().second,temperatureColumn(inlet,np),np+i,
-                tg[vertexAtRow[i]].calc_p,moist.enabled});
-            bindSupplyLimit(unit,plenums,y);
-        }
+        for (const auto& row : reducedCooling) units.push_back(coolingUnit(row,y));
         cooling=core::humidity::reduceCoolingFleet(tg,ctx,std::move(units),water->tolerance,out.humidity,&out.assemblyFailure);
         return cooling.has_value();
     }
