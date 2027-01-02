@@ -82,6 +82,9 @@ def test_connected_capacity_and_balances(tmp_path, n, heating, seconds):
     assert np.max(total) <= rating + .001
     assert np.any((total > .99 * rating) & (np.abs(unmet) > .1))
     assert np.all(total[~scheduled] == 0.)
+    # A feasible total load can still violate the discharge limit at low flow.
+    active = total > 0.
+    assert np.all(supply[active] <= 60.) if heating else np.all(supply[active] >= 5.)
     assert np.all(power[~scheduled] == 0.)
 
     # Independent backward-Euler balances, including storage and both directions of exchange.

@@ -93,7 +93,13 @@ inline TimestepInitialState captureTimestepInitialState(ThermalNetwork& thermalN
     data_profile::Timer dataTimer(data_profile::Phase::StateCapture);
     TimestepInitialState initial;
     if (humidityCalc) {
-        captureInitialMoisture(thermalNetwork.getGraph(), initial.humidityX, initial.moistureW);
+        const auto& graph = thermalNetwork.getGraph();
+        initial.humidityX.resize(graph.vertexCount());
+        initial.moistureW.resize(graph.vertexCount());
+        for (auto v : graph.vertices()) {
+            initial.humidityX[v] = graph[v].current_x;
+            initial.moistureW[v] = graph[v].current_w;
+        }
     }
     return initial;
 }

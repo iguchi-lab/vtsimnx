@@ -903,6 +903,8 @@ def test_reduced_ptx_direct_cooling_fleet(verification, solver_workdir, monkeypa
             assert abs(mi[k]-ms[k])<2e-8
             assert -.02<=q[k]+latent[k]<=5400.02 and latent[k]>=-.02
             if ms[k]>1e-6:
+                if q[k] > .02:
+                    assert sa <= 60. if heating else sa >= 5.
                 assert sx<=xi+1e-8
                 sign=-1. if heating else 1.
                 assert q[k]+latent[k]==pytest.approx(sign*ms[k]*(h(a,xi)-h(sa,sx)),abs=.03)

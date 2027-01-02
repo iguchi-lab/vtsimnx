@@ -24,9 +24,7 @@ double currentRatio(const VentilationNetwork& network, const VertexProperties& n
 } // namespace
 
 void AirconController::restoreAirflowCandidate(ThermalNetwork& thermal, VentilationNetwork& ventilation) {
-    const auto& snap = timestep_.candidate.value();
-    snap.network.restore(thermal.getGraph(), ventilation.getGraph());
-    timestep_.restoreTrial(snap.trial);
+    timestep_.candidate.value().restore(thermal.getGraph(), ventilation.getGraph(), timestep_);
     thermal.syncFlowRatesFromVentilationNetwork(ventilation);
 }
 
@@ -290,7 +288,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         if (simultaneous && solvedAlternative && timestep_.candidate && timestep_.candidate->key == key) {
             restoreAirflowCandidate(thermal, ventilation);
         } else {
-            timestep_.saveCandidate(key, search.ratio).network.capture(thermal.getGraph(), ventilation.getGraph());
+            timestep_.saveCandidate(key, search.ratio, thermal.getGraph(), ventilation.getGraph());
         }
         search.ratio = next->ratio;
         timestep_.beginAirflowTrial(key, *next, getAirconKeys());

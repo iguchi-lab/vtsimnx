@@ -215,13 +215,11 @@ auto solveHumidityFromInitialState(InnerCouplingContext& ctx,
                                    const detail::TimestepInitialState& initial,
                                    const std::string& meta, bool coupled) {
     initial.restoreMoisture(ctx.thermal.getGraph(), ctx.ventilation, coupled);
-    const auto start = std::chrono::steady_clock::now();
+    const StageTimer stage;
     const auto stats = core::humidity::updateHumidityIfEnabled(
         ctx.constants, ctx.ventilation, ctx.thermal.getGraph(), std::as_const(ctx.thermal).nodeStateView(), ctx.humidity,
         ctx.timings, meta, coupled ? &initial.humidityX : nullptr, ctx.metrics);
-    if (ctx.metrics)
-        ctx.metrics->humidityMs += std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - start).count();
+    if (ctx.metrics) ctx.metrics->humidityMs += stage.elapsedMs();
     return stats;
 }
 

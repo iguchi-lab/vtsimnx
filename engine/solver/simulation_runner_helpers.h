@@ -57,7 +57,6 @@ struct SeparatedHeatSources {
 };
 
 void prepareTrialHeatSources(Graph& graph, SeparatedHeatSources& src, bool latentActive);
-void captureScheduledHeatSources(const Graph& graph, SeparatedHeatSources& src);
 void composeHeatSourcesIntoGraph(Graph& graph, const SeparatedHeatSources& src);
 
 struct LatentUpdate {
@@ -76,7 +75,6 @@ LatentUpdate relaxLatentHeat(const std::vector<double>& raw, double relaxation,
                              std::vector<double>& applied);
 
 void capturePrevTempsByVertex(const Graph& graph, std::vector<double>& prevTempsByVertex);
-void captureInitialMoisture(const Graph& graph, std::vector<double>& x, std::vector<double>& w);
 
 struct HumiditySample {
     Vertex vertex;

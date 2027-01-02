@@ -11,8 +11,7 @@
 #include "utils/utils.h"
 
 #include <algorithm>
-#include <chrono>
-#include <memory>
+#include <optional>
 
 CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
                                               ThermalNetwork& thermalNetwork,
@@ -36,19 +35,15 @@ CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
         const auto windKeys = ventilation::identifyWindPressureNodes(
             ventNetwork.getGraph(), constants.windPressureNodes, logs);
         ventilation::PassiveDeadEndReduction reduction(ventNetwork.getGraph());
-        std::unique_ptr<ScopedLogSection> pressureScope;
-        if (logEnabled) pressureScope = std::make_unique<ScopedLogSection>(logs, "圧力計算");
+        std::optional<ScopedLogSection> pressureScope;
+        if (logEnabled) pressureScope.emplace(logs, "圧力計算");
         PressureSolveResult pressureResult;
         {
             ScopedTimer timer(timings, "pressure_solve_iteration", meta);
-            const auto t0 = std::chrono::steady_clock::now();
+            const StageTimer stage;
             pressureResult = ventilation::solvePressureWithWindContinuation(
                 ventNetwork, constants, logs, refinePressure, windKeys, metrics);
-            if (metrics) {
-                const auto t1 = std::chrono::steady_clock::now();
-                metrics->pressureMs +=
-                    std::chrono::duration<double, std::milli>(t1 - t0).count();
-            }
+            if (metrics) metrics->pressureMs += stage.elapsedMs();
         }
         reduction.expand(
             pressureResult,
@@ -87,18 +82,16 @@ CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
         thermalNetwork.syncFlowRatesFromVentilationNetwork(ventNetwork);
         // 熱流の内訳は採用状態の validateCurrentState で一度だけ確定する（反復中は収支のみ）
         thermalNetwork.setDeferHeatBreakdown(true);
-        std::unique_ptr<ScopedLogSection> thermalScope;
-        if (logEnabled) thermalScope = std::make_unique<ScopedLogSection>(logs, "熱計算");
+        std::optional<ScopedLogSection> thermalScope;
+        if (logEnabled) thermalScope.emplace(logs, "熱計算");
         {
             ScopedTimer timer(timings, "thermal_solve_iteration", meta);
             const auto statsBefore =
                 ThermalSolverLinearDirect::getDirectTCacheStats(thermalNetwork.directTContext());
-            const auto t0 = std::chrono::steady_clock::now();
+            const StageTimer stage;
             thermalNetwork.solveTemperature(constants, logs);
             if (metrics) {
-                const auto t1 = std::chrono::steady_clock::now();
-                metrics->thermalMs +=
-                    std::chrono::duration<double, std::milli>(t1 - t0).count();
+                metrics->thermalMs += stage.elapsedMs();
                 const auto statsAfter =
                     ThermalSolverLinearDirect::getDirectTCacheStats(thermalNetwork.directTContext());
                 metrics->thermalRhsOnlyBuilds +=

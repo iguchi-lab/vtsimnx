@@ -9,7 +9,6 @@
 #include "utils/utils.h"
 
 #include <algorithm>
-#include <chrono>
 #include <string>
 #include <utility>
 #include <vector>
@@ -98,11 +97,10 @@ AirconRecomputeReason runAirconIteration(AirconIterationContext& ctx,
 
     const auto timed = [&](int stage, const char* label, auto evaluate) {
         ScopedTimer timer(ctx.run.timings, label, meta);
-        const auto start = std::chrono::steady_clock::now();
+        const StageTimer clock;
         const bool result = evaluate();
         if (metrics) {
-            const auto elapsed = std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - start).count();
+            const double elapsed = clock.elapsedMs();
             metrics->airconMs += elapsed;
             if (trace) trace->stageMs[stage] = elapsed;
         }

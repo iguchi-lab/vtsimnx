@@ -32,11 +32,26 @@ struct AirconTrialState {
     std::unordered_map<std::string, airflow::FanSpeedFixedPoint> fanSpeedFixedPoint;
 };
 
-struct HumidityCandidateSnapshot {
+// A retry must restore the control state that produced the network values.
+// The state type decides which search histories survive rollback.
+template<class Control>
+struct TrialSnapshot {
+    simulation::detail::CoupledNetworkRuntimeState network;
+    Control control;
+
+    void capture(const Graph& thermal, const Graph& vent, const Control& state) {
+        network.capture(thermal, vent);
+        control = state;
+    }
+    void restore(Graph& thermal, Graph& vent, Control& state) const {
+        network.restore(thermal, vent);
+        state = control;
+    }
+};
+
+struct HumidityCandidateSnapshot : TrialSnapshot<AirconTrialState> {
     std::string key;
     double ratio = 0.0;
-    simulation::detail::CoupledNetworkRuntimeState network;
-    AirconTrialState trial;
 };
 
 // 風量探索は候補をまたぐ。試した比率と未試行の候補を保存・復元の対象から外す。
@@ -61,17 +76,14 @@ struct AirconTimestepSearches : AirconTrialState {
 
     std::optional<HumidityCandidateSnapshot> candidate;
 
-    HumidityCandidateSnapshot& saveCandidate(const std::string& key, double ratio) {
+    void saveCandidate(const std::string& key, double ratio, const Graph& thermal, const Graph& vent) {
         if (!candidate) candidate.emplace();
         candidate->key = key;
         candidate->ratio = ratio;
-        captureTrial(candidate->trial);
-        return *candidate;
+        candidate->capture(thermal, vent, *this);
     }
 
     void clearTimestep() { *this = {}; }
-    void captureTrial(AirconTrialState& out) const { out = *this; }
-    void restoreTrial(const AirconTrialState& in) { AirconTrialState::operator=(in); }
 };
 
 // 再試行で戻すのは、求解中に変化する起動判定と前回の署名のみ。

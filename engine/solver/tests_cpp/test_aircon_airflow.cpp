@@ -17,7 +17,8 @@ void testAirflowTrialState() {
     search.boundaryIterations["a"] = {};
     search.humidityAirflowSearch["a"].tried = {1.};
     search.onOffHold["a"] = {};
-    search.saveCandidate("a", 1.);
+    Graph thermal, vent;
+    search.saveCandidate("a", 1., thermal, vent);
     search.beginAirflowTrial("a", {0., 27., false}, {"a", "b"});
     expectTrue(search.humidityFloorBlocked.count("a") && !search.humidityFanTrialDone.count("a"),
                "off trial blocks floor and clears fan status");
@@ -27,7 +28,7 @@ void testAirflowTrialState() {
     expectTrue(search.humiditySearchRebase.size() == 2, "all coupled intervals invalidated");
     search.humidityAirflowSearch["a"].tried.push_back(.2);
     expectTrue(search.onOffHold.empty(), "new airflow clears local switch history");
-    search.restoreTrial(search.candidate->trial);
+    search.candidate->restore(thermal, vent, search);
     expectTrue(search.onOffHold.count("a"), "rejection restores switch history");
     expectTrue(search.humidityAirflowSearch.at("a").tried.size() == 2 &&
                search.humiditySearchRebase.empty() && search.humidityFanTrialDone.count("a") &&

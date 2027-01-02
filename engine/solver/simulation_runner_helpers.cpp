@@ -75,17 +75,6 @@ std::size_t effectiveMaxAirconControlIterations(const SimulationConstants& const
                                                     : constants.maxInnerIterations;
 }
 
-void captureScheduledHeatSources(const Graph& graph, SeparatedHeatSources& src) {
-    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::StateCapture);
-    const size_t nV = static_cast<size_t>(graph.vertexCount());
-    src.scheduled.resize(nV);
-    src.humidityLatent.assign(nV, 0.0);
-    for (auto v : graph.vertices()) {
-        src.scheduled[static_cast<size_t>(v)] = graph[v].heat_source;
-    }
-    src.scheduleChanged = false;
-}
-
 void prepareTrialHeatSources(Graph& graph, SeparatedHeatSources& src, bool latentActive) {
     // Without latent feedback, aircon retries retain the captured schedule.
     if (!latentActive && !src.scheduleChanged) return;
@@ -155,15 +144,6 @@ void capturePrevTempsByVertex(const Graph& graph, std::vector<double>& prevTemps
     prevTempsByVertex.resize(vCount);
     for (auto v : graph.vertices()) {
         prevTempsByVertex[static_cast<size_t>(v)] = graph[v].current_t;
-    }
-}
-
-void captureInitialMoisture(const Graph& graph, std::vector<double>& x, std::vector<double>& w) {
-    x.resize(graph.vertexCount());
-    w.resize(graph.vertexCount());
-    for (auto v : graph.vertices()) {
-        x[v] = graph[v].current_x;
-        w[v] = graph[v].current_w;
     }
 }
 

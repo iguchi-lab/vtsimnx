@@ -345,15 +345,15 @@ void testAirconTimestepSearchInventory() {
     aircon::AirconTimestepSearches searches;
     searches.capacityFlowBoost.insert("AC");
     searches.humidityAirflowSearch["AC"].ratio = 0.4;
-    aircon::AirconTrialState trial;
-    searches.captureTrial(trial);
+    Graph trialThermal, trialVent;
+    searches.saveCandidate("AC", .4, trialThermal, trialVent);
     searches.capacityFlowBoost.clear();
     auto& search = searches.humidityAirflowSearch["AC"];
     search.ratio = 0.9;
     search.tried.push_back(0.4);
     search.pending.push_back(0.7);
     searches.humidityAirflowSearch["AC2"].ratio = 0.6;
-    searches.restoreTrial(trial);
+    searches.candidate->restore(trialThermal, trialVent, searches);
     expectTrue(searches.capacityFlowBoost.count("AC") == 1, "trial restore puts boost back");
     expectTrue(searches.humidityAirflowSearch["AC"].ratio == 0.9,
                "humidity airflow search is not restored from the trial snapshot");

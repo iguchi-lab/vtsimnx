@@ -102,7 +102,7 @@ private:
     std::unordered_map<std::string, AirconRequestedMode> lastAppliedMode_;
     std::unordered_map<std::string, aircon::onoff::OnOffDurationState> durations_;
     aircon::AirconAttemptWarmState warm_;
-    simulation::detail::CoupledNetworkRuntimeState attemptStateBuffer_;
+    aircon::TrialSnapshot<aircon::AirconAttemptWarmState> attempt_;
     void restoreAirflowCandidate(ThermalNetwork& thermal, VentilationNetwork& ventilation);
 
     aircon::operating_point::CoolingRequest coolingRequest(
@@ -242,8 +242,6 @@ public:
     }
     bool hasCapacityFlowBoost() const { return !timestep_.capacityFlowBoost.empty(); }
     bool moistEnthalpyEnabled() const { return moistEnthalpyEnabled_; }
-    // 時間段階の再試行で巻き戻す状態の置き場（中身は呼び出し側が毎回書き換える）。
-    simulation::detail::CoupledNetworkRuntimeState& attemptStateBuffer() { return attemptStateBuffer_; }
     acmodel::AirconSpec* getModel(const std::string& airconKey) const;
     ~AirconController();
 
@@ -431,8 +429,8 @@ public:
         timestep_.clearTimestep();
     }
 
-    void captureAttemptWarmState(aircon::AirconAttemptWarmState& out) const { out = warm_; }
-    void restoreAttemptWarmState(const aircon::AirconAttemptWarmState& state) { warm_ = state; }
+    void captureAttempt(const Graph& thermal, const Graph& vent) { attempt_.capture(thermal, vent, warm_); }
+    void restoreAttempt(Graph& thermal, Graph& vent) { attempt_.restore(thermal, vent, warm_); }
 
     /** 空調署名ウォームスタート状態をクリア（モデル再初期化時） */
     void clearCouplingWarmStart();
