@@ -96,6 +96,8 @@ struct TimestepSolveMetrics {
     std::size_t solveTimesteps = 0;          // 連成を回したタイムステップ数（run 集約用）
     std::size_t outerIterationsGe3 = 0;      // outerIterations >= 3 のタイムステップ数
     std::size_t coupledIterations = 0; // 内側連成の累積回数（外側をまたぐ）
+    std::size_t airflowTrialRejected = 0;
+    std::size_t airflowOutletRejected = 0;
     std::size_t pressureSolveCalls = 0;
     std::size_t pressureFallbackCount = 0;
     std::size_t pressureNewtonAccepted = 0;    // 自前 Newton で受理した圧力計算の回数
@@ -176,6 +178,8 @@ struct TimestepSolveMetrics {
             {"outer_iterations_ge3", outerIterationsGe3},
             {"coupled_iterations", coupledIterations},
             {"pressure_solver", "native"},
+            {"airflow_trial_rejected", airflowTrialRejected},
+            {"airflow_outlet_rejected", airflowOutletRejected},
             {"pressure_solve_calls", pressureSolveCalls},
             {"pressure_fallback_count", pressureFallbackCount},
             {"pressure_newton_accepted", pressureNewtonAccepted},

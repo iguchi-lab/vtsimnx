@@ -1085,13 +1085,12 @@ bool tryDirection(const CoupledSystem& model, Vec& y, Evaluation& ev, const Vec&
         if (!valid(candidate, model.nt, model.duct.has_value())) return false;
         auto trial = evaluate(candidate);
         if (!accept(trial,scale)) return false;
-        // Near zero flow a square-root opening can flip almost the
-        // entire mass defect. In that case try the ordinary half step.
-        if (scale == 1. && model.np && ev.mass/massTol >= ev.heat/heatTol &&
-            trial.mass > massTol && trial.mass > 0.5*ev.mass) {
-            Eigen::Index row;
-            ev.residual.head(model.np).cwiseAbs().maxCoeff(&row);
-            if (ev.residual[row]*trial.residual[row] < -0.5*ev.mass*ev.mass) return false;
+        // Use the existing half-step search for both air and heat imbalance.
+        if (scale == 1. && trial.norm() > 1. && trial.norm() > 0.5*ev.norm()) {
+            const auto n = ev.residual.size()-model.np;
+            const bool pressure = model.np && ev.mass/massTol >= ev.heat/heatTol;
+            if (pressure ? newton::reversesDominantRow(ev.residual.head(model.np), trial.residual.head(model.np))
+                         : newton::reversesDominantRow(ev.residual.tail(n), trial.residual.tail(n))) return false;
         }
         ev = std::move(trial);
         return true;
