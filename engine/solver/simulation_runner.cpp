@@ -101,11 +101,10 @@ static void commitAttemptResult(simulation::Context& ctx, CoupledStepData& step,
                                 const SeparatedHeatSources& heatSources, TimestepResult& timestepResultOut) {
     ctx.aircon.observeAirconStateSignature(airconStateSignature(ctx.thermal));
 
-    const auto sharedNodeState = makeSharedNodeStateArgs(ctx.thermal);
     const auto concStats = transport::updateConcentrationIfEnabled(ctx.constants,
                                             ctx.ventilation,
-                                            sharedNodeState.nodeGraph,
-                                            sharedNodeState.nodeState,
+                                            ctx.thermal.getGraph(),
+                                            std::as_const(ctx.thermal).nodeStateView(),
                                             ctx.contaminant,
                                             ctx.logs,
                                             ctx.timings,
@@ -358,14 +357,11 @@ struct AttemptControl {
                                     "Humidity airflow candidate limit exceeded");
     }
 
-    simulation::AirconIterationAction advance(const FlowRateMap& flows, std::optional<double> band, int pass) {
+    AirconRecomputeReason advance(const FlowRateMap& flows, std::optional<double> band, int pass) {
         const auto meta = simulation::appendLoopMeta(ctx.meta, pass);
-        auto ac = simulation::makeAirconIterationContext(ctx, meta);
-        ac.fanSearch = inner.fanSearch;
-        ac.ductCapacityLimited = inner.refreshDuctLimit;
+        simulation::AirconIterationContext ac{ctx, meta, inner.fanSearch, band, inner.refreshDuctLimit};
         if (tryRestart && ductPoint.useForControl(ctx.constants.moistEnthalpyEnabled, unit()))
             ac.ductPoint = &ductPoint;
-        ac.heatingRestartBandK = band;
         const auto action = runAirconIteration(ac, flows);
         if (!budget.count(action, inner.refreshDuctLimit))
             throw simulation::Error(simulation::ErrorCode::HumidityNotConverged,
@@ -416,7 +412,6 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
     resetAttemptMetrics(ctx);
 
     const bool logEnabled = (ctx.constants.logVerbosity > 0);
-    int totalIterations = 0;
     CoupledStepData step;
 
     const TimestepInitialState initial =
@@ -477,7 +472,7 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
             try {
                 if (ctx.constants.moistEnthalpyEnabled && budget.boundary > budget.maxBoundary / 2)
                     innerCtx.refineMoistureBoundary(1e-6, ctx.constants.pressureCalc);
-                runInnerCoupling(innerCtx, logEnabled, iteration, initial, step, totalIterations,
+                runInnerCoupling(innerCtx, logEnabled, iteration, initial, step,
                                  heatSources, forceMinTwo && iteration == 0);
             } catch (const simulation::OppositeModeOutletTemperatureError&) {
                 throw; // The mode retry owns this failure.
@@ -494,7 +489,7 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
             ensureControlFlows(ctx, step);
             band.selectBoundaries(ctx, iteration);
             const auto airconAction = control.advance(step.flowRates, heatingRestartBandK, loopIndex1Based);
-            if (airconAction != simulation::AirconIterationAction::Accept) {
+            if (airconAction != AirconRecomputeReason::None) {
                 const auto reason = simulation::airconPassName(airconAction);
                 innerCtx.changedBoundary = reason;
                 recordPass(reason);
@@ -553,7 +548,7 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
     commitAttemptResult(ctx, step, heatSources, timestepResultOut);
 
     if (condensation) condensation->finish(ctx.thermal.getGraph(), metrics);
-    logTimestepFinished(ctx.logs, logEnabled, totalIterations);
+    logTimestepFinished(ctx.logs, logEnabled, metrics->coupledIterations);
     metrics->finalizeTimestepOuterStats();
     return AttemptResult::Committed;
 }
@@ -796,9 +791,6 @@ static void solveWithBand(simulation::Context& ctx, TimestepResult& timestepResu
 
 void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResult& timestepResultOut) {
     auto& thermalNetwork = ctx.thermal;
-    auto* metrics = ctx.metrics;
-    metrics->offOutletRetryAccepted = 0;
-    metrics->offOutletRetryRejected = 0;
     TimestepAttemptStart start(ctx.aircon.attemptStateBuffer());
     AutoBandControl band(ctx);
     start.capture(ctx);

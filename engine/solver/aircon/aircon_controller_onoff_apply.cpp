@@ -109,8 +109,7 @@ void AirconController::finalizeOrdinaryMinProcess(
     const aircon::onoff::OnOffPolicy& policy,
     const aircon::onoff::MinProcessPlan& plan,
     bool useRequiredHeat,
-    bool decidedOn,
-    bool humidityControlEnabled) const {
+    bool decidedOn) const {
     if (!decidedOn) {
         nodeProps.aircon_step.aircon_min_process_hold = false;
         return;
@@ -121,8 +120,8 @@ void AirconController::finalizeOrdinaryMinProcess(
     // DUCT の風量は生の設定維持負荷を参照する。最低能力は風量則側で下限として適用。
     // ideal_room_load は理想 Qreq を報告するため上書きしない。
     if (aircon::onoff::shouldOverwriteRequiredHeat(
-            policy, plan, humidityControlEnabled,
-            aircon::airflow::isDuctCentralModel(nodeProps), decidedOn) &&
+            policy, plan, false,
+            aircon::airflow::isDuctCentralModel(nodeProps), true) &&
         std::isfinite(nodeProps.required_heat_w)) {
         nodeProps.required_heat_w =
             aircon::onoff::signedMinProcessHeatW(plan.modeKey, plan.heatW);

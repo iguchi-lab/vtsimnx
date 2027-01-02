@@ -798,8 +798,9 @@ void testCoolingSupplyHumiditySameTimestepPropagation() {
     const bool changed =
         aircon::latent::applySupplyHumidityToAirconNode(thermal, "AC", loads);
     expectTrue(changed, "supplyX apply reports change");
-    expectTrue(simulation::decideAirconIterationAction(false, true, false, changed) ==
-                   simulation::AirconIterationAction::RecomputeForSupplyHumidity,
+    expectTrue(simulation::decideAirconIterationAction(
+                   changed ? AirconRecomputeReason::SupplyHumidityChanged : AirconRecomputeReason::None) ==
+                   AirconRecomputeReason::SupplyHumidityChanged,
                "outer loop requests recompute for supply humidity");
 
     // 3) 再計算相当の湿度更新 → 同一ステップで室湿度が低下
@@ -867,13 +868,14 @@ void testPassthroughHumidityOnOffClearsDrySupply() {
     thermal.addNode(IN);
     thermal.addNode(AC);
 
-    expectTrue(!aircon::latent::applyPassthroughHumidityToAirconNode(thermal, "AC", 1e-9),
-               "OFF has no fixed humidity boundary to change");
+    const bool boundaryChanged = aircon::latent::applyPassthroughHumidityToAirconNode(thermal, "AC", 1e-9);
+    expectTrue(!boundaryChanged, "OFF has no fixed humidity boundary to change");
     expectNear(thermal.getNode("AC").current_x, 0.008, 0.0, "OFF humidity is left to the mixing solve");
     expectNear(thermal.getNode("AC").aircon_moisture_removal_kg_s, 0.0, 0.0, "OFF clears removal");
-    expectTrue(simulation::decideAirconIterationAction(false, true, false, true) ==
-                   simulation::AirconIterationAction::RecomputeForSupplyHumidity,
-               "OFF supply reset triggers outer recompute");
+    expectTrue(simulation::decideAirconIterationAction(
+                   boundaryChanged ? AirconRecomputeReason::SupplyHumidityChanged : AirconRecomputeReason::None) ==
+                   AirconRecomputeReason::None,
+               "OFF mixing adds no fixed supply humidity retry");
 
     thermal.getNode("IN").current_x = 0.012 + 5e-5;
     expectTrue(!aircon::latent::applyPassthroughHumidityToAirconNode(thermal, "AC", 1e-9),

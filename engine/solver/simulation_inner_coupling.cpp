@@ -1,3 +1,4 @@
+#include <utility>
 #include "simulation_inner_coupling.h"
 #include "simulation_inner_state.h"
 #include "core/coupled_solver.h"
@@ -72,30 +73,6 @@ bool stalledPassiveAircon(const Graph& graph, const HumidityNetworkTerms& terms)
     return false;
 }
 
-using detail::InnerCouplingAction;
-using detail::InnerCouplingEval;
-using detail::SeparatedHeatSources;
-
-using detail::calculateHumidityChangeByVertex;
-using detail::calculatePressureChange;
-using detail::calculateTemperatureChangeByVertex;
-using detail::captureCouplingPrevState;
-using detail::composeHeatSourcesIntoGraph;
-using detail::evaluateInnerCoupling;
-using detail::logHumiditySolverNotConverged;
-using detail::logInnerCouplingConverged;
-using detail::logInnerCouplingDelta;
-using detail::logInnerCouplingMaxIteration;
-using detail::logInnerCouplingNotNeeded;
-using detail::logPressureFallbackStop;
-using detail::makeSharedNodeStateArgs;
-using detail::LatentUpdate;
-using detail::relaxHumidityByVertex;
-using detail::anyUnphysicalCalcHumidity;
-using detail::couplingTemperatureTol;
-using detail::needsInnerCoupledIteration;
-using detail::CoupledDelta;
-
 std::string invalidStateDetail(const Graph& graph, bool temperature) {
     for (auto v : graph.vertices()) {
         const auto& node = graph[v];
@@ -145,13 +122,11 @@ struct FanRetryPolicy {
     bool coupledFan;
 };
 
-using detail::TemperatureChange;
-
 enum class FanRetry { None, Boost, Correction, Heating };
 
 // A solved or reused PT state cannot drift between segregated solves.
 // Only an invalid heating outlet can still require a speed search.
-FanRetry retryOutletDrift(InnerCouplingContext& ctx, const TemperatureChange& trial) {
+FanRetry retryOutletDrift(InnerCouplingContext& ctx, const detail::TemperatureChange& trial) {
     if (!trial.unphysicalTemperature || !ctx.constants.pressureCalc ||
         !ctx.fanSearch) return FanRetry::None;
     return aircon::airflow::retryHeatingFan(ctx.ventilation, ctx.thermal, detail::kCouplingTemperatureAbsMax,
@@ -160,7 +135,7 @@ FanRetry retryOutletDrift(InnerCouplingContext& ctx, const TemperatureChange& tr
 
 // Each pass may change speed once: first boost, then correct, then check outlet drift.
 FanRetry adjustFan(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
-                   const FanRetryPolicy& policy, const TemperatureChange& trial,
+                   const FanRetryPolicy& policy, const detail::TemperatureChange& trial,
                    bool logEnabled) {
     auto& history = state.history;
     const auto coupledIter = state.coupledIter;
@@ -189,14 +164,14 @@ FanRetry adjustFan(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
 }
 
 // Keep a valid P,T pair as the next initial guess. Storage uses the immutable timestep history.
-std::optional<TemperatureChange> evaluateFanTrial(
+std::optional<detail::TemperatureChange> evaluateFanTrial(
         InnerCouplingContext& ctx, detail::InnerCouplingState& state,
         detail::CouplingObserver& observer, const FanRetryPolicy& policy,
         bool hvacSolved, bool logEnabled) {
     const auto& snap = state.snap;
     const auto trial = ctx.constants.temperatureCalc
-        ? calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature)
-        : TemperatureChange{};
+        ? detail::calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), snap.temperature)
+        : detail::TemperatureChange{};
     // A successful joint trial already solved the bounded speed row.
     if (hvacSolved && state.solveDuct && !state.history.reuseTransportState) return trial;
     const auto retry = adjustFan(ctx, state, policy, trial, logEnabled);
@@ -240,11 +215,10 @@ std::optional<TemperatureChange> evaluateFanTrial(
 auto solveHumidityFromInitialState(InnerCouplingContext& ctx,
                                    const detail::TimestepInitialState& initial,
                                    const std::string& meta, bool coupled) {
-    const auto shared = makeSharedNodeStateArgs(ctx.thermal);
-    initial.restoreMoisture(shared.nodeGraph, ctx.ventilation, coupled);
+    initial.restoreMoisture(ctx.thermal.getGraph(), ctx.ventilation, coupled);
     const auto start = std::chrono::steady_clock::now();
     const auto stats = core::humidity::updateHumidityIfEnabled(
-        ctx.constants, ctx.ventilation, shared.nodeGraph, shared.nodeState, ctx.humidity,
+        ctx.constants, ctx.ventilation, ctx.thermal.getGraph(), std::as_const(ctx.thermal).nodeStateView(), ctx.humidity,
         ctx.timings, meta, coupled ? &initial.humidityX : nullptr, ctx.metrics);
     if (ctx.metrics)
         ctx.metrics->humidityMs += std::chrono::duration<double, std::milli>(
@@ -259,7 +233,7 @@ std::optional<double> updateTrialHumidity(InnerCouplingContext& ctx,
                                           bool logEnabled) {
     const auto& snap = state.snap;
     state.lastHumiditySolveStats = solveHumidityFromInitialState(ctx, initial, loopMeta, true);
-    logHumiditySolverNotConverged(ctx.logs, logEnabled, state.lastHumiditySolveStats);
+    detail::logHumiditySolverNotConverged(ctx.logs, logEnabled, state.lastHumiditySolveStats);
     if (!state.lastHumiditySolveStats.converged) {
         if (!state.refinePressure && ctx.constants.pressureCalc &&
             state.coupledIter < detail::effectiveMaxCouplingIterations(ctx.constants) &&
@@ -273,10 +247,10 @@ std::optional<double> updateTrialHumidity(InnerCouplingContext& ctx,
             "Humidity solver did not converge during inner coupling");
     }
     bool invalidHumidity = false;
-    const double rawHumidityChange = calculateHumidityChangeByVertex(
+    const double rawHumidityChange = detail::calculateHumidityChangeByVertex(
         ctx.thermal.getGraph(), snap.humidity, false, &invalidHumidity);
     if (invalidHumidity) rejectTrialHumidity(ctx);
-    relaxHumidityByVertex(ctx.thermal.getGraph(), ctx.ventilation, snap.humidity, ctx.constants.humidityRelaxation);
+    detail::relaxHumidityByVertex(ctx.thermal.getGraph(), ctx.ventilation, snap.humidity, ctx.constants.humidityRelaxation);
     return rawHumidityChange;
 }
 
@@ -288,7 +262,7 @@ bool recoveryBoundarySettled(InnerCouplingContext& ctx,
     const auto hrvError = hrv::boundaryError(ctx.thermal,ctx.ventilation,ctx.constants.moistEnthalpyEnabled);
     const bool pressureBoundarySettled = !ctx.constants.pressureCalc ||
         ctx.constants.temperatureCalc || !ctx.constants.humidityCalc ||
-        calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), state.snap.temperature).maxChange <
+        detail::calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), state.snap.temperature).maxChange <
             detail::couplingTemperatureTol(ctx.constants);
     const bool checkHrvTemperature = ctx.constants.temperatureCalc ||
         (ctx.constants.pressureCalc && ctx.constants.humidityCalc);
@@ -303,11 +277,10 @@ bool recoveryBoundarySettled(InnerCouplingContext& ctx,
     return hrvSettled;
 }
 
-
 // A rejected variable-fan trial can still have a usable fixed-fan
 // solution. The outer controller owns fan and equipment acceptance.
 void solveTransport(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
-                          coupled_solver::TrialMode mode, const SeparatedHeatSources& heatSources,
+                          coupled_solver::TrialMode mode, const detail::SeparatedHeatSources& heatSources,
                           bool& controlOnly) {
     auto* trial = mode.automatic() ? ctx.automatic : nullptr;
     const char* rejection = nullptr;
@@ -332,7 +305,7 @@ void solveTransport(InnerCouplingContext& ctx, detail::InnerCouplingState& state
 bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                        detail::CouplingObserver& observer, CoupledStepData& step,
                        const std::string& loopMeta, coupled_solver::TrialMode mode,
-                       const SeparatedHeatSources& heatSources) {
+                       const detail::SeparatedHeatSources& heatSources) {
     auto* metrics = ctx.metrics;
     const bool fresh = state.needsTransportSolve();
     const bool solved = fresh && mode.coupled();
@@ -354,8 +327,7 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
     return solved;
 }
 
-
-LatentUpdate updateTrialLatent(InnerCouplingContext& ctx, SeparatedHeatSources& heatSources,
+detail::LatentUpdate updateTrialLatent(InnerCouplingContext& ctx, detail::SeparatedHeatSources& heatSources,
                                const detail::TimestepInitialState& initial, bool latentActive) {
     // Disabled attempts start with zero latent heat. The scheduled sources
     // have already been composed before the trial, including condensation.
@@ -364,30 +336,30 @@ LatentUpdate updateTrialLatent(InnerCouplingContext& ctx, SeparatedHeatSources& 
     auto& terms = workspace.terms;
     auto& bal = ctx.humidity.moistureBalanceBuffer();
     auto& graph = ctx.thermal.getGraph();
-    ctx.humidity.buildTerms(makeSharedNodeStateArgs(ctx.thermal).nodeState, ctx.ventilation, terms);
+    ctx.humidity.buildTerms(std::as_const(ctx.thermal).nodeStateView(), ctx.ventilation, terms);
     core::humidity::evaluateMoistureBalanceTerms(
         graph, terms, initial.humidityX, ctx.constants.timestep, bal);
     detail::evaluatePhaseChangeHeat(graph, bal, workspace.latentHeat,
                                     ctx.constants.moistEnthalpyEnabled ? &terms : nullptr);
     const auto update = detail::relaxLatentHeat(
         workspace.latentHeat, ctx.constants.latentRelaxation, heatSources.humidityLatent);
-    composeHeatSourcesIntoGraph(graph, heatSources);
+    detail::composeHeatSourcesIntoGraph(graph, heatSources);
     return update;
 }
 
-CoupledDelta measureTrialChanges(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
-                                 const TemperatureChange& trial,
+detail::CoupledDelta measureTrialChanges(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
+                                 const detail::TemperatureChange& trial,
                                  double rawHumidityChange,
-                                 const LatentUpdate& latent) {
+                                 const detail::LatentUpdate& latent) {
     const auto& snap = state.snap;
-    CoupledDelta delta{};
+    detail::CoupledDelta delta{};
     delta.temperatureChange = trial.maxChange;
     delta.humidityChange = rawHumidityChange;
     if (ctx.constants.pressureCalc) {
-        delta.pressureChange = calculatePressureChange(ctx.ventilation, snap.pressure);
+        delta.pressureChange = detail::calculatePressureChange(ctx.ventilation, snap.pressure);
         // Relaxation cannot increase the raw change. Moist density also sees prescribed boundaries.
         if (ctx.constants.ventilationMoistDensity && ctx.constants.humidityCouplingActive())
-            delta.humidityChange = std::max(rawHumidityChange, calculateHumidityChangeByVertex(
+            delta.humidityChange = std::max(rawHumidityChange, detail::calculateHumidityChangeByVertex(
                 ctx.thermal.getGraph(), snap.humidity, true));
     }
     delta.latentHeatChange = latent.change;
@@ -396,25 +368,25 @@ CoupledDelta measureTrialChanges(InnerCouplingContext& ctx, detail::InnerCouplin
 }
 
 bool finishCouplingTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
-                         detail::CouplingObserver& observer, const InnerCouplingEval& eval,
+                         detail::CouplingObserver& observer, const detail::InnerCouplingEval& eval,
                          bool hrvSettled, double appliedLatentW,
                          double rawHumidityChange, std::size_t minCouplingIters, bool logEnabled) {
     const auto coupledIter = state.coupledIter;
     const auto iterationLimit = detail::effectiveMaxCouplingIterations(ctx.constants);
-    if (eval.action == InnerCouplingAction::ThrowPressureNonConvergence) {
-        logPressureFallbackStop(ctx.logs, logEnabled);
+    if (eval.action == detail::InnerCouplingAction::ThrowPressureNonConvergence) {
+        detail::logPressureFallbackStop(ctx.logs, logEnabled);
         throw Error(ErrorCode::PressureNotConverged,
                     "Disabled final normal solve: stopping after fallback non-convergence");
     }
-    if (eval.action == InnerCouplingAction::BreakNoNeed) {
+    if (eval.action == detail::InnerCouplingAction::BreakNoNeed) {
         if (!hrvSettled) return false;
-        logInnerCouplingNotNeeded(ctx.logs, logEnabled);
+        detail::logInnerCouplingNotNeeded(ctx.logs, logEnabled);
         return true;
     }
 
-    logInnerCouplingDelta(ctx.logs, logEnabled, eval.delta, appliedLatentW, state.lastHumiditySolveStats);
+    detail::logInnerCouplingDelta(ctx.logs, logEnabled, eval.delta, appliedLatentW, state.lastHumiditySolveStats);
 
-    if (eval.action == InnerCouplingAction::BreakConverged) {
+    if (eval.action == detail::InnerCouplingAction::BreakConverged) {
         const bool moistDensityPressure = ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc;
         if (!hrvSettled) {
             // Recovery can remain unsettled after the room tolerances pass:
@@ -445,13 +417,13 @@ bool finishCouplingTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& 
         if (ctx.refreshDuctLimit && humidityActive &&
             rawHumidityChange > kHumidityReuseTolerance && coupledIter < iterationLimit)
             return false;
-        logInnerCouplingConverged(ctx.logs, logEnabled, coupledIter);
+        detail::logInnerCouplingConverged(ctx.logs, logEnabled, coupledIter);
         return true;
     }
     const bool reverse = state.history.sustainedReverseLoad(
         coupledIter, iterationLimit, ctx.reverseLoad);
-    if (eval.action == InnerCouplingAction::ThrowMaxIteration) {
-        logInnerCouplingMaxIteration(ctx.logs, logEnabled, coupledIter, eval,
+    if (eval.action == detail::InnerCouplingAction::ThrowMaxIteration) {
+        detail::logInnerCouplingMaxIteration(ctx.logs, logEnabled, coupledIter, eval,
                                      appliedLatentW, state.lastHumiditySolveStats);
         const Error limit(ErrorCode::CouplingMaxIterations,
                           "Maximum iteration count reached: stopping after maximum iteration count");
@@ -523,7 +495,7 @@ coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx) {
     const auto boundary = ctx.changedBoundary;
     ctx.changedBoundary = {};
     // A forced HVAC mode must not turn pressure-only runs into PT.
-    if (!needsInnerCoupledIteration(ctx.constants)) return coupled_solver::TrialMode{};
+    if (!detail::needsInnerCoupledIteration(ctx.constants)) return coupled_solver::TrialMode{};
     const coupled_solver::TrialMode mode(coupled_solver::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
     if (!mode.coupled()) throw Error(ErrorCode::CouplingUnavailable, "No coupled solve for this configuration");
     if (!ctx.constants.pressureCalc) validatePrescribedHumidity(ctx);
@@ -604,7 +576,7 @@ bool pressureSettledForHumidity(const InnerCouplingContext& ctx, const detail::I
 }
 
 void updateConvergencePredictors(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
-                                 CoupledDelta& delta, const MoistureCoupling& moisture, bool pressureSettled,
+                                 detail::CoupledDelta& delta, const MoistureCoupling& moisture, bool pressureSettled,
                                  double rawHumidityChange, double latentDefect) {
     // 熱→湿気の順に1回解いた結果が確定しているか（仕様書 第6章 §4）。
     // - 圧力が固定、または湿度に依存しない圧力・温度の連成解が確定
@@ -626,7 +598,6 @@ void updateConvergencePredictors(InnerCouplingContext& ctx, detail::InnerCouplin
     }
 }
 
-
 } // namespace
 
 void runDecoupledHumidityStep(InnerCouplingContext& ctx,
@@ -645,7 +616,7 @@ void runDecoupledHumidityStep(InnerCouplingContext& ctx,
                 "Humidity solver did not converge during decoupled humidity step");
         }
 
-        if (anyUnphysicalCalcHumidity(ctx.thermal.getGraph())) rejectTrialHumidity(ctx);
+        if (detail::anyUnphysicalCalcHumidity(ctx.thermal.getGraph())) rejectTrialHumidity(ctx);
 
         if (!hasRecovery || hrv::boundaryError(ctx.thermal, ctx.ventilation, false).humidity <
             hrvHumidityTolerance(ctx.constants)) break;
@@ -660,8 +631,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                       std::size_t outerIteration,
                       const detail::TimestepInitialState& initial,
                       CoupledStepData& step,
-                      int& totalIterations,
-                      SeparatedHeatSources& heatSources,
+                      detail::SeparatedHeatSources& heatSources,
                       bool forceMinTwoCouplingIters) {
     detail::InnerCouplingState state;
     auto& snap = state.snap;
@@ -686,12 +656,11 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
     while (true) {
         ++coupledIter;
-        ++totalIterations;
         if (metrics) ++metrics->coupledIterations;
 
         if (ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc)
             ctx.ventilation.syncTransportState(static_cast<const ThermalNetwork&>(ctx.thermal).nodeStateView());
-        captureCouplingPrevState(snap, ctx.ventilation, ctx.thermal, ctx.constants, moisture.active);
+        detail::captureCouplingPrevState(snap, ctx.ventilation, ctx.thermal, ctx.constants, moisture.active);
         if (hasRecovery && ctx.constants.pressureCalc && !ctx.constants.temperatureCalc && ctx.constants.humidityCalc)
             detail::capturePrevTempsByVertex(ctx.thermal.getGraph(), snap.temperature);
 
@@ -731,7 +700,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
         updateConvergencePredictors(ctx, state, delta, moisture, pressureSettled, rawHumidityChange, latent.defect);
         delta.firstPassExact |= exactReducedMoistTrial(ctx, state, hvacSolved, moisture);
 
-        const InnerCouplingEval eval = evaluateInnerCoupling(
+        const detail::InnerCouplingEval eval = detail::evaluateInnerCoupling(
             ctx.constants,
             moisture.active,
             moisture.latent,

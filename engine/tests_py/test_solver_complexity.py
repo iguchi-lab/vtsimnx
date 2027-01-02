@@ -185,7 +185,7 @@ LIMITS = [
     (ACCEPTANCE, "bool acceptedThermalConverged", 4, 2),
     (ACCEPTANCE, "bool acceptedHumidityConverged", 17, 3),
     (ACCEPTANCE, "bool acceptedLatentConverged", 5, 2),
-    ("simulation_aircon_iteration.cpp", "AirconIterationAction runAirconIteration", 26, 3),
+    ("simulation_aircon_iteration.cpp", "AirconRecomputeReason runAirconIteration", 26, 3),
     ("simulation_timestep_result.cpp", "void buildTimestepResult", 22, 4),
     (RUNNER, "static void resetAttemptMetrics", 4, 1),
     (RUNNER, "static AttemptResult runTimestepAttempt", 26, 4),

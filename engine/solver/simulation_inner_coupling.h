@@ -14,7 +14,6 @@ void runInnerCoupling(InnerCouplingContext& ctx,
                       std::size_t outerIteration,
                       const detail::TimestepInitialState& initial,
                       CoupledStepData& step,
-                      int& totalIterations,
                       detail::SeparatedHeatSources& heatSources,
                       bool forceMinTwoCouplingIters);
 

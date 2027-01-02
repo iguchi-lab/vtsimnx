@@ -12,14 +12,6 @@
 
 namespace simulation {
 
-enum class AirconIterationAction {
-    Accept,
-    RecomputeForFlow,
-    RecomputeForControl,
-    RecomputeForCapacity,
-    RecomputeForSupplyHumidity,
-};
-
 // 同一時刻内の反復上限。計測用の通算回数は風量候補の切替時にもリセットしない。
 struct AirconIterationBudget {
     const std::size_t maxControl;
@@ -36,8 +28,8 @@ struct AirconIterationBudget {
     }
 
     // 吹出湿度の反復だけ別枠で数える。false は湿度境界の上限到達。
-    bool count(AirconIterationAction action, bool& refreshDuctLimit) {
-        if (action == AirconIterationAction::RecomputeForSupplyHumidity) {
+    bool count(AirconRecomputeReason action, bool& refreshDuctLimit) {
+        if (action == AirconRecomputeReason::SupplyHumidityChanged) {
             if (boundary >= maxBoundary / 2) refreshDuctLimit = false;
             return ++boundary < maxBoundary;
         }
@@ -48,54 +40,41 @@ struct AirconIterationBudget {
     }
 };
 
-inline const char* airconPassName(AirconIterationAction action) {
-    switch (action) {
-        case AirconIterationAction::RecomputeForControl: return "onoff";
-        case AirconIterationAction::RecomputeForCapacity: return "capacity";
-        case AirconIterationAction::RecomputeForFlow: return "flow";
-        case AirconIterationAction::RecomputeForSupplyHumidity: return "humidity";
-        case AirconIterationAction::Accept: return "accepted";
-    }
-    return "unknown";
+// 配列順が同時変更時の優先順位。主因だけを計数し、全変更をマスクに残す。
+struct AirconIterationRule {
+    AirconRecomputeReason reason;
+    const char* label;
+    std::size_t TimestepSolveMetrics::*counter;
+};
+
+inline constexpr AirconIterationRule airconRules[] = {
+    {AirconRecomputeReason::OnOffChanged, "onoff", &TimestepSolveMetrics::airconOnOffRecalc},
+    {AirconRecomputeReason::CapacitySetpointChanged, "capacity", &TimestepSolveMetrics::airconCapacityRecalc},
+    {AirconRecomputeReason::AirflowChanged, "flow", &TimestepSolveMetrics::airconFlowAdjustRecalc},
+    {AirconRecomputeReason::SupplyHumidityChanged, "humidity", &TimestepSolveMetrics::airconSupplyHumidityRecalc},
+};
+
+inline const char* airconPassName(AirconRecomputeReason action) {
+    for (const auto& rule : airconRules)
+        if (rule.reason == action) return rule.label;
+    return action == AirconRecomputeReason::None ? "accepted" : "unknown";
 }
 
-/** ビットフラグから再計算アクションを決める（優先順位: ON/OFF > Capacity > Flow > Humidity）。 */
-inline AirconIterationAction decideAirconIterationAction(AirconRecomputeReason reasons) {
-    if (hasReason(reasons, AirconRecomputeReason::OnOffChanged)) {
-        return AirconIterationAction::RecomputeForControl;
+inline AirconRecomputeReason decideAirconIterationAction(AirconRecomputeReason reasons,
+                                                         TimestepSolveMetrics* metrics = nullptr) {
+    if (metrics) metrics->airconRecomputeReasonsMask |= static_cast<std::uint32_t>(reasons);
+    for (const auto& rule : airconRules) {
+        if (!hasReason(reasons, rule.reason)) continue;
+        if (metrics) ++(metrics->*rule.counter);
+        return rule.reason;
     }
-    if (hasReason(reasons, AirconRecomputeReason::CapacitySetpointChanged)) {
-        return AirconIterationAction::RecomputeForCapacity;
-    }
-    if (hasReason(reasons, AirconRecomputeReason::AirflowChanged)) {
-        return AirconIterationAction::RecomputeForFlow;
-    }
-    if (hasReason(reasons, AirconRecomputeReason::SupplyHumidityChanged)) {
-        return AirconIterationAction::RecomputeForSupplyHumidity;
-    }
-    return AirconIterationAction::Accept;
-}
-
-/** 外側1回分の再計算理由をメトリクスへ反映（主因のみカウント、マスクは OR）。 */
-inline AirconIterationAction recordAirconRecomputeMetrics(TimestepSolveMetrics* metrics,
-                                                          AirconRecomputeReason reasons) {
-    const auto action = decideAirconIterationAction(reasons);
-    if (!metrics) return action;
-    metrics->airconRecomputeReasonsMask |= static_cast<std::uint32_t>(reasons);
-    switch (action) {
-        case AirconIterationAction::RecomputeForControl: ++metrics->airconOnOffRecalc; break;
-        case AirconIterationAction::RecomputeForCapacity: ++metrics->airconCapacityRecalc; break;
-        case AirconIterationAction::RecomputeForFlow: ++metrics->airconFlowAdjustRecalc; break;
-        case AirconIterationAction::RecomputeForSupplyHumidity: ++metrics->airconSupplyHumidityRecalc; break;
-        case AirconIterationAction::Accept: break;
-    }
-    return action;
+    return AirconRecomputeReason::None;
 }
 
 namespace test_hooks {
 
 // 統合テスト用。設定時は本番の空調分岐をバイパスする。
-using AirconIterationOverride = std::optional<AirconIterationAction> (*)(AirconIterationContext&);
+using AirconIterationOverride = std::optional<AirconRecomputeReason> (*)(AirconIterationContext&);
 inline AirconIterationOverride& airconIterationOverride() {
     static AirconIterationOverride fn = nullptr;
     return fn;
@@ -114,7 +93,7 @@ struct ScopedAirconIterationOverride {
 
 } // namespace test_hooks
 
-AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
+AirconRecomputeReason runAirconIteration(AirconIterationContext& ctx,
                                          const FlowRateMap& flowRates);
 
 } // namespace simulation

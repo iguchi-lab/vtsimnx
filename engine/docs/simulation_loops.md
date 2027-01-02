@@ -65,8 +65,8 @@ flowchart TD
     D -->|Yes| F["内側で既に x 更新済<br/>decoupled は即 return（更新なし）"]
     E --> G["runAirconIteration"]
     F --> G
-    G --> H{"AirconIterationAction"}
-    H -->|Accept| I{"採用状態の共通受理検査"}
+    G --> H{"AirconRecomputeReason"}
+    H -->|None| I{"採用状態の共通受理検査"}
     H -->|Recompute*| B
     I -->|OK| J["濃度更新 → 結果構築"]
     I -->|NG・上限未満| B
@@ -79,7 +79,7 @@ flowchart TD
 
 - **`calc_flag.x=true` かつ `coupling.moisture_enabled=true`** のとき、湿気を内側で更新し、連成反復が必要な場合は湿度変化を収束判定に含めます。
 - **`calc_flag.x=true` かつ `coupling.moisture_enabled=false`** のとき、`runDecoupledHumidityStep` は外側ループの各周で 1 回更新します。それ以外は即 return します。
-- **濃度 `c`** は外側 Accept と共通受理検査の後、`calc_flag.c` が有効な場合に 1 回だけ更新します（空調判定には使いません）。
+- **濃度 `c`** は外側で再計算理由がなくなった時点 と共通受理検査の後、`calc_flag.c` が有効な場合に 1 回だけ更新します（空調判定には使いません）。
 
 ---
 
@@ -119,16 +119,16 @@ flowchart LR
     O["OnOffChanged"] --> C["CapacitySetpointChanged"]
     C --> F["AirflowChanged"]
     F --> H["SupplyHumidityChanged"]
-    H --> A["Accept"]
+    H --> A["None"]
 ```
 
 | アクション | 典型トリガ |
 |---|---|
-| `RecomputeForControl` | ON/OFF 変化 |
-| `RecomputeForCapacity` | 実効設定温度の能力制限補正 |
-| `RecomputeForFlow` | DUCT_CENTRAL の `fixed_flow` 補正（処理熱確定後） |
-| `RecomputeForSupplyHumidity` | 吹出絶対湿度のみ変化 |
-| `Accept` | 上記なし |
+| `OnOffChanged` | ON/OFF 変化 |
+| `CapacitySetpointChanged` | 実効設定温度の能力制限補正 |
+| `AirflowChanged` | DUCT_CENTRAL の `fixed_flow` 補正（処理熱確定後） |
+| `SupplyHumidityChanged` | 吹出絶対湿度のみ変化 |
+| `None` | 上記なし |
 
 メトリクスの読み方は [`aircon_control.md` §3.2](aircon_control.md#32-実装の呼出順) と [計測値の一覧](api_reference.md#計測値-resultmetrics) を参照。
 
@@ -260,16 +260,16 @@ flowchart TD
 ```mermaid
 flowchart TD
     A["1. controlAllAircons"] --> B{"ON/OFF 変化?"}
-    B -->|Yes| R2["RecomputeForControl"]
+    B -->|Yes| R2["OnOffChanged"]
     B -->|No| E["2. checkAndAdjustCapacity"]
     E --> F{"設定温度 or 吹出湿度?"}
-    F -->|能力| R3["RecomputeForCapacity"]
+    F -->|能力| R3["CapacitySetpointChanged"]
     F -->|湿度のみ / なし| C["3. checkAndAdjustDuctCentralAirflow"]
     C --> D{"風量変更?"}
-    D -->|Yes| R1["RecomputeForFlow"]
+    D -->|Yes| R1["AirflowChanged"]
     D -->|No| G{"吹出湿度のみ?"}
-    G -->|Yes| R4["RecomputeForSupplyHumidity"]
-    G -->|No| OK["Accept"]
+    G -->|Yes| R4["SupplyHumidityChanged"]
+    G -->|No| OK["None"]
 ```
 
 各段階は `AirconStateProposal` を積み上げ、理由を OR 集約します。
@@ -338,7 +338,7 @@ flowchart TB
 
 ## 採用状態の共通成功判定
 
-`AirconIterationAction::Accept` は制御状態が安定したことを表す。出力前に `simulation_acceptance.cpp` の `evaluateAcceptedState` が、[仕様 表 6-1](../../docs/specification/06_coupling.md#51-採用状態の受理検査) の検査を行う。湿気の未知数・固定境界の役割は `humiditySolveNode` で統一している（[moisture_network_phase1.md](moisture_network_phase1.md) §2）。
+`AirconRecomputeReason::None` は制御状態が安定したことを表す。出力前に `simulation_acceptance.cpp` の `evaluateAcceptedState` が、[仕様 表 6-1](../../docs/specification/06_coupling.md#51-採用状態の受理検査) の検査を行う。湿気の未知数・固定境界の役割は `humiditySolveNode` で統一している（[moisture_network_phase1.md](moisture_network_phase1.md) §2）。
 
 `log.verbosity > 0` では受理した各時刻に `[受入検査] 最終状態整合` と、熱・湿度・潜熱の残差を記録する（熱は `thermal_max_W` と温度欠損 `thermal_defect_K`）。熱の受理は `ThermalSolverLinearDirect::validateCurrentState` が `couplingTemperatureTol` で判定し、`[熱] 熱計算(採用状態)` に合否を記録する。不合格は `[受入検査] 熱の受理検査不合格`。回帰試験は `engine/tests_py/test_convergence_acceptance.py` が水分保存、遠隔制御の能力上限、暖冷房×ファン/固定流量の負荷急変、潜熱の偽収束を検証する。
 

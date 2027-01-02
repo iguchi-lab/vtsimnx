@@ -166,8 +166,7 @@ private:
                                     const aircon::onoff::OnOffPolicy& policy,
                                     const aircon::onoff::MinProcessPlan& plan,
                                     bool useRequiredHeat,
-                                    bool decidedOn,
-                                    bool humidityControlEnabled) const;
+                                    bool decidedOn) const;
 
     /** 1台分の電力[W]とCOPを推定する。logDetail が true のときのみ WARN と詳細1行を出力。失敗時は例外。 */
     std::pair<double, double> estimatePowerAndCOPForAircon(const std::string& airconKey,
@@ -452,5 +451,3 @@ public:
     /** 初回または署名変化時は true（内側連成の最低2回を要求） */
     bool shouldForceMinTwoCouplingIters(std::uint64_t currentSig) const;
 };
-
-

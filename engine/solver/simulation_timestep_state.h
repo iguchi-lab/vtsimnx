@@ -39,10 +39,12 @@ public:
     void retainTemperatures(const ThermalNetwork& thermalNetwork);
 
 private:
-    bool temperatureCalc_ = false;
-    std::vector<Vertex> capacityVertices_;
-    std::vector<Vertex> capacityRefVertices_;
-    std::vector<double> prevTempByVertex_;
+    struct CapacityHistory {
+        Vertex node;
+        Vertex reference;
+        double temperature = 0.0;
+    };
+    std::vector<CapacityHistory> capacities_;
     bool havePrevTemps_ = false;
 };
 
@@ -85,18 +87,6 @@ struct CouplingSnapshot {
     std::vector<double> temperature;
     HumiditySnapshot humidity;
 };
-
-struct SharedNodeStateArgs {
-    Graph& nodeGraph;
-    ConstNodeStateView nodeState;
-};
-
-inline SharedNodeStateArgs makeSharedNodeStateArgs(ThermalNetwork& thermalNetwork) {
-    return SharedNodeStateArgs{
-        thermalNetwork.getGraph(),
-        static_cast<const ThermalNetwork&>(thermalNetwork).nodeStateView(),
-    };
-}
 
 inline TimestepInitialState captureTimestepInitialState(ThermalNetwork& thermalNetwork,
                                                         bool humidityCalc) {

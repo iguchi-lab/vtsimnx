@@ -90,17 +90,10 @@ struct InnerCouplingContext {
 };
 
 struct AirconIterationContext {
-    AirconController& aircon;
-    ThermalNetwork& thermal;
-    VentilationNetwork& ventilation;
-    const SimulationConstants& constants;
-    std::ostream& logs;
-    TimingList& timings;
+    Context& run;
     std::string_view meta;
-    TimestepSolveMetrics* metrics = nullptr;
     aircon::airflow::HeatingFanSpeedSearch* fanSearch = nullptr;
     std::optional<double> heatingRestartBandK = std::nullopt;
-    long simulationTimestepIndex = 0;
     bool ductCapacityLimited = false;
     aircon::airflow::DuctOperatingPoint* ductPoint = nullptr;
 };
@@ -123,22 +116,6 @@ inline InnerCouplingContext makeInnerCouplingContext(Context& ctx) {
         ctx.meta,
         ctx.metrics,
         &ctx.automatic,
-    };
-}
-
-inline AirconIterationContext makeAirconIterationContext(Context& ctx, std::string_view meta) {
-    return AirconIterationContext{
-        ctx.aircon,
-        ctx.thermal,
-        ctx.ventilation,
-        ctx.constants,
-        ctx.logs,
-        ctx.timings,
-        meta,
-        ctx.metrics,
-        nullptr,
-        std::nullopt,
-        ctx.simulationTimestepIndex,
     };
 }
 

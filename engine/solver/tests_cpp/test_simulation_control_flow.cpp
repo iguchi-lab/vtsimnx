@@ -24,7 +24,6 @@
 
 namespace {
 
-using simulation::AirconIterationAction;
 using simulation::decideAirconIterationAction;
 using simulation::detail::CoupledDelta;
 using simulation::detail::InnerCouplingAction;
@@ -111,7 +110,7 @@ void expectEqAction(InnerCouplingAction actual, InnerCouplingAction expected, co
     }
 }
 
-void expectEqAircon(AirconIterationAction actual, AirconIterationAction expected, const std::string& msg) {
+void expectEqAircon(AirconRecomputeReason actual, AirconRecomputeReason expected, const std::string& msg) {
     if (actual != expected) {
         fail(msg + " (aircon action mismatch)");
     }
@@ -522,27 +521,26 @@ void testHumidityCouplingFlags() {
 
 void testAirconDecideActions() {
     using Reason = AirconRecomputeReason;
-    using simulation::recordAirconRecomputeMetrics;
     const auto flow = Reason::AirflowChanged;
     const auto control = Reason::OnOffChanged;
     const auto capacity = Reason::CapacitySetpointChanged;
     const auto humidity = Reason::SupplyHumidityChanged;
-    expectEqAircon(decideAirconIterationAction(flow | capacity), AirconIterationAction::RecomputeForCapacity,
+    expectEqAircon(decideAirconIterationAction(flow | capacity), AirconRecomputeReason::CapacitySetpointChanged,
                    "aircon: capacity wins over flow");
-    expectEqAircon(decideAirconIterationAction(control | capacity), AirconIterationAction::RecomputeForControl,
+    expectEqAircon(decideAirconIterationAction(control | capacity), AirconRecomputeReason::OnOffChanged,
                    "aircon: control wins");
-    expectEqAircon(decideAirconIterationAction(capacity), AirconIterationAction::RecomputeForCapacity,
+    expectEqAircon(decideAirconIterationAction(capacity), AirconRecomputeReason::CapacitySetpointChanged,
                    "aircon: capacity");
-    expectEqAircon(decideAirconIterationAction(flow), AirconIterationAction::RecomputeForFlow,
+    expectEqAircon(decideAirconIterationAction(flow), AirconRecomputeReason::AirflowChanged,
                    "aircon: flow after capacity settled");
-    expectEqAircon(decideAirconIterationAction(humidity), AirconIterationAction::RecomputeForSupplyHumidity,
+    expectEqAircon(decideAirconIterationAction(humidity), AirconRecomputeReason::SupplyHumidityChanged,
                    "aircon: supply humidity");
-    expectEqAircon(decideAirconIterationAction(Reason::None), AirconIterationAction::Accept, "aircon: accept");
-    expectEqAircon(decideAirconIterationAction(capacity | humidity), AirconIterationAction::RecomputeForCapacity,
+    expectEqAircon(decideAirconIterationAction(Reason::None), AirconRecomputeReason::None, "aircon: accept");
+    expectEqAircon(decideAirconIterationAction(capacity | humidity), AirconRecomputeReason::CapacitySetpointChanged,
                    "aircon: capacity before supply");
 
     const auto mixedReasons = flow | control | capacity | humidity;
-    expectEqAircon(decideAirconIterationAction(mixedReasons), AirconIterationAction::RecomputeForControl,
+    expectEqAircon(decideAirconIterationAction(mixedReasons), AirconRecomputeReason::OnOffChanged,
                    "aircon reasons: onoff wins when present");
     expectTrue(hasReason(mixedReasons, AirconRecomputeReason::AirflowChanged), "mask has airflow");
     expectTrue(hasReason(mixedReasons, AirconRecomputeReason::OnOffChanged), "mask has onoff");
@@ -550,21 +548,21 @@ void testAirconDecideActions() {
     expectTrue(hasReason(mixedReasons, AirconRecomputeReason::SupplyHumidityChanged), "mask has humidity");
 
     // Independent truth table for all combinations, with and without instrumentation.
-    using Action = AirconIterationAction;
+    using Action = AirconRecomputeReason;
     for (unsigned mask = 0; mask < 16; ++mask) {
         const auto reasons = static_cast<Reason>(mask);
-        const auto expected = (mask & 1) ? Action::RecomputeForControl :
-                              (mask & 2) ? Action::RecomputeForCapacity :
-                              (mask & 4) ? Action::RecomputeForFlow :
-                              (mask & 8) ? Action::RecomputeForSupplyHumidity : Action::Accept;
+        const auto expected = (mask & 1) ? Action::OnOffChanged :
+                              (mask & 2) ? Action::CapacitySetpointChanged :
+                              (mask & 4) ? Action::AirflowChanged :
+                              (mask & 8) ? Action::SupplyHumidityChanged : Action::None;
         simulation::TimestepSolveMetrics metrics;
-        expectEqAircon(recordAirconRecomputeMetrics(&metrics, reasons), expected, "primary reason");
-        expectEqAircon(recordAirconRecomputeMetrics(nullptr, reasons), expected, "unmeasured reason");
+        expectEqAircon(decideAirconIterationAction(reasons, &metrics), expected, "primary reason");
+        expectEqAircon(decideAirconIterationAction(reasons), expected, "unmeasured reason");
         expectTrue(metrics.airconRecomputeReasonsMask == mask, "retain all reasons");
-        expectTrue(metrics.airconOnOffRecalc == (expected == Action::RecomputeForControl) &&
-                   metrics.airconCapacityRecalc == (expected == Action::RecomputeForCapacity) &&
-                   metrics.airconFlowAdjustRecalc == (expected == Action::RecomputeForFlow) &&
-                   metrics.airconSupplyHumidityRecalc == (expected == Action::RecomputeForSupplyHumidity),
+        expectTrue(metrics.airconOnOffRecalc == (expected == Action::OnOffChanged) &&
+                   metrics.airconCapacityRecalc == (expected == Action::CapacitySetpointChanged) &&
+                   metrics.airconFlowAdjustRecalc == (expected == Action::AirflowChanged) &&
+                   metrics.airconSupplyHumidityRecalc == (expected == Action::SupplyHumidityChanged),
                    "count only the primary reason");
     }
 
@@ -573,7 +571,7 @@ void testAirconDecideActions() {
     AirconStateProposal p2;
     p2.reasons = AirconRecomputeReason::SupplyHumidityChanged;
     const auto agg = aggregateProposalReasons({p1, p2});
-    expectEqAircon(decideAirconIterationAction(agg), AirconIterationAction::RecomputeForCapacity,
+    expectEqAircon(decideAirconIterationAction(agg), AirconRecomputeReason::CapacitySetpointChanged,
                    "aggregate proposals prefer capacity");
 
     simulation::TimestepSolveMetrics step;
@@ -594,8 +592,8 @@ void testOuterMaxIterationsThrow() {
     const std::size_t maxOuter = effectiveMaxAirconControlIterations(baseConstants());
     bool outerLoopConverged = false;
     for (std::size_t iteration = 0; iteration < maxOuter; ++iteration) {
-        const auto action = AirconIterationAction::RecomputeForCapacity;
-        if (action != AirconIterationAction::Accept) {
+        const auto action = AirconRecomputeReason::CapacitySetpointChanged;
+        if (action != AirconRecomputeReason::None) {
             continue;
         }
         outerLoopConverged = true;
@@ -912,20 +910,20 @@ void testParserPositiveIntegerIterations() {
 }
 
 void testAirconIterationBudget() {
-    using Action = simulation::AirconIterationAction;
+    using Action = AirconRecomputeReason;
     simulation::AirconIterationBudget budget{3, 4, 1};
     bool refresh = true;
     for (int pass = 1; pass <= 4; ++pass) {
-        const bool allowed = budget.count(Action::RecomputeForSupplyHumidity, refresh);
+        const bool allowed = budget.count(Action::SupplyHumidityChanged, refresh);
         expectTrue(allowed == (pass < 4), "boundary limit checked after increment");
         expectTrue(refresh == (pass <= 2), "ordinary fallback starts after half the budget");
         expectTrue(budget.control == 0, "humidity preserves control iterations");
     }
-    expectTrue(budget.count(Action::RecomputeForFlow, refresh) && budget.control == 1 &&
+    expectTrue(budget.count(Action::AirflowChanged, refresh) && budget.control == 1 &&
                budget.boundary == 0, "flow consumes control and resets boundary");
     expectTrue(budget.startNextCandidate() && budget.control == 0 && budget.boundary == 0,
                "new airflow candidate gets a fresh budget");
-    for (auto action : {Action::RecomputeForControl, Action::RecomputeForCapacity, Action::Accept}) {
+    for (auto action : {Action::OnOffChanged, Action::CapacitySetpointChanged, Action::None}) {
         refresh = true;
         expectTrue(budget.count(action, refresh) && !refresh, "ordinary pass clears duct refresh");
     }
@@ -933,12 +931,12 @@ void testAirconIterationBudget() {
                "rejected candidate cannot reset the control budget");
     simulation::AirconIterationBudget single{1, 1, 0};
     refresh = true;
-    expectTrue(!single.count(Action::RecomputeForSupplyHumidity, refresh) && !refresh &&
+    expectTrue(!single.count(Action::SupplyHumidityChanged, refresh) && !refresh &&
                !single.startNextCandidate(), "one boundary step and no extra candidates");
-    expectTrue(std::string(simulation::airconPassName(Action::RecomputeForControl)) == "onoff" &&
-               std::string(simulation::airconPassName(Action::RecomputeForCapacity)) == "capacity" &&
-               std::string(simulation::airconPassName(Action::RecomputeForFlow)) == "flow" &&
-               std::string(simulation::airconPassName(Action::RecomputeForSupplyHumidity)) == "humidity",
+    expectTrue(std::string(simulation::airconPassName(Action::OnOffChanged)) == "onoff" &&
+               std::string(simulation::airconPassName(Action::CapacitySetpointChanged)) == "capacity" &&
+               std::string(simulation::airconPassName(Action::AirflowChanged)) == "flow" &&
+               std::string(simulation::airconPassName(Action::SupplyHumidityChanged)) == "humidity",
                "stable trace labels");
 }
 

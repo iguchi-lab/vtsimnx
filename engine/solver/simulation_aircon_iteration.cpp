@@ -18,8 +18,8 @@ namespace simulation {
 
 namespace {
 void beginControlTrace(AirconProfile& trace, const AirconIterationContext& ctx) {
-    for (const auto& key : ctx.aircon.getAirconKeys()) {
-        const auto& n = ctx.thermal.getNode(key);
+    for (const auto& key : ctx.run.aircon.getAirconKeys()) {
+        const auto& n = ctx.run.thermal.getNode(key);
         trace.units.push_back({key, toWireString(n.current_mode), toWireString(n.control_mode),
             n.on, airconControlStateName(n.aircon_control_state), n.current_requested_pre_temp,
             n.current_pre_temp, n.required_heat_w, n.current_t, n.current_x});
@@ -31,7 +31,7 @@ void finishControlTrace(AirconProfile& trace, const AirconIterationContext& ctx,
     trace.reasons = static_cast<unsigned>(reasons);
     for (auto& unit : trace.units) {
         const auto& key = unit.at(0).get_ref<const std::string&>();
-        const auto& n = ctx.thermal.getNode(key);
+        const auto& n = ctx.run.thermal.getNode(key);
         unsigned mask = 0;
         nlohmann::json heat, maximum, flow, target;
         for (const auto& p : proposals) {
@@ -54,19 +54,19 @@ void finishControlTrace(AirconProfile& trace, const AirconIterationContext& ctx,
 }
 
 const VertexProperties& ductUnit(AirconIterationContext& ctx) {
-    return ctx.thermal.getNode(ctx.aircon.getAirconKeys().front());
+    return ctx.run.thermal.getNode(ctx.run.aircon.getAirconKeys().front());
 }
 
 // Capacity and fan searches own the operating point until they finish.
 bool tryProvisionalSwitch(AirconIterationContext& ctx) {
-    if (!ctx.ductPoint || ctx.aircon.hasCapacityFlowBoost()) return false;
+    if (!ctx.ductPoint || ctx.run.aircon.hasCapacityFlowBoost()) return false;
     if (ctx.fanSearch && ctx.fanSearch->ownsSpeed()) return false;
-    return ctx.ductPoint->provisionalSwitch(ctx.ventilation, ductUnit(ctx));
+    return ctx.ductPoint->provisionalSwitch(ctx.run.ventilation, ductUnit(ctx));
 }
 
 } // namespace
 
-AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
+AirconRecomputeReason runAirconIteration(AirconIterationContext& ctx,
                                          const FlowRateMap& flowRates) {
     simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::AirconControl);
     if (auto* overrideFn = test_hooks::airconIterationOverride()) {
@@ -76,13 +76,13 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
     }
 
     const std::string meta(ctx.meta);
-    auto* metrics = ctx.metrics;
+    auto* metrics = ctx.run.metrics;
     bool supplyHumidityChanged = false;
     // The coil load and the air-side enthalpy must use the same supply state.
     // A room-level humidity tolerance can leave a measurable latent load gap.
     constexpr double kMoistSupplyHumidityTol = 1e-8;  // kg/kg(DA)
-    const double roomTol = detail::couplingHumidityTol(ctx.constants);
-    const double humidityAbsTol = ctx.constants.moistEnthalpyEnabled
+    const double roomTol = detail::couplingHumidityTol(ctx.run.constants);
+    const double humidityAbsTol = ctx.run.constants.moistEnthalpyEnabled
         ? std::min(kMoistSupplyHumidityTol, roomTol) : roomTol;
     std::vector<AirconStateProposal> proposals;
     auto* trace = metrics && metrics->airconProfile ? &*metrics->airconProfile : nullptr;
@@ -91,13 +91,13 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
     const auto finish = [&](Reason reason) {
         auto reasons = aggregateProposalReasons(proposals) | reason;
         if (supplyHumidityChanged) reasons |= Reason::SupplyHumidityChanged;
-        const auto action = recordAirconRecomputeMetrics(metrics, reasons);
+        const auto action = decideAirconIterationAction(reasons, metrics);
         if (trace) finishControlTrace(*trace, ctx, proposals, reasons);
         return action;
     };
 
     const auto timed = [&](int stage, const char* label, auto evaluate) {
-        ScopedTimer timer(ctx.timings, label, meta);
+        ScopedTimer timer(ctx.run.timings, label, meta);
         const auto start = std::chrono::steady_clock::now();
         const bool result = evaluate();
         if (metrics) {
@@ -113,14 +113,14 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
     // 1) ON/OFF（符号付き必要負荷）。OFF 変更があれば能力・風量より先に再計算へ戻る。
     const bool allAirconControlled = timed(0, "aircon_control", [&] {
         const auto onOffTiming = aircon::onoff::OnOffTimingLimits::fromSimulation(
-            ctx.constants.airconMinOnTimesteps, ctx.constants.airconMinOffTimesteps,
-            ctx.constants.airconControlIntervalTimesteps, ctx.simulationTimestepIndex);
-        return ctx.aircon.controlAllAircons(
-            ctx.thermal, effectiveAirconTemperatureToleranceK(ctx.constants), ctx.logs,
+            ctx.run.constants.airconMinOnTimesteps, ctx.run.constants.airconMinOffTimesteps,
+            ctx.run.constants.airconControlIntervalTimesteps, ctx.run.simulationTimestepIndex);
+        return ctx.run.aircon.controlAllAircons(
+            ctx.run.thermal, effectiveAirconTemperatureToleranceK(ctx.run.constants), ctx.run.logs,
             &supplyHumidityChanged, humidityAbsTol, &proposals, &flowRates,
-            ctx.constants.airconRestartBandK, ctx.heatingRestartBandK, onOffTiming, provisional,
-            ctx.ductPoint && ctx.constants.moistEnthalpyEnabled &&
-            ctx.ductPoint->supportsFanOnly(ctx.ventilation, ductUnit(ctx)));
+            ctx.run.constants.airconRestartBandK, ctx.heatingRestartBandK, onOffTiming, provisional,
+            ctx.ductPoint && ctx.run.constants.moistEnthalpyEnabled &&
+            ctx.ductPoint->supportsFanOnly(ctx.run.ventilation, ductUnit(ctx)));
     });
 
     if (!allAirconControlled) {
@@ -131,21 +131,21 @@ AirconIterationAction runAirconIteration(AirconIterationContext& ctx,
 
     // 2) 処理熱（能力制限）を先に確定する。探索中は風量を動かさない。
     const bool adjustmentMade = timed(1, "aircon_capacity_adjust", [&] {
-        return ctx.aircon.checkAndAdjustCapacity(
-            ctx.thermal, ctx.ventilation, ctx.constants, flowRates, ctx.logs,
+        return ctx.run.aircon.checkAndAdjustCapacity(
+            ctx.run.thermal, ctx.run.ventilation, ctx.run.constants, flowRates, ctx.run.logs,
             &supplyHumidityChanged, humidityAbsTol, &proposals, ctx.ductCapacityLimited, ctx.ductPoint);
     });
     const bool speedOwned = ctx.ductPoint && ctx.ductPoint->ownsSpeed();
     if (adjustmentMade && speedOwned) ctx.ductPoint->cancel();
     // Keep the fan fixed during capacity search and until the moist
     // boundary settles. Proposals may still request an earlier stage.
-    if (adjustmentMade || speedOwned || (ctx.constants.moistEnthalpyEnabled && supplyHumidityChanged))
+    if (adjustmentMade || speedOwned || (ctx.run.constants.moistEnthalpyEnabled && supplyHumidityChanged))
         return finish(adjustmentMade ? Reason::CapacitySetpointChanged : Reason::None);
 
     // 3) 処理熱が安定したあと、最後に DUCT_CENTRAL 風量を処理熱へ合わせる。
     const bool ductFlowAdjusted = timed(2, "aircon_duct_flow_adjust", [&] {
-        return ctx.aircon.checkAndAdjustDuctCentralAirflow(
-            ctx.thermal, ctx.ventilation, flowRates, ctx.logs, &proposals, ctx.fanSearch);
+        return ctx.run.aircon.checkAndAdjustDuctCentralAirflow(
+            ctx.run.thermal, ctx.run.ventilation, flowRates, ctx.run.logs, &proposals, ctx.fanSearch);
     });
 
     return finish(ductFlowAdjusted ? Reason::AirflowChanged : Reason::None);

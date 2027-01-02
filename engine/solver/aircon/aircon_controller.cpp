@@ -481,7 +481,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
             unit.aircon_step.humidity_overcool_hold = d.overcool;
             unit.aircon_step.aircon_min_process_hold = d.minimum;
         } else {
-            finalizeOrdinaryMinProcess(unit, d.policy, d.load.minimum, d.load.useRequiredHeat, d.result.on, false);
+            finalizeOrdinaryMinProcess(unit, d.policy, d.load.minimum, d.load.useRequiredHeat, d.result.on);
         }
         writeDomainLog(logFile, "空調", d.result.logMessage);
         applyOnOffControlResult(thermalNetwork, d.key, unit, d.result, humidityAbsTol,

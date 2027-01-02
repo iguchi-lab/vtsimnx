@@ -79,14 +79,13 @@ void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepS
         append(runMetrics.surfaceCondensation, stepMetrics.surfaceCondensation);
         append(runMetrics.surfaceFrostUnmodeled, stepMetrics.surfaceFrostUnmodeled);
     }
-    if (stepMetrics.airconProfile) {
-        if (!runMetrics.airconProfile) runMetrics.airconProfile.emplace();
-        runMetrics.airconProfile->merge(*stepMetrics.airconProfile, timestep);
-    }
-    if (stepMetrics.couplingProfile) {
-        if (!runMetrics.couplingProfile) runMetrics.couplingProfile.emplace();
-        runMetrics.couplingProfile->merge(*stepMetrics.couplingProfile, timestep);
-    }
+    const auto mergeProfile = [timestep](auto& run, const auto& step) {
+        if (!step) return;
+        if (!run) run.emplace();
+        run->merge(*step, timestep);
+    };
+    mergeProfile(runMetrics.airconProfile, stepMetrics.airconProfile);
+    mergeProfile(runMetrics.couplingProfile, stepMetrics.couplingProfile);
     runMetrics.outerIterations += stepMetrics.outerIterations;
     if (stepMetrics.outerIterationsMax > runMetrics.outerIterationsMax) {
         runMetrics.outerIterationsMax = stepMetrics.outerIterationsMax;
@@ -123,25 +122,15 @@ void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepS
 } // namespace
 
 TimestepStateUpdater::TimestepStateUpdater(const ThermalNetwork& thermalNetwork,
-                                           const SimulationConstants& constants)
-    : temperatureCalc_(constants.temperatureCalc) {
-    if (!temperatureCalc_) return;
-    // string map を避け、vertex index ベースで保持する
+                                           const SimulationConstants& constants) {
+    if (!constants.temperatureCalc) return;
     const auto& thermalGraph = thermalNetwork.getGraph();
-    const size_t vCount = static_cast<size_t>(thermalGraph.vertexCount());
-    prevTempByVertex_.assign(vCount, 0.0);
-    capacityVertices_.reserve(vCount / 8 + 1);
-    capacityRefVertices_.reserve(vCount / 8 + 1);
     const auto& keyToVertex = thermalNetwork.getKeyToVertex();
     for (auto v : thermalGraph.vertices()) {
         const auto& nd = thermalGraph[v];
-        if (nd.getTypeCode() == VertexProperties::TypeCode::Capacity && !nd.ref_node.empty()) {
-            auto it = keyToVertex.find(nd.ref_node);
-            if (it != keyToVertex.end()) {
-                capacityVertices_.push_back(v);
-                capacityRefVertices_.push_back(it->second);
-            }
-        }
+        if (nd.getTypeCode() != VertexProperties::TypeCode::Capacity || nd.ref_node.empty()) continue;
+        if (auto it = keyToVertex.find(nd.ref_node); it != keyToVertex.end())
+            capacities_.push_back({v, it->second});
     }
 }
 
@@ -153,23 +142,22 @@ void TimestepStateUpdater::applyTimestepInputs(VentilationNetwork& ventNetwork,
     ventNetwork.updatePropertiesForTimestep(timestepIndex);
     thermalNetwork.updatePropertiesForTimestep(timestepIndex);
 
-    if (temperatureCalc_ && havePrevTemps_ && !capacityVertices_.empty()) {
-        auto& thermalGraph = thermalNetwork.getGraph();
-        for (size_t i = 0; i < capacityVertices_.size(); ++i) {
-            thermalGraph[capacityVertices_[i]].current_t =
-                prevTempByVertex_[static_cast<size_t>(capacityRefVertices_[i])];
-        }
+    if (havePrevTemps_) {
+        auto& graph = thermalNetwork.getGraph();
+        for (const auto& h : capacities_) graph[h.node].current_t = h.temperature;
         // 容量ノードは固定ノードなので、温度更新は右辺だけを変える。
         thermalNetwork.notifyChanged(ThermalChange::RhsOnly);
         if (verbose) {
-            writeLog(logs, "熱容量ノード温度を更新しました: " + std::to_string(capacityVertices_.size()) + "個");
+            writeLog(logs, "熱容量ノード温度を更新しました: " + std::to_string(capacities_.size()) + "個");
         }
     }
 }
 
 void TimestepStateUpdater::retainTemperatures(const ThermalNetwork& thermalNetwork) {
-    if (!temperatureCalc_) return;
-    detail::capturePrevTempsByVertex(thermalNetwork.getGraph(), prevTempByVertex_);
+    if (capacities_.empty()) return;
+    data_profile::Timer timer(data_profile::Phase::StateCapture);
+    const auto& graph = thermalNetwork.getGraph();
+    for (auto& h : capacities_) h.temperature = graph[h.reference].current_t;
     havePrevTemps_ = true;
 }
 

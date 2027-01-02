@@ -69,7 +69,7 @@ void logAirconRecompute(std::ostream& logs, bool logEnabled);
 
 void logOuterLoopConverged(std::ostream& logs, bool logEnabled, int loopIndex1Based);
 
-void logTimestepFinished(std::ostream& logs, bool logEnabled, int totalIterations);
+void logTimestepFinished(std::ostream& logs, bool logEnabled, std::size_t totalIterations);
 
 // 外側空調ループが上限内に Accept できなかった場合に throw する。
 void ensureOuterAirconLoopConverged(bool outerLoopConverged);
