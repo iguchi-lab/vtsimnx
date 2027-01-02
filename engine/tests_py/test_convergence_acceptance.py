@@ -99,12 +99,14 @@ def test_inactive_cooling_model_conserves_water(method, coupled, humidity_tolera
     assert read_series(art, out, "humidity_x", "AC")[0] == pytest.approx(x, abs=1e-8)
 
 
+@pytest.mark.parametrize("moist_enthalpy", [False, True])
 @pytest.mark.parametrize("relaxation", [0.5, 1e-6])
-def test_final_water_balance_checks_the_relaxed_state(relaxation):
+def test_final_water_balance_checks_the_relaxed_state(relaxation, moist_enthalpy):
     raw = heating_fan_case()
     raw["simulation"]["index"].update(end="2026-01-01T00:00:00", length=1)
     raw["simulation"]["calc_flag"]["x"] = True
-    raw["simulation"]["coupling"] = {"moisture_enabled": True, "humidity_relaxation": relaxation}
+    raw["simulation"]["coupling"] = {"moisture_enabled": True, "humidity_relaxation": relaxation,
+                                      "moist_enthalpy_enabled": moist_enthalpy}
     raw["nodes"][0].update(t=19.0, x=0.01)
     raw["nodes"][1].update(x=0.01, calc_x=True, v=30.0)
     raw["aircon"][0]["mode"] = "HEATING"
@@ -120,7 +122,11 @@ def test_final_water_balance_checks_the_relaxed_state(relaxation):
     else:
         out, art = result(build(raw))
         assert read_series(art, out, "humidity_x", "room")[0] == pytest.approx(0.0101, abs=1e-8)
-        assert "最終水分収支未達" in (art / "solver.log").read_text()
+        log = (art / "solver.log").read_text()
+        if moist_enthalpy:
+            assert "[beta-coupling] newton_moist_coupled accepted=1" in log
+        else:
+            assert "最終水分収支未達" in log
 
 
 @pytest.mark.parametrize("mode", ["HEATING", "COOLING"])
@@ -150,11 +156,17 @@ def test_load_jump_updates_all_airflow_paths(mode, fixed, restart):
     assert room[-1] == pytest.approx(target, abs=1e-3)
     assert -10 < supply[-1] < 60
     assert abs(heat[-1]) == pytest.approx(7000.0, abs=2.0)
+    flow = read_series(art, out, "vent_flow_rate", "room->AC")
+    assert flow[-1] > flow[0] > 0.0
     if restart:
         assert heat[1] == pytest.approx(0.0, abs=1e-3)
-        assert read_series(art, out, "vent_flow_rate", "room->AC")[1] == pytest.approx(0.0, abs=1e-10)
+        assert flow[1] == pytest.approx(0.0, abs=1e-10)
     else:
-        assert "空調風量先行補正" in (art / "solver.log").read_text()
+        # Check the resolved airflow, whether the joint Newton row or
+        # the prescribed-command outer update owns the fan change.
+        log = (art / "solver.log").read_text()
+        assert "空調風量先行補正" in log or any(
+            "accepted=1 duct=1" in line for line in log.splitlines())
 
 
 def test_remote_room_setpoint_cannot_bypass_capacity_limit():
@@ -234,6 +246,8 @@ def test_phase_change_heat_is_balanced_before_acceptance(alpha):
     final_x_difference = 0.008 / (1 + 3600 * 0.002 * (1 / 50 + 1 / 120))
     latent_w = 2_500_000 * 0.002 * final_x_difference
     assert 10 * (mat_t - 20) == pytest.approx(latent_w, abs=0.04)
+    # Sensible energy does not include donor-vapour enthalpy in the room.
+    assert read_series(art, out, "thermal_temperature", "room")[0] == pytest.approx(20., abs=1e-3)
 
 
 @pytest.mark.parametrize("alpha", [1., .5])
@@ -291,7 +305,7 @@ def test_ventilated_material_reduced_ptx(monkeypatch, dt, initial, density):
             first("vent_mass_flow_rate", key) for key in ("outside->room", "room->sink")
         ] + [first("vent_pressure", "room")], read_solver_log(art, out)
 
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "newton_moist_coupled")
     ref, _ = run()
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     trial, log = run()

@@ -138,7 +138,7 @@ def test_opening_sensitivity(monkeypatch, solver_workdir, capsys, caplog):
         return values
 
     for i, cfg in enumerate(configs):
-        reference = simulate(cfg, f"opening_{i}", "sequential_hvac")
+        reference = simulate(cfg, f"opening_{i}", "newton_hvac")
         auto = simulate(cfg, f"auto_{i}", "auto_hvac")
         np.testing.assert_allclose(auto[:4], reference[:4], rtol=0, atol=.002)
         np.testing.assert_allclose(auto[4], reference[4], rtol=0, atol=2e-6)

@@ -36,10 +36,21 @@ struct DuctRatings {
 
 DuctRatings ductRatings(const AirconSpec& spec, const std::string& mode);
 
+inline bool roomUnit(const VertexProperties& ac) {
+    return ac.model == "RAC" || ac.model == "CRIEPI";
+}
+
+// Restore the user's target only when the humidistat does not own it.
+inline void restoreSetpointControl(VertexProperties& unit) {
+    unit.aircon_control_state = AirconControlState::SetpointControlled;
+    if (!unit.aircon_step.humidity_overcool_hold)
+        unit.current_pre_temp = unit.current_requested_pre_temp;
+}
+
 // Direct equipment controls the same room from which it draws air.
 // Eligibility of the pressure and moisture equations is checked separately.
 inline bool directRoomUnit(const VertexProperties& ac) {
-    return ac.in_node == ac.set_node && (ac.model == "RAC" || ac.model == "CRIEPI");
+    return ac.in_node == ac.set_node && roomUnit(ac);
 }
 
 inline bool directRoomTemperatureControl(const VertexProperties& ac) {
@@ -126,10 +137,18 @@ inline double boundedSearchTargetW(double rating) {
         (rating-kCapacityConvergenceAbsTol)/(1.+kCapacityConvergenceRelTol)));
 }
 
+// Keep the controller residual allowance unchanged. The solved row has
+// a much tighter 10 uW residual limit; a 0.5 mW interior target leaves
+// 50 times that numerical margin without biasing cumulative heating load.
+constexpr double kCapacityMaxResidualW = 1e-3;
+inline double coupledCapacityTargetW(double rating) {
+    return std::max(0., rating - .5*kCapacityMaxResidualW);
+}
+
 // Allow only a solver-residual-sized error (at most 1 mW), not the
 // watt-scale search band above the equipment rating.
 inline double capacityResidualToleranceW(double rating) {
-    return std::max(1e-8, std::min(1e-3, 1e-6*std::abs(rating)));
+    return std::max(1e-8, std::min(kCapacityMaxResidualW, 1e-6*std::abs(rating)));
 }
 
 inline bool physicalCapacityExceedsLimit(double currentQ, double rating) {

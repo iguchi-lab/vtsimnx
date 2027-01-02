@@ -557,7 +557,10 @@ int main() {
                 expectNear(heat.sensible.at(1) + heat.latent.at(1), expected, 1e-6,
                            "reported duct coil duty equals the air-side enthalpy difference");
                 if (heating) {
-                    unit.ac_spec = makeAcSpecWithMax(100., expected / 1000.);
+                    // The coupled equation retains a 0.5 mW feasible-side reserve.
+                    unit.ac_spec = makeAcSpecWithMax(100., (expected + .0005) / 1000.);
+                    expectNear(aircon::capacity::coupledCapacityTargetW(expected + .0005),
+                               expected, 1e-9, "coupled target remains inside rated duty");
                     unit.initializeAirconSpec();
                     unit.aircon_control_state = AirconControlState::CapacityLimited;
                     unit.current_requested_pre_temp = 24.;
@@ -571,7 +574,7 @@ int main() {
                             aircon::tol::kSupplyX, &proposals, true);
                     };
                     expectTrue(!check() && !refresh && !proposals.empty() &&
-                               proposals.back().hasMaxCapacity && unit.current_pre_temp == 22. &&
+                               proposals.back().maxCapacityW.has_value() && unit.current_pre_temp == 22. &&
                                settled.str().find("最大処理熱量=") == std::string::npos,
                                "settled duct row bypasses room search and retains diagnostics");
                     unit.current_t += 0.1;

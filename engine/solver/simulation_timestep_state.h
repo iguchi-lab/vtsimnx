@@ -4,7 +4,6 @@
 
 #include "simulation_metrics.h"
 #include "types/results_types.h"
-#include "core/auto_hvac.h"
 #include "simulation_runner_helpers.h"
 #include "network/thermal_network.h"
 #include "network/ventilation_network.h"
@@ -27,7 +26,6 @@ public:
     TimestepStateUpdater(const ThermalNetwork& thermalNetwork,
                          const SimulationConstants& constants);
 
-    coupled_solver::AutoHvac selector;
     TimestepResult resultScratch;  // 計算ごとに所有し、確定後にだけ出力と交換する。
 
     // ステップ先頭: 当該インデックスの時変プロパティを反映し、熱容量ノードへ前ステップ温度を渡す。
@@ -41,10 +39,12 @@ public:
     void retainTemperatures(const ThermalNetwork& thermalNetwork);
 
 private:
-    bool temperatureCalc_ = false;
-    std::vector<Vertex> capacityVertices_;
-    std::vector<Vertex> capacityRefVertices_;
-    std::vector<double> prevTempByVertex_;
+    struct CapacityHistory {
+        Vertex node;
+        Vertex reference;
+        double temperature = 0.0;
+    };
+    std::vector<CapacityHistory> capacities_;
     bool havePrevTemps_ = false;
 };
 
@@ -88,24 +88,18 @@ struct CouplingSnapshot {
     HumiditySnapshot humidity;
 };
 
-struct SharedNodeStateArgs {
-    Graph& nodeGraph;
-    ConstNodeStateView nodeState;
-};
-
-inline SharedNodeStateArgs makeSharedNodeStateArgs(ThermalNetwork& thermalNetwork) {
-    return SharedNodeStateArgs{
-        thermalNetwork.getGraph(),
-        static_cast<const ThermalNetwork&>(thermalNetwork).nodeStateView(),
-    };
-}
-
 inline TimestepInitialState captureTimestepInitialState(ThermalNetwork& thermalNetwork,
                                                         bool humidityCalc) {
     data_profile::Timer dataTimer(data_profile::Phase::StateCapture);
     TimestepInitialState initial;
     if (humidityCalc) {
-        captureInitialMoisture(thermalNetwork.getGraph(), initial.humidityX, initial.moistureW);
+        const auto& graph = thermalNetwork.getGraph();
+        initial.humidityX.resize(graph.vertexCount());
+        initial.moistureW.resize(graph.vertexCount());
+        for (auto v : graph.vertices()) {
+            initial.humidityX[v] = graph[v].current_x;
+            initial.moistureW[v] = graph[v].current_w;
+        }
     }
     return initial;
 }
@@ -114,12 +108,12 @@ inline void captureCouplingPrevState(CouplingSnapshot& snap,
                                      VentilationNetwork& ventNetwork,
                                      ThermalNetwork& thermalNetwork,
                                      const SimulationConstants& constants,
-                                     bool humidityActive) {
+                                     bool humidityActive, bool hasRecovery) {
     data_profile::Timer dataTimer(data_profile::Phase::StateCapture);
     if (constants.pressureCalc) {
         ventNetwork.capturePressureValues(snap.pressure);
     }
-    if (constants.temperatureCalc) {
+    if (constants.temperatureCalc || (hasRecovery && constants.pressureCalc && constants.humidityCalc)) {
         capturePrevTempsByVertex(thermalNetwork.getGraph(), snap.temperature);
     }
     if (humidityActive) {

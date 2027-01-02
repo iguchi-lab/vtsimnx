@@ -68,6 +68,38 @@ void testTemperatureControlEligibility() {
                "a direct-return humidistat retains its physical equipment type");
 }
 
+void testReverseHoldUsesActiveControlMode() {
+    // A humidity-priority configuration is still ordinary temperature
+    // control during heating; reverse duty must not be kept by ON hold.
+    for (bool moist : {false, true}) {
+        ThermalNetwork net;
+        net.addNode(makeNode("ROOM", "normal", 18.));
+        auto ac = makeNode("AC", "aircon", 18.);
+        ac.model = "IDEAL";
+        ac.current_mode = AirconRequestedMode::Heating;
+        ac.in_node = ac.set_node = "ROOM";
+        ac.current_pre_temp = ac.current_requested_pre_temp = 20.;
+        ac.on = false;
+        net.addNode(ac);
+        AirconController controller;
+        std::ostringstream logs;
+        controller.initializeModels(net, logs, 0);
+        controller.setMoistEnthalpyEnabled(moist);
+        auto& unit = net.getNode("AC");
+        unit.model = "RAC";
+        unit.control_mode = AirconControlMode::HumidityPriority;
+        FlowRateMap flows;
+        flows[{"ROOM", "AC"}] = .1;
+        (void)controller.controlAllAircons(net, .001, logs, nullptr, 1e-9, nullptr, &flows);
+        expectTrue(unit.on, "heating demand starts ON");
+        net.getNode("ROOM").current_t = 20.;
+        unit.current_t = 19.98;
+        unit.required_heat_w = -2.5;
+        (void)controller.controlAllAircons(net, .001, logs, nullptr, 1e-9, nullptr, &flows);
+        expectTrue(!unit.on, "reverse heating cannot be retained by ON hold");
+    }
+}
+
 void testProcessFlowSnapshot() {
     TwoAirconFixture f;
     VentilationNetwork vent;
@@ -264,8 +296,6 @@ void testTransitionBoundaries() {
             expectTrue(state.stepsInCurrentState == 1, "restart counts one accepted interval");
         }
     }
-    expectTrue(resolveMinOnTimesteps(0u, 2) == 0 && resolveMinOffTimesteps(std::nullopt, 2) == 2,
-               "explicit zero overrides inherited duration");
     bool invalid = false;
     try {
         (void)decide(Mode::Off, false, 20., 20., 0., false, 0., 1., 1.);
@@ -315,15 +345,15 @@ void testAirconTimestepSearchInventory() {
     aircon::AirconTimestepSearches searches;
     searches.capacityFlowBoost.insert("AC");
     searches.humidityAirflowSearch["AC"].ratio = 0.4;
-    aircon::AirconTrialState trial;
-    searches.captureTrial(trial);
+    Graph trialThermal, trialVent;
+    searches.saveCandidate("AC", .4, trialThermal, trialVent);
     searches.capacityFlowBoost.clear();
     auto& search = searches.humidityAirflowSearch["AC"];
     search.ratio = 0.9;
     search.tried.push_back(0.4);
     search.pending.push_back(0.7);
     searches.humidityAirflowSearch["AC2"].ratio = 0.6;
-    searches.restoreTrial(trial);
+    searches.candidate->restore(trialThermal, trialVent, searches);
     expectTrue(searches.capacityFlowBoost.count("AC") == 1, "trial restore puts boost back");
     expectTrue(searches.humidityAirflowSearch["AC"].ratio == 0.9,
                "humidity airflow search is not restored from the trial snapshot");
@@ -420,6 +450,7 @@ void testSupplyHumidityStep() {
 int main() {
     testMinimumDutyConsistency();
     testTemperatureControlEligibility();
+    testReverseHoldUsesActiveControlMode();
     testProcessFlowSnapshot();
     testFixedCircuitSelection();
     testDuctIntakeSelection();
@@ -451,7 +482,7 @@ int main() {
         std::ostringstream logs;
         auto r = controller.controlAircon(ac, /*currentTemp=*/20.0, /*targetTemp=*/20.0, 0.5, logs,
                                           /*useRequiredHeat=*/true, ac.required_heat_w, 1.0);
-        expectTrue(r.stateChanged && !r.on, "heating with cooling demand must turn OFF");
+        expectTrue(r.stateChanged() && !r.on, "heating with cooling demand must turn OFF");
     }
     // 符号付き必要負荷: 冷房ONでも暖房需要ならOFFへ
     {
@@ -463,7 +494,7 @@ int main() {
         ac.required_heat_w = 80.0;
         std::ostringstream logs;
         auto r = controller.controlAircon(ac, 24.0, 24.0, 0.5, logs, true, ac.required_heat_w, 1.0);
-        expectTrue(r.stateChanged && !r.on, "cooling with heating demand must turn OFF");
+        expectTrue(r.stateChanged() && !r.on, "cooling with heating demand must turn OFF");
     }
     // OFF中は室温で再起動判定（負荷未評価）
     {
@@ -475,7 +506,7 @@ int main() {
         std::ostringstream logs;
         auto r = controller.controlAircon(ac, /*currentTemp=*/18.0, /*targetTemp=*/20.0, 0.5, logs,
                                           /*useRequiredHeat=*/false, 0.0, 1.0);
-        expectTrue(r.stateChanged && r.on, "cold free room should turn heating ON");
+        expectTrue(r.stateChanged() && r.on, "cold free room should turn heating ON");
     }
     // 極小 thermal tol でも温度バンドは最低 0.01 K
     {
@@ -487,7 +518,7 @@ int main() {
         std::ostringstream logs;
         auto r = controller.controlAircon(ac, /*currentTemp=*/27.003, /*targetTemp=*/27.0,
                                           /*tolerance=*/1e-6, logs, false, 0.0, 1.0);
-        expectTrue(!r.stateChanged && !r.on,
+        expectTrue(!r.stateChanged() && !r.on,
                    "cooling OFF must stay OFF for +0.003K drift when band floor is 0.01K");
     }
     {
@@ -499,11 +530,11 @@ int main() {
         std::ostringstream logs;
         auto r = controller.controlAircon(ac, /*currentTemp=*/19.29, /*targetTemp=*/20.0,
                                           /*tolerance=*/1e-6, logs, false, 0.0, 1.0);
-        expectTrue(r.stateChanged && r.on,
+        expectTrue(r.stateChanged() && r.on,
                    "heating OFF restarts at −0.71K with the 0.01 K default floor");
         auto stay = controller.controlAircon(ac, /*currentTemp=*/19.29, /*targetTemp=*/20.0,
                                             /*tolerance=*/1e-6, logs, false, 0.0, 1.0, 1.0);
-        expectTrue(!stay.stateChanged && !stay.on,
+        expectTrue(!stay.stateChanged() && !stay.on,
                    "heating OFF stays OFF at −0.71K when the floor is configured to 1 K");
     }
     {
@@ -515,7 +546,7 @@ int main() {
         std::ostringstream logs;
         auto r = controller.controlAircon(ac, /*currentTemp=*/18.5, /*targetTemp=*/20.0,
                                           /*tolerance=*/1e-6, logs, false, 0.0, 1.0);
-        expectTrue(r.stateChanged && r.on, "heating OFF must turn ON when clearly below the band");
+        expectTrue(r.stateChanged() && r.on, "heating OFF must turn ON when clearly below the band");
     }
     {
         VertexProperties ac;
@@ -526,7 +557,7 @@ int main() {
         std::ostringstream logs;
         auto r = controller.controlAircon(ac, /*currentTemp=*/28.5, /*targetTemp=*/27.0,
                                           /*tolerance=*/1e-6, logs, false, 0.0, 1.0);
-        expectTrue(r.stateChanged && r.on, "cooling OFF must turn ON when clearly above the band");
+        expectTrue(r.stateChanged() && r.on, "cooling OFF must turn ON when clearly above the band");
     }
 
     // 同一 set_node を複数空調が制御すると fixed-row が頂点順依存になるため禁止する
@@ -562,7 +593,7 @@ int main() {
         ac.required_heat_w = 0.0;
         std::ostringstream logs;
         auto r = controller.controlAircon(ac, 20.0, 20.0, 0.5, logs, true, 0.0, 1.0);
-        expectTrue(r.stateChanged && !r.on, "heating with Qreq≈0 must turn OFF");
+        expectTrue(r.stateChanged() && !r.on, "heating with Qreq≈0 must turn OFF");
     }
 
     // ON/OFF は負荷デッドバンドのみ。小負荷でも |Q|>1 W なら継続、逆符号は停止。
@@ -576,15 +607,15 @@ int main() {
         ac.required_heat_w = 160.0;
         std::ostringstream logs;
         auto r = controller.controlAircon(ac, 20.0, 20.0, 0.5, logs, true, ac.required_heat_w, 1.0);
-        expectTrue(!r.stateChanged && r.on, "heating with Qreq>deadband stays ON");
+        expectTrue(!r.stateChanged() && r.on, "heating with Qreq>deadband stays ON");
 
         ac.required_heat_w = 2800.0;
         auto stay = controller.controlAircon(ac, 20.0, 20.0, 0.5, logs, true, ac.required_heat_w, 1.0);
-        expectTrue(!stay.stateChanged && stay.on, "heating with large Qreq stays ON");
+        expectTrue(!stay.stateChanged() && stay.on, "heating with large Qreq stays ON");
 
         ac.required_heat_w = -65.9;
         auto neg = controller.controlAircon(ac, 20.0, 20.0, 0.5, logs, true, ac.required_heat_w, 1.0);
-        expectTrue(neg.stateChanged && !neg.on, "heating negative Qreq must turn OFF");
+        expectTrue(neg.stateChanged() && !neg.on, "heating negative Qreq must turn OFF");
     }
     // RAC / CRIEPI / DUCT: カタログ Q.min だけでは最低能力停止しない。
     // 明示 min_process が無ければ Q.rtd の 10% を既定とし、小負荷はそれを処理する。
@@ -733,7 +764,7 @@ int main() {
         ac.on = false;
         std::ostringstream logs;
         auto r = controller.controlAircon(ac, 19.2, 20.0, 0.5, logs, false, 160.0, 1.0, 1.0);
-        expectTrue(!r.stateChanged && !r.on, "OFF must not restart inside configured 1K band");
+        expectTrue(!r.stateChanged() && !r.on, "OFF must not restart inside configured 1K band");
     }
 
     // 再起動ヒステリシス床: 既定 0.01 K、0なら ε のみ。OnOffPolicy も検証。
@@ -749,27 +780,20 @@ int main() {
         const auto ordinary = OnOffPolicy::make(false, 0.001, 0.25);
         expectNear(ordinary.restartBandFloorK, 0.25, 0.0, "ordinary policy uses configured floor");
         expectNear(ordinary.trustBandK, 1.0, 0.0, "trust band keeps 1 K floor");
-        expectTrue(ordinary.trustUsesProcessFlow && ordinary.allowMinProcess,
+        expectTrue(!ordinary.idealRoomLoad,
                    "ordinary policy allows flow trust and min_process");
         const auto ideal = OnOffPolicy::make(true, 0.001, 0.01);
         expectNear(ideal.restartBandFloorK, 0.01, 0.0, "ideal policy uses the same 0.01 K floor");
-        expectTrue(!ideal.trustUsesProcessFlow && !ideal.allowMinProcess,
+        expectTrue(ideal.idealRoomLoad,
                    "ideal policy disables flow trust and min_process");
         const auto idealWide = OnOffPolicy::make(true, 0.001, 1.0);
         expectNear(idealWide.restartBandFloorK, 1.0, 0.0, "ideal can still take a configured floor");
 
         using aircon::onoff::planMinProcess;
         using aircon::onoff::planMinProcessForCoolingDemand;
-        using aircon::onoff::shouldOverwriteRequiredHeat;
         const auto holdPlan = planMinProcess(ordinary, AirconRequestedMode::Heating, 160.0, 0.7, false);
         expectTrue(holdPlan.hold, "planMinProcess holds small heating load");
         expectNear(holdPlan.heatW, 700.0, 0.0, "planMinProcess converts kW to W");
-        expectTrue(shouldOverwriteRequiredHeat(ordinary, holdPlan, false, false, true),
-                   "ordinary non-duct hold overwrites Qreq");
-        expectTrue(!shouldOverwriteRequiredHeat(ordinary, holdPlan, false, true, true),
-                   "DUCT does not overwrite Qreq");
-        expectTrue(!shouldOverwriteRequiredHeat(ideal, holdPlan, false, false, true),
-                   "ideal policy never overwrites Qreq");
         const auto coolPlan = planMinProcessForCoolingDemand(160.0, 0.7, false);
         expectTrue(coolPlan.hold && std::string(coolPlan.modeKey) == "cooling",
                    "cooling demand plan uses cooling mode key");
@@ -931,7 +955,7 @@ int main() {
     }
     {
         auto runHoldMin = [&](AirconRequestedMode mode, double freeTemp, double qReq,
-                              bool expectHold, const std::string& msg) {
+                              bool expectHold, const std::string& msg, bool duct = false, bool ideal = false) {
             ThermalNetwork net;
             auto room = makeNode("ROOM", "normal", freeTemp);
             auto ac = makeNode("HOLD", "aircon", freeTemp);
@@ -961,6 +985,8 @@ int main() {
             auto& held = net.getNode("HOLD");
             held.on = true;
             held.required_heat_w = qReq;
+            if (duct) held.model = "DUCT_CENTRAL";
+            if (ideal) held.control_mode = AirconControlMode::IdealRoomLoad;
             setRequestedAndEffective(held, 20.0);
             std::ostringstream logs2;
             (void)local.controlAllAircons(net, 0.5, logs2, nullptr, 1e-9, nullptr, &flows);
@@ -969,8 +995,8 @@ int main() {
                 (mode == AirconRequestedMode::Cooling) ? -2706.9 : 2706.9;
             if (expectHold) {
                 expectTrue(held.on, msg + " stays ON");
-                expectNear(held.required_heat_w, signedMin, 1e-6, msg + " processes signed min_process");
-                expectTrue(held.aircon_step.aircon_min_process_hold, msg + " sets min-process hold flag");
+                expectNear(held.required_heat_w, (duct || ideal) ? qReq : signedMin, 1e-6, msg + " processes signed min_process");
+                expectTrue(held.aircon_step.aircon_min_process_hold == !ideal, msg + " minimum hold state");
             } else {
                 // |Qreq| がデッドバンド以下なら OFF（min_process でも負荷0は止める）
                 expectTrue(!held.on, msg + " turns OFF");
@@ -979,6 +1005,8 @@ int main() {
         };
         runHoldMin(AirconRequestedMode::Heating, 18.9, 160.0, true,
                    "heating below min_process processes minimum");
+        runHoldMin(AirconRequestedMode::Heating, 18.9, 160.0, true, "duct preserves raw demand", true);
+        runHoldMin(AirconRequestedMode::Heating, 18.9, 160.0, true, "ideal reports raw demand", false, true);
         runHoldMin(AirconRequestedMode::Heating, 19.5, 0.0, false,
                    "heating with near-zero load turns OFF");
         runHoldMin(AirconRequestedMode::Heating, 20.0, -65.9, false,
@@ -1117,7 +1145,8 @@ int main() {
     // スケジュール起動: 室温が設定を満たしていれば OFF から解き始め、要否は再起動幅なしで判定
     {
         const auto start = [](AirconRequestedMode mode, double room, bool predict,
-                              const std::string& model = "RAC", std::uint32_t minOff = 0) {
+                              const std::string& model = "RAC", std::optional<std::uint32_t> minOff = std::nullopt,
+                              std::uint32_t defaultOff = 0) {
             ThermalNetwork net;
             net.addNode(makeNode("R", "normal", room));
             auto ac = makeNode("AC", "aircon", room);
@@ -1131,10 +1160,15 @@ int main() {
             auto& unit = net.getNode("AC");
             unit.model = model;
             unit.current_pre_temp = unit.current_requested_pre_temp = 20.0;
-            if (minOff > 0) unit.min_off_timesteps = minOff;
+            unit.min_off_timesteps = minOff;
+            // Start ON for the lockout case. An already stopped unit has completed its initial wait.
+            unit.on = defaultOff > 0;
+            c.beginOnOffDurationTimestep(net);
             c.applyPreset(net, logs, predict);
+            c.endOnOffDurationTimestep(net);
+            c.beginOnOffDurationTimestep(net);
             unit.current_mode = mode;
-            c.applyPreset(net, logs, predict);
+            c.applyPreset(net, logs, predict, defaultOff);
             const bool startedOn = unit.on;
             // 解いた結果、室温が設定をわずかに割った状態（再起動幅 0.1 K の内側）を模擬する。
             net.getNode("R").current_t = mode == AirconRequestedMode::Cooling ? 20.05 : 19.95;
@@ -1150,6 +1184,9 @@ int main() {
                    "satisfied cooling start: solve OFF first, then start inside the restart band");
         expectTrue(start(H, 19.0, true).first && start(C, 21.0, true).first,
                    "demand at schedule start keeps the ON trial");
+        expectTrue(start(H, 19.0, false, "RAC", 0, 2).first &&
+                   !start(H, 19.0, false, "RAC", std::nullopt, 2).first,
+                   "zero duration permits restart after one interval while two intervals lock it out");
         expectTrue(start(H, 21.0, false).first, "prediction disabled keeps the ON trial");
         expectTrue(start(H, 21.0, true, "DUCT_CENTRAL").first, "duct unit keeps the ON trial");
         expectTrue(start(H, 21.0, true, "RAC", 2).first, "minimum OFF time keeps the ON trial");

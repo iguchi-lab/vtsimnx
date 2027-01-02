@@ -62,6 +62,9 @@ struct CoolingWaterUnit {
     int tiColumn, toColumn;
     bool variableMass=false;
     bool enthalpy=true;
+    double prescribedInletX=0.;
+    double supplyLimit=std::numeric_limits<double>::infinity();
+    double limitSlope=0.;
 };
 
 struct ReducedFleetWater {
@@ -84,16 +87,19 @@ inline bool evaluateFleetWater(const Graph& graph, const HumiditySolverContext& 
     residual=drain;
     for (int k=0;k<n;++k) {
         const auto& unit=fleet.units[k];
-        const int row=ctx.rowAt(unit.inlet);
+        const int row=ctx.rowIndex(unit.inlet);
+        const double inletX=row<0 ? unit.prescribedInletX : x[row];
         const auto& node=graph[unit.unit];
         auto& loads=fleet.loads[k];
         auto& d=fleet.partials[k];
-        loads=aircon::latent::evaluateCoolingCoil(node,unit.ti,unit.to,x[row],unit.mass,unit.enthalpy,&d);
+        loads=aircon::latent::evaluateCoolingCoil(node,unit.ti,unit.to,inletX,unit.mass,unit.enthalpy,&d,unit.supplyLimit);
+        if (loads.saturationLimited && loads.supplyX==unit.supplyLimit)
+            d.dOutT=unit.limitSlope;
         if (!std::isfinite(d.dInX) || !std::isfinite(d.dInT) ||
             !std::isfinite(d.dOutT) || !std::isfinite(d.dMass)) return false;
         if (!std::isfinite(loads.condensationRateKgPerS) || loads.condensationRateKgPerS<0.) return false;
         residual[k]-=loads.condensationRateKgPerS;
-        fleet.jacobian.row(k)+=unit.mass*(1.-d.dInX)*fleet.response.row(row);
+        if (row>=0) fleet.jacobian.row(k)+=unit.mass*(1.-d.dInX)*fleet.response.row(row);
     }
     return residual.allFinite() && fleet.jacobian.allFinite();
 }
@@ -119,55 +125,71 @@ inline bool acceptedFleetWater(const HumiditySolverContext& ctx, const ReducedFl
     return waterBalanceWithin(ctx,x,&fleet,linearTolerance(tolerance));
 }
 
+// X(d + a p) = X(d) - a R p. Restrict the whole Newton segment
+// to nonnegative humidity, including nodes downstream of the coils.
+inline double feasibleWaterStep(const Eigen::VectorXd& x, const Eigen::VectorXd& decrease) {
+    double step = 1.;
+    for (Eigen::Index i=0; i<x.size(); ++i)
+        if (decrease[i]>x[i]) step=std::min(step,x[i]/decrease[i]);
+    return step;
+}
+
 inline std::optional<ReducedFleetWater> reduceCoolingFleet(
         const Graph& graph, const HumiditySolverContext& ctx,
         std::vector<CoolingWaterUnit> units, double tolerance,
-        std::vector<double>& humidity) {
+        std::vector<double>& humidity, const char** failure = nullptr) {
+    const auto reject = [failure](const char* reason) -> std::optional<ReducedFleetWater> {
+        if (failure) *failure = reason;
+        return {};
+    };
     const int n=static_cast<int>(units.size());
-    if (n<1 || n>ctx.solution.size() || !ctx.solver || !ctx.factorized) return {};
+    if (n<1 || n>ctx.solution.size() || !ctx.solver || !ctx.factorized) return reject("coil_water_system");
     ReducedFleetWater fleet;
     fleet.units=std::move(units);
     fleet.loads.resize(n);
     fleet.partials.resize(n);
     Eigen::MatrixXd impulses=Eigen::MatrixXd::Zero(ctx.solution.size(),n);
     for (int k=0;k<n;++k) {
-        const auto& u=fleet.units[k];
+        auto& u=fleet.units[k];
         if (!(u.mass>1e-8) || ctx.rowIndex(u.unit)<0 ||
-            ctx.rowIndex(u.inlet)<0 || u.inlet==u.unit ||
-            graph[u.unit].v!=0. || graph[u.unit].moisture_capacity!=0.) return {};
+            u.inlet>=humidity.size() || u.inlet==u.unit ||
+            graph[u.unit].v!=0. || graph[u.unit].moisture_capacity!=0.) return reject("coil_water_topology");
+        u.prescribedInletX=humidity[u.inlet];
+        if (!std::isfinite(u.prescribedInletX) || u.prescribedInletX<0.) return reject("coil_water_boundary");
         const int row=ctx.rowAt(u.unit);
-        if (impulses.row(row).sum()!=0.) return {};
+        if (impulses.row(row).sum()!=0.) return reject("coil_water_duplicate");
         impulses(row,k)=1.;
     }
-    if (!ctx.solveSensitivity(impulses,fleet.response,linearTolerance(tolerance))) return {};
+    if (!ctx.solveSensitivity(impulses,fleet.response,linearTolerance(tolerance))) return reject("coil_water_sensitivity");
     Eigen::VectorXd drain=Eigen::VectorXd::Zero(n), x, residual;
-    if (!evaluateFleetWater(graph,ctx,drain,fleet,x,residual)) return {};
+    if (!evaluateFleetWater(graph,ctx,drain,fleet,x,residual)) return reject("coil_water_initial");
     // Local safeguarded Newton, with the same water balance tolerance
     // verified independently at acceptance. No negative condensation.
-    for (int iter=0;iter<16;++iter) {
+    // Check the last update too. The budget counts steps, not residual evaluations.
+    for (int iter=0; ;++iter) {
         if (residual.lpNorm<Eigen::Infinity>()<=1e-14 &&
             acceptedFleetWater(ctx,fleet,x,tolerance)) {
             for (Vertex v : ctx.updateVertices) humidity[v]=x[ctx.rowAt(v)];
             return fleet;
         }
+        if (iter==16) return reject("coil_iteration_limit");
         Eigen::FullPivLU<Eigen::MatrixXd> lu(fleet.jacobian);
-        if (!lu.isInvertible()) return {};
-        const Eigen::VectorXd direction=lu.solve(-residual);
+        if (!lu.isInvertible()) return reject("coil_water_singular");
+        // Project the endpoint once so the line search stays on one segment.
+        const Eigen::VectorXd direction=lu.solve(-residual).cwiseMax(-drain);
+        const double step=feasibleWaterStep(x,fleet.response*direction);
         bool accepted=false;
         const double previous=residual.norm();
-        for (double alpha=1.;alpha>=1./4096.;alpha*=.5) {
+        for (double alpha=step;alpha>=1./4096.;alpha*=.5) {
             Eigen::VectorXd candidate=drain+alpha*direction;
-            // A coil which becomes dry can release its drain exactly.
-            candidate=candidate.cwiseMax(0.);
             if (!evaluateFleetWater(graph,ctx,candidate,fleet,x,residual)) continue;
             if (residual.norm()>=previous) continue;
             drain=std::move(candidate);
             accepted=true;
             break;
         }
-        if (!accepted) return {};
+        if (!accepted) return reject(previous<=1e-14 ? "coil_water_acceptance" : "coil_water_descent");
     }
-    return {};
 }
 
 // dD = J^-1 [m(1-f_X)dX_in - m f_T dT + (D/m-m*f_m) dm].
@@ -176,11 +198,12 @@ inline bool applyReducedFleetSensitivity(const ReducedFleetWater& fleet,
         const HumiditySolverContext& ctx, Eigen::MatrixXd& sensitivity,
         const Eigen::MatrixXd* massSensitivity=nullptr, bool fixedTemperature=false) {
     const int n=static_cast<int>(fleet.units.size());
-    Eigen::MatrixXd rhs(n,sensitivity.cols());
+    Eigen::MatrixXd rhs=Eigen::MatrixXd::Zero(n,sensitivity.cols());
     for (int k=0;k<n;++k) {
         const auto& unit=fleet.units[k];
         const auto& d=fleet.partials[k];
-        rhs.row(k)=unit.mass*(1.-d.dInX)*sensitivity.row(ctx.rowAt(unit.inlet));
+        const int row=ctx.rowIndex(unit.inlet);
+        if (row>=0) rhs.row(k)=unit.mass*(1.-d.dInX)*sensitivity.row(row);
         if (!fixedTemperature && unit.tiColumn>=0) rhs(k,unit.tiColumn)-=unit.mass*d.dInT;
         if (!fixedTemperature && unit.toColumn>=0) rhs(k,unit.toColumn)-=unit.mass*d.dOutT;
         if (unit.variableMass) {

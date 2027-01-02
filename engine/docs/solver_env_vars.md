@@ -24,13 +24,13 @@
 
 | 設定 | 利用箇所と維持理由 |
 |---|---|
-| COUPLING | `coupled_solver_policy.cpp`：標準の自動選択と逐次参照、縮約 PTX の照合 |
+| COUPLING | `coupled_solver_policy.cpp`：標準の自動選択と縮約 PTX の照合 |
 | HVAC_CONSTRAINTS | `heating_constraint.h`、`aircon_humidity_control.h`：能力・湿度制御の比較 |
 | DUCT_NEWTON | `hvac_options.h`：風量連成と暖冷房能力上限の独立検査 |
 | DUCT_MIN_SPEED | `duct_operating_point.h`：最低速度・停止再試行の検証 |
 | DUCT_CYCLING | `aircon_power.cpp`：既定OFFの低負荷電力モデル。機器モデルを変更しない整理では残す |
 | COIL_MOISTURE | `coil_boundary.h`：同じ制御条件で水分縮約と外側コイル計算の独立照合 |
-| ROOM_CONDENSATION | `simulation_runner.cpp`、`coupled_solver_policy.cpp`：物理的な凝縮処理の有無と逐次参照の比較 |
+| ROOM_CONDENSATION | `simulation_runner.cpp`、`coupled_solver_policy.cpp`：物理的な凝縮処理の有無の比較 |
 
 残る切替は実装と回帰試験で使用中。機器モデルの変更や独立比較経路の喪失を避けるため、名称変更だけの整理や無条件の削除は行わない。
 
@@ -48,7 +48,7 @@
 
 ### 旧設定からの移行
 
-旧 `MOIST_PT=0` は `COUPLING=moist_sequential` に統合した。旧 `MOIST_PT=newton_moist_coupled` は未指定と同じなので不要。両方を指定していた場合、旧 `COUPLING` の優先を維持する。比較ツールは旧 .mode を変換し、旧バイナリには従来の設定を渡す。ソルバは旧 MOIST_PT を読み取らない。
+旧 MOIST_PT と逐次法指定は廃止。標準計算では比較用の環境変数を解除する。
 
 ソルバは `DUCT_HEATING_LIMIT`、`DUCT_COOLING_LIMIT`、`DUCT_EARLY_STOP` を読み取らない。以前の `DUCT_NEWTON=1` と能力上限の組合せは上表の `heating`、`cooling`、`both` に置き換える。旧上限フラグだけで標準制御を解除していた場合は `DUCT_NEWTON=0` を使う。
 
@@ -56,12 +56,11 @@
 
 ## 標準機能の解除と試験機能の指定
 
-ダクトの標準制御は 接頭辞 VTSIMNX_BETA_ に続く `COUPLING`、`HVAC_CONSTRAINTS`、`DUCT_NEWTON` がすべて未設定の場合に適用する。`COUPLING=moist_sequential` は機器制御に対して未設定と同じ。その他の明示指定は実験用の組合せに移る。標準のダクト制御だけを解除する指定は `VTSIMNX_BETA_DUCT_NEWTON=0`。低負荷電力は未設定時OFF。湿りコイルの連成は、単一ダクト冷房で未設定時ON（v2.6.0 までは OFF）。最低速度探索の既定値は湿り空気方式と顕熱方式で異なる。
+ダクトの標準制御は 接頭辞 VTSIMNX_BETA_ に続く `COUPLING`、`HVAC_CONSTRAINTS`、`DUCT_NEWTON` がすべて未設定の場合に適用する。解法の明示指定は実験用の組合せに移る。標準のダクト制御だけを解除する指定は `VTSIMNX_BETA_DUCT_NEWTON=0`。低負荷電力は未設定時OFF。湿りコイルの連成は、単一ダクト冷房で未設定時ON（v2.6.0 までは OFF）。最低速度探索の既定値は湿り空気方式と顕熱方式で異なる。
 
 | 変数 | 値・適用範囲 |
 |---|---|
-| `VTSIMNX_BETA_COUPLING` | 0 / newton / newton_direct / newton_hvac / auto_hvac / sequential_hvac / newton_moist_coupled / moist_sequential。未設定なら小規模非空調で直接Newton、対象空調で解法のみ自動選択。0は従来法。詳しくは [auto_hvac](auto_hvac.md) |
-| 同上の `moist_sequential` | 湿り空気方式または湿度依存密度の質量収支で縮約PTXを試さず、標準の機器制御のまま逐次法で比較する。その他の条件では未指定と同じ。 |
+| `VTSIMNX_BETA_COUPLING` | newton / newton_direct / newton_hvac / auto_hvac / newton_moist_coupled。標準は未設定。`0`、`sequential_hvac`、`moist_sequential` で旧逐次法は使用できない。 |
 | `VTSIMNX_BETA_HVAC_CONSTRAINTS` | 未指定または厳密に `1` のとき直接還気の能力制約を有効化。湿度制御の連成は `1` のみ。湿度優先の冷房回路の候補判定では、空文字や `0` を含め指定の有無を確認する。ダクトの標準制御条件は上記参照 |
 | `VTSIMNX_BETA_DUCT_NEWTON` | [未指定時の標準条件と試験時の併用設定](hvac_constraints.md#duct-newton)。0でダクトの標準変更を解除 |
 | `VTSIMNX_BETA_DUCT_MIN_SPEED` | ダクト冷房能力制限が有効な場合に限る。湿り空気方式の単一ダクト冷房では最低速度での再試行と送風候補を既定で使用。0 で両方無効。顕熱方式の最低速度探索は従来どおり 1 で有効 |
@@ -81,12 +80,11 @@
 |---|---|---|---|
 | `auto_hvac` | 自動選択 | はい | はい |
 | `newton_hvac` | はい | はい | はい |
-| `sequential_hvac` | いいえ | はい | いいえ |
 | `newton_moist_coupled` | はい | いいえ | いいえ |
 
-最後の列はモード名の条件だけを示す。実際の制約適用には上表の個別スイッチと機器条件も必要になる。`moist_sequential` は機器の比較条件を変更しない。従来の `newton` と `newton_direct` はそれぞれ通常Newtonと直接法を使うNewtonの候補として扱う。
+最後の列はモード名の条件だけを示す。実際の制約適用には個別スイッチと機器条件も必要になる。旧 newton と newton_direct は同じ直接法の候補として扱う。
 
-[DuctOptions](../solver/aircon/hvac_options.h) は解法名（moist_sequential を除く）、空調制約、ダクトNewtonの3項目がすべて未設定なら標準の風量制御と能力制約を有効にする。空文字も明示指定に含む。明示指定時は空調負荷を扱うモードで風量を補正し、空調制約が有効なら風量を連成する。さらにダクトNewtonが有効で、表の最後の列が「はい」の場合に暖冷房別の能力制約を参照する。暖房は湿度計算なしでも能力を制限できる。冷房では潜熱負荷を評価するため、連成時の能力制約と逐次法のダクト冷房の再判定に湿度計算を必要とする。
+[DuctOptions](../solver/aircon/hvac_options.h) は解法名、空調制約、ダクトNewtonの3項目がすべて未設定なら標準の風量制御と能力制約を有効にする。空文字も明示指定に含む。明示指定時は空調負荷を扱うモードで風量を補正し、空調制約が有効なら風量を連成する。さらにダクトNewtonが有効で、表の最後の列が「はい」の場合に暖冷房別の能力制約を参照する。暖房は湿度計算なしでも能力を制限できる。冷房では潜熱負荷を評価するため、連成時の能力制約とダクト冷房の再判定に湿度計算を必要とする。
 
 ## 診断用（未設定時OFF）
 

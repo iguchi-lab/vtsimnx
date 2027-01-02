@@ -21,6 +21,7 @@ struct LatentProcessResult {
     // 除湿量 [kg/s]（正=凝縮で空気から除去）。mDot*(xIn-xSupply)+
     double condensationRateKgPerS = 0.0;
     double coilTemp = 0.0;             // [degC]
+    CoilPartials surfacePartials{0.,1.,0.,0.}; // dT_coil/d(Tin,Tout,Xin,m) when linearized
     double coilX = 0.0;                // [kg/kg(DA)]
     double effectiveBypassFactor = 0.0; // operating-flow value, for coil diagnostics
     double supplyRhPercent = 0.0;      // [%]
@@ -69,7 +70,8 @@ LatentProcessResult estimateLatentProcess(const AirconValidationData& validData,
 // Forward coil and optional supply-X derivatives at the same dry-air mass flow [kg/s].
 LatentProcessResult evaluateCoolingCoil(
         const VertexProperties& node, double inlet, double outlet,
-        double x, double mass, bool enthalpy=true, CoilPartials* partials=nullptr);
+        double x, double mass, bool enthalpy=true, CoilPartials* partials=nullptr,
+        double supplyLimit=std::numeric_limits<double>::infinity());
 
 // Shared boundary acceptance: requested tolerance capped at 1e-7 kg/kg(DA),
 // plus a hard saturation bound independent of the iterate tolerance.

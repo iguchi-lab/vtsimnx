@@ -185,7 +185,7 @@ void logOuterLoopConverged(std::ostream& logs, bool logEnabled, int loopIndex1Ba
                  std::to_string(loopIndex1Based) + " が収束しました。");
 }
 
-void logTimestepFinished(std::ostream& logs, bool logEnabled, int totalIterations) {
+void logTimestepFinished(std::ostream& logs, bool logEnabled, std::size_t totalIterations) {
     if (!logEnabled) return;
     writeDomainLog(logs, "連成",
              "タイムステップ終了  総連成反復回数: " + std::to_string(totalIterations),

@@ -1,41 +1,25 @@
-#include "simulation_error.h"
-#include "network/humidity_network.h"
 #include "aircon/aircon_controller.h"
-#include "aircon/aircon_onoff.h"
-#include "aircon/aircon_capacity.h"
 #include "aircon/aircon_airflow.h"
-#include "aircon/aircon_tolerances.h"
-#include "aircon/aircon_latent.h"
 #include "aircon/aircon_humidity_control.h"
-#include "aircon/aircon_network_utils.h"
-#include "aircon/aircon_saturation.h"
-
-#include "network/thermal_network.h"
-#include "network/ventilation_network.h"
-#include "archenv/include/archenv.h"
-#include "core/thermal/thermal_moist_air.h"
+#include "aircon/aircon_latent.h"
+#include "aircon/aircon_tolerances.h"
+#include "network/humidity_network.h"
 #include "utils/utils.h"
-#include "acmodel/acmodel.h"
-#include "acmodel/duct_central_model.h"
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
 #include <iomanip>
-#include <limits>
-#include <optional>
 #include <sstream>
-#include <stdexcept>
-#include <unordered_map>
+#include <string>
 #include <utility>
-
+#include <vector>
 
 namespace {
-void logLatentBoundary(std::ostream& logs, const char* stage, const std::string& key,
+void logLatentBoundary(std::ostream& logs, const std::string& key,
                        const AirconValidationData& data, const aircon::latent::LatentProcessResult& loads,
                        const VertexProperties& node, double flow, double oldX, bool changed) {
     std::ostringstream out;
-    out << std::setprecision(10) << "latent_boundary stage=" << stage << " key=" << key
+    out << std::setprecision(10) << "latent_boundary stage=capacity key=" << key
         << " mode=" << node.current_mode << " regime=" << loads.regime
         << " T_in=" << data.indoorTemp << " T_supply=" << data.airconTemp
         << " x_in=" << data.indoorX << " x_old=" << oldX << " x_new=" << loads.supplyX
@@ -63,8 +47,19 @@ void reopenInterval(HumiditySearchBracket& b, double floor, double requested,
          error > 0.0 ? old : std::min(requested, old + width)};
 }
 
-// Near fan-only operation a small room setpoint step can still move
-// the supply temperature by more than the fan acceptance band.
+// Preserve the physical sign at both outlet bounds, including fan-only operation.
+double humiditySearchError(const AirconValidationData& data, const VertexProperties& unit,
+                           double flow, bool moist, double desired) {
+    const double error = data.airconTemp - desired;
+    constexpr double band = aircon::tol::kTempBandK;
+    if (std::abs(error) > band) return error;
+    if (data.airconTemp > data.indoorTemp) return error + band;
+    if (error < 0. && data.airconTemp <
+        aircon::latent::minimumCoolingOutletTemperature(data,unit,flow,moist))
+        return error - band;
+    return error;
+}
+
 double humidityStepTolerance(bool dryTarget) {
     return dryTarget ? aircon::tol::kBracketSpanK : aircon::tol::kSetpointK;
 }
@@ -149,12 +144,14 @@ bool AirconController::advanceHumidityOvercoolSearch(const std::string& airconKe
         ? aircon::latent::humidityRequestedOutletTemperature(
             context.validData, nodeProps, context.airFlowRate, moistEnthalpyEnabled_)
         : context.validData.indoorTemp;
-    const double error = context.validData.airconTemp - desiredCoil;
-    const bool dryFanTrial = !fanDone && aircon::humidity_control::coupledEnabled() &&
-        getAirconKeys().size() == 1 && airconHumidityPassthrough(nodeProps);
+    const double error = humiditySearchError(context.validData, nodeProps, context.airFlowRate,
+                                             moistEnthalpyEnabled_, desiredCoil);
+    const bool singleFanTrial = !fanDone && getAirconKeys().size() == 1;
+    const bool dryFanTrial = singleFanTrial && aircon::humidity_control::coupledEnabled() &&
+        airconHumidityPassthrough(nodeProps);
     const double next = nextHumiditySetpoint(bracket, floor, requested, old, error,
         timestep_.humiditySearchRebase.erase(airconKey) != 0, dryFanTrial, dryTarget,
-        fanDone || getAirconKeys().size() > 1);
+        !singleFanTrial);
     if (!fanDone && step.humidity_demand &&
         std::abs(next-old) <= aircon::tol::kSetpointK && std::abs(fanOnlyError) <= aircon::tol::kTempSearchK) {
         // Re-evaluate the same temperature with humidity demand before acceptance.
@@ -171,11 +168,7 @@ bool AirconController::advanceHumidityOvercoolSearch(const std::string& airconKe
     }
     if (std::abs(next - old) > humidityStepTolerance(dryTarget)) {
         nodeProps.current_pre_temp = next;
-        if (outProposals) {
-            auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
-            proposal.reasons = AirconRecomputeReason::CapacitySetpointChanged;
-            outProposals->push_back(std::move(proposal));
-        }
+        recordChange(outProposals, airconKey, nodeProps, AirconRecomputeReason::CapacitySetpointChanged);
         return true;
     }
     return false;
@@ -202,17 +195,16 @@ bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwor
                                                    bool ductCapacityLimited) {
     const double oldSupplyX = nodeProps.current_x;
     const double residual = loads.supplyX - oldSupplyX;
-    const bool humidityPriority = aircon::humidity_control::enabled(nodeProps) &&
-        !aircon::humidity_control::simultaneous(nodeProps);
-    const bool wet = nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
-        context.operationMode == OperationMode::Cooling && loads.condensationRateKgPerS > 0.0 &&
+    const bool humidistat = aircon::humidity_control::enabled(nodeProps);
+    const bool simultaneous = humidistat && aircon::humidity_control::simultaneous(nodeProps);
+    const bool humidityPriority = humidistat && !simultaneous;
+    const bool freeWetCoil = loads.condensationRateKgPerS > 0.0 &&
         !loads.humidityCapacityLimited && !loads.saturationLimited &&
         nodeProps.aircon_control_state != AirconControlState::CapacityLimited;
-    // For a feasible wet reheat point try the water-balance request in full.
-    const bool reheat = aircon::humidity_control::coupledEnabled() && getAirconKeys().size() == 1 &&
-        aircon::humidity_control::enabled(nodeProps) && aircon::humidity_control::simultaneous(nodeProps) &&
-        loads.condensationRateKgPerS > 0.0 && !loads.humidityCapacityLimited &&
-        !loads.saturationLimited && nodeProps.aircon_control_state != AirconControlState::CapacityLimited;
+    const bool wet = freeWetCoil && context.operationMode == OperationMode::Cooling &&
+        nodeProps.control_mode == AirconControlMode::TemperaturePriority;
+    const bool reheat = freeWetCoil && simultaneous && getAirconKeys().size() == 1 &&
+        aircon::humidity_control::coupledEnabled();
     // At fixed total power the unmet temperature is an output, not a
     // new control request. Keep secant history across moisture updates.
     const double request = ductCapacityLimited ? nodeProps.current_requested_pre_temp : nodeProps.current_pre_temp;
@@ -224,16 +216,12 @@ bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwor
     const bool boundaryChanged = aircon::latent::applySupplyHumidityToAirconNode(
         thermalNetwork, airconKey, loads, xTol, relaxation, moistEnthalpyEnabled_, contracting);
     if (logVerbosity_ > 0 && (boundaryChanged || logVerbosity_ >= 2)) {
-        logLatentBoundary(logs, "capacity", airconKey, context.validData, loads,
+        logLatentBoundary(logs, airconKey, context.validData, loads,
                           nodeProps, context.airFlowRate, oldSupplyX, boundaryChanged);
     }
     if (!boundaryChanged) return false;
     if (supplyHumidityChanged) *supplyHumidityChanged = true;
-    if (outProposals) {
-        auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
-        proposal.reasons = AirconRecomputeReason::SupplyHumidityChanged;
-        outProposals->push_back(std::move(proposal));
-    }
+    recordChange(outProposals, airconKey, nodeProps, AirconRecomputeReason::SupplyHumidityChanged);
     // This load belongs to the old room moisture state. Do not
     // narrow a capacity bracket until its supply boundary settles.
     return true;

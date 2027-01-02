@@ -87,11 +87,7 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
                 {});
             if (changed) {
                 adjustmentMade = true;
-                if (outProposals) {
-                    auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
-                    proposal.reasons = AirconRecomputeReason::AirflowChanged;
-                    outProposals->push_back(std::move(proposal));
-                }
+                if (outProposals) outProposals->emplace_back(airconKey, nodeProps, AirconRecomputeReason::AirflowChanged);
             }
             continue;
         }
@@ -157,16 +153,11 @@ bool AirconController::checkAndAdjustDuctCentralAirflow(ThermalNetwork& thermalN
         writeDomainLog(logs, "空調", oss.str());
 
         if (outProposals) {
-            auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
+            auto& proposal = outProposals->emplace_back(airconKey, nodeProps, AirconRecomputeReason::AirflowChanged);
             proposal.processedHeatW = measuredHeatW;
-            if (useExogenousHeatForFlow) {
-                proposal.maxCapacityW = heatForFlowW;
-                proposal.hasMaxCapacity = true;
-            }
+            if (useExogenousHeatForFlow) proposal.maxCapacityW = heatForFlowW;
             proposal.currentFlowRate = context.fanFlowRate;
             proposal.proposedFlowRate = targetFlow;
-            proposal.reasons = AirconRecomputeReason::AirflowChanged;
-            outProposals->push_back(std::move(proposal));
         }
     }
     return adjustmentMade;

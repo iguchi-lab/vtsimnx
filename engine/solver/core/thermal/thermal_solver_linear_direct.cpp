@@ -572,6 +572,9 @@ bool validateCurrentState(ThermalNetwork& network,
     if (n == 0) return network.getLastThermalConverged();
     if (!topo.initialized || topo.graphPtr != &graph) return false;
     ctx.postprocessReuse.valid = false;
+    // PTX changes X after assembly. Rebuild the vapour inventory with the final humidity.
+    if (!topo.vapourOnly.empty())
+        detail::prepareMoistStorage(network, constants, ctx, graph, graph.vertexCount());
     // 連成の温度許容と同じ尺度で判定する。熱計算の後に湿度・潜熱が更新されても、
     // その影響が連成で許した温度変化以内なら受理する（W の絶対値では判定しない）。
     detail::AcceptanceDefect acceptance;
@@ -618,8 +621,7 @@ void prepareMoistStorage(ThermalNetwork& network, const SimulationConstants& con
         !ctx.topology.vapourOnlyVertices.empty() && constants.timestep > 0) {
         vapour.resize(curV);
         for (Vertex v : ctx.topology.vapourOnlyVertices) {
-            const double mass = graph[v].effectiveMoistureCapacity();
-            const double rate = mass / constants.timestep;
+            const double rate = graph[v].effectiveMoistureCapacity() / constants.timestep;
             const double x0 = xn->at(v), x = graph[v].current_x;
             const double t0 = ctx.unconstrainedTemperatureReference.at(v);
             vapour[v].slope = rate * x * archenv::SPECIFIC_HEAT_WATER_VAPOR;
@@ -631,15 +633,11 @@ void prepareMoistStorage(ThermalNetwork& network, const SimulationConstants& con
     }
     auto& storage = ctx.topology.moist.dedicatedStorage;
     storage.clear();
-    if (constants.moistEnthalpyEnabled && !ctx.topology.dedicatedAirEdges.empty()) {
-        // A dedicated air-storage edge already carries the full vapour term.
-        // Do not add it again to the parallel lumped dry heat capacity.
-        if (aircon::capacity::directCapacityEnabled()) {
-            storage.assign(graph.vertexCount(), false);
-            for (const auto& [air, edge] : ctx.topology.dedicatedAirEdges)
-                if (graph[edge].current_enabled) storage[air] = true;
-        }
-    }
+    // Do not count a dedicated air-storage edge again in a parallel dry capacity.
+    if (!constants.moistEnthalpyEnabled || ctx.topology.dedicatedAirEdges.empty()) return;
+    storage.assign(curV, false);
+    for (const auto& [air, edge] : ctx.topology.dedicatedAirEdges)
+        if (graph[edge].current_enabled) storage[air] = true;
 }
 
 void prepareReduction(DirectTSolverContext& ctx, const SimulationConstants& constants,
@@ -917,18 +915,14 @@ std::optional<double> racNeutralTemperature(ThermalNetwork& network, const std::
     const auto rows = setpointRows(topo, ac);
     if (!rows) return {};
     const int i = rows->i, j = rows->j;
-    // Rebuild a private system at the current flows after HVAC Newton.
-    // Never reuse a previous sequential matrix or change its factorization.
+    // The neutral endpoint belongs to the current physical state, not a
+    // retained matrix from a previous sequential or simultaneous trial.
     detail::LinearSystem trial;
-    if (network.getLastThermalMethod() == "HVAC-Newton") {
-        const auto& graph = network.getGraph();
-        const auto signature = detail::computeCoeffSignatureBreakdown(graph, topo);
-        trial.initWithPattern(topo.rowColsPattern);
-        detail::buildLinearSystemAbsoluteFast(graph, topo, signature.enableSig, trial);
-        if (fillUnconstrainedRows(trial, graph, ctx)) return {};
-    } else {
-        trial = ctx.system;
-    }
+    const auto& graph = network.getGraph();
+    const auto signature = detail::computeCoeffSignatureBreakdown(graph, topo);
+    trial.initWithPattern(topo.rowColsPattern);
+    detail::buildLinearSystemAbsoluteFast(graph, topo, signature.enableSig, trial);
+    if (fillUnconstrainedRows(trial, graph, ctx)) return {};
     // Solve T_supply = T_room to bracket the zero-load endpoint.
     trial.colIndices[i] = {std::min(i,j), std::max(i,j)};
     trial.A[i] = {1., -1.};

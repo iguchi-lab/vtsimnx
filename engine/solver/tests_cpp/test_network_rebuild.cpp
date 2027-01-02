@@ -107,13 +107,12 @@ int main() {
         thermal.getNode("B").current_t = 11.;
         thermal.getNode("wall").current_t = 24.;
         auto change = simulation::detail::calculateTemperatureChangeByVertex(graph, before);
-        simulation::detail::relaxTemperatureByVertex(graph, before, .5, change);
         expectTrue(change.maxChange == 9. && change.signedChange == -9. &&
                    graph[change.dominant].key == "B", "prescribed boundary remains in convergence");
-        expectTrue(!change.unphysicalTemperature, "valid mixed trial");
+        expectTrue(!change.unphysicalTemperature, "valid transport trial");
         vent.syncTemperaturesFromThermalNetwork(thermal, true);
-        expectTrue(vent.getNode("A").current_t == 24. && vent.getNode("B").current_t == 20. &&
-                   thermal.getNode("wall").current_t == 22., "only calculated temperatures mixed");
+        expectTrue(vent.getNode("A").current_t == 28. && vent.getNode("B").current_t == 20. &&
+                   thermal.getNode("wall").current_t == 24., "keep solved temperatures until rollback");
         thermal.getNode("A").current_t = std::numeric_limits<double>::quiet_NaN();
         expectTrue(simulation::detail::calculateTemperatureChangeByVertex(graph, before).unphysicalTemperature,
                    "nonfinite solved temperature rejected");

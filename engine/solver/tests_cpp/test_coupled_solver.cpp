@@ -2,13 +2,16 @@
 #include "core/coupled_solver.h"
 #include "core/coupled_newton.h"
 #include "core/people.h"
+#include "core/humidity/reduced_coil_water.h"
 #include "core/humidity/material_phase.h"
 #include "reduced_jacobian_check.h"
 #include "aircon/aircon_airflow.h"
+#include "aircon/aircon_latent.h"
 #include "core/coupled_assembly.h"
 #include "core/humidity/humidity_coupling.h"
 #include "core/ventilation/flow_curve_runtime.h"
 #include "core/ventilation/pressure_solver.h"
+#include "core/ventilation/pressure_components.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include <algorithm>
 #include <array>
@@ -45,9 +48,18 @@ void testReducedNewton() {
     check(recovery.size()==2 && recovery[0]==-1. && recovery[1]==0. &&
           (singular*recovery+residual).norm()<residual.norm(),
           "rank deficient candidate direction reduces but does not solve residual");
+    const auto damped=newton::recoveryDirection(singular,residual,true);
+    check(damped.size()==2 && damped[0]>-1. && damped[0]<0. && damped[1]==0. &&
+          (singular*damped+residual).norm()<residual.norm(),
+          "damping bounds the trial and leaves the null direction unchanged");
     Eigen::MatrixXd scaled=Eigen::MatrixXd::Zero(2,2);
     scaled(0,0)=1e-18; scaled(1,1)=1e18;
     residual<<1e-18,1e18;
+    check(newton::fullRank(scaled) && !newton::fullRank(singular),
+          "rank gate is invariant to equation units but rejects missing rows");
+    const auto exactScaled=newton::direction(scaled,residual);
+    check(exactScaled.size()==2 && exactScaled.isApprox(Eigen::VectorXd::Constant(2,-1.)),
+          "scaled Newton solves both physical equations");
     const auto scaledStep=newton::recoveryDirection(scaled,residual);
     check(scaledStep.size()==2 && scaledStep.isApprox(Eigen::VectorXd::Constant(2,-1.)),
           "scaled equivalent system retains both directions");
@@ -55,11 +67,18 @@ void testReducedNewton() {
 
     Eigen::VectorXd y(3);
     y << 0., 0., 23.;
-    check(newton::backtrack(y,d,[](const auto& z) { return z[0] <= .5; }) &&
+    check(newton::backtrack(y,d,[](const auto& z,double scale) { return z[0] <= .5 && scale <= .5; }) &&
           y[0]==.5 && y[1]==1. && y[2]==23., "pressure step keeps temperature fixed");
+    Eigen::VectorXd relaxed = Eigen::VectorXd::Zero(2);
+    check(newton::backtrack(relaxed,d,[](const auto&,double alpha) { return alpha<=.25; },.25) &&
+          relaxed.isApprox(.25*d), "configured step bound applies to the whole Newton direction");
+    check(!newton::sufficientDecrease(1.,.9999,1.) &&
+          newton::sufficientDecrease(1.,.9999,.0625) &&
+          newton::sufficientDecrease(1.,.9,1.),
+          "Newton backtracking requires proportional decrease");
     const auto before = y;
     int probes = 0;
-    check(!newton::backtrack(y,d,[&](auto& z) {
+    check(!newton::backtrack(y,d,[&](auto& z,double) {
         ++probes;
         check(z[2]==23., "reset fixed variables before every projection");
         z[2] = -100.;
@@ -307,15 +326,17 @@ void coupledMoistDensityAnalyticJacobian() {
     ventilation::flow_curve::resetRuntimeTuningToDefaults();
 }
 
-std::array<double,4> run(SimulationConstants c, Method method, double wind, bool fan) {
+std::array<double,4> run(SimulationConstants c, Method method, double wind, bool fan,
+                         bool alternateInitialState = false) {
     std::vector<VertexProperties> nodes;
     for (std::string key : {"A","B","L","R"}) {
         VertexProperties v{};
         v.key = key;
         v.type = "normal";
         v.calc_p = v.calc_t = key=="A" || key=="B";
-        v.current_t = v.calc_t ? 21 : 8;
-        v.current_p = key=="L" ? wind : key=="R" ? -wind : 0.;
+        v.current_t = v.calc_t ? (alternateInitialState ? 24 : 21) : 8;
+        v.current_p = key=="L" ? wind : key=="R" ? -wind :
+            alternateInitialState ? (key=="A" ? .5 : -.5) : 0.;
         nodes.push_back(v);
     }
     std::vector<EdgeProperties> flows = {
@@ -336,7 +357,9 @@ std::array<double,4> run(SimulationConstants c, Method method, double wind, bool
     thermal.buildFromData(nodes,{a,b},flows,c,logs);
     auto off = c;
     off.humidityCalc = true;
-    check(!predict(vent,thermal,off,method).accepted && vent.getNode("A").current_t == 21,
+    check(!predict(vent,thermal,off,Method::DirectNewton).accepted &&
+          vent.getNode("A").current_t == nodes[0].current_t &&
+          thermal.getNode("A").current_t == nodes[0].current_t,
           "unsupported case must leave state unchanged");
     auto r = predict(vent,thermal,c,method);
     std::cout << "mass=" << c.ventilationMassBalance << " wind=" << wind
@@ -345,18 +368,19 @@ std::array<double,4> run(SimulationConstants c, Method method, double wind, bool
               << " massErr=" << r.massResidual
               << " heatErr=" << r.heatResidual << std::endl;
     check(r.accepted && r.massResidual <= 1e-9 && r.heatResidual <= 1e-5, "joint balance");
-    if (method == Method::DirectNewton) {
-        const auto& graph = vent.getGraph();
-        for (auto e : graph.edges()) {
-            const auto& a = graph[graph.source(e)];
-            const auto& b = graph[graph.target(e)];
-            const auto f = branchFlow(graph[e],a.current_p,b.current_p,a.current_t,b.current_t);
-            check(graph[e].flow_rate == f.volume && graph[e].advection_density_ratio == f.ratio &&
-                  std::abs(archenv::DENSITY_DRY_AIR * graph[e].advection_density_ratio *
-                           graph[e].flow_rate - f.mass) < 1e-13,
-                  "accepted flow and density must match final iterate");
-        }
-    } else check(thermal.getNode("A").current_t == 21, "do not advance thermal history");
+    const auto& graph = vent.getGraph();
+    for (auto e : graph.edges()) {
+        const auto& a = graph[graph.source(e)];
+        const auto& b = graph[graph.target(e)];
+        const auto f = branchFlow(graph[e],a.current_p,b.current_p,a.current_t,b.current_t);
+        check(graph[e].flow_rate == f.volume && graph[e].advection_density_ratio == f.ratio &&
+              std::abs(archenv::DENSITY_DRY_AIR * graph[e].advection_density_ratio *
+                       graph[e].flow_rate - f.mass) < 1e-13,
+              "accepted flow and density must match final iterate");
+    }
+    check(thermal.getNode("A").current_t == vent.getNode("A").current_t &&
+          thermal.getNode("B").current_t == vent.getNode("B").current_t &&
+          r.fullHeatResidual <= 1e-5, "committed thermal state and full heat balance");
     return {vent.getNode("A").current_p,vent.getNode("B").current_p,
             vent.getNode("A").current_t,vent.getNode("B").current_t};
 }
@@ -395,14 +419,12 @@ std::array<double,4> mixed(SimulationConstants c, Method method, bool condense) 
         check(r.reusedWallFactor==reuse,"wall factor invalidation");
         check(vent.getNode("P").current_t==21 && vent.getNode("B").current_p==2,
               "fixed values");
-        if (method==Method::DirectNewton) {
-            check(vent.getLastPressureConverged() &&
-                  thermal.getNode("A").current_t==vent.getNode("A").current_t &&
-                  std::abs(thermal.getNode("W").current_t-thermal.getNode("U").current_t)<1e-6,
-                  "direct state and wall recovery");
-            check(ThermalSolverLinearDirect::validateCurrentState(thermal,c,1e-6,logs),
-                  "independent final heat check");
-        } else check(thermal.getNode("W").current_t==21,"warm start modified history");
+        check(vent.getLastPressureConverged() &&
+              thermal.getNode("A").current_t==vent.getNode("A").current_t &&
+              std::abs(thermal.getNode("W").current_t-thermal.getNode("U").current_t)<1e-6,
+              "direct state and wall recovery");
+        check(ThermalSolverLinearDirect::validateCurrentState(thermal,c,1e-6,logs),
+              "independent final heat check");
         return vent.getNode("A").current_t;
     };
     const double start = solve(false);
@@ -415,15 +437,13 @@ std::array<double,4> mixed(SimulationConstants c, Method method, bool condense) 
         if (g[*it].type=="conductance") g[*it].conductance *= 1.5;
     const double finalT = solve(false);
     check(finalT < changed,"conductance not refreshed");
-    if (method==Method::DirectNewton) {
-        coupled_solver::test::checkReducedJacobian(vent,thermal,c);
-        const auto oldFlows = vent.collectFlowRateValues();
-        const auto oldT = thermal.getNode("W").current_t;
-        thermal.getNode("W").heat_source = 1e10;
-        check(!predict(vent,thermal,c,method).accepted &&
-              thermal.getNode("W").current_t==oldT && vent.collectFlowRateValues()==oldFlows &&
-              vent.getNode("A").current_t==finalT,"rejected candidate leaked");
-    }
+    coupled_solver::test::checkReducedJacobian(vent,thermal,c);
+    const auto oldFlows = vent.collectFlowRateValues();
+    const auto oldT = thermal.getNode("W").current_t;
+    thermal.getNode("W").heat_source = 1e10;
+    check(!predict(vent,thermal,c,method).accepted &&
+          thermal.getNode("W").current_t==oldT && vent.collectFlowRateValues()==oldFlows &&
+          vent.getNode("A").current_t==finalT,"rejected candidate leaked");
     return {start, changed, finalT, vent.getNode("P").current_p};
 }
 
@@ -451,6 +471,40 @@ void unbalancedMixer(SimulationConstants c, bool coil) {
     check(r.accepted && r.massResidual <= 1e-9 && r.fullHeatResidual <= 1e-5 &&
           std::abs(thermal.getNode("AC").current_t - 12.) < 1e-5,
           "restore inflow before solving the unanchored mixer temperature");
+}
+
+// A pressure datum is arbitrary in a closed balanced component. Its
+// replacement equation must never hide a nonzero physical mass residual.
+void floatingPressure(SimulationConstants c, bool balanced) {
+    std::vector<VertexProperties> nodes;
+    for (std::string key : {"OA","A","B"}) {
+        VertexProperties v{};
+        v.key=key; v.type="normal"; v.calc_p=v.calc_t=key!="OA";
+        v.current_p=key=="A" ? 4. : key=="B" ? 1. : 0.;
+        v.current_t=20.;
+        nodes.push_back(v);
+    }
+    auto inlet=edge("fixed_flow","OA","A",0.);
+    auto outlet=edge("fixed_flow","B","OA",0.);
+    inlet.has_prescribed_vol=outlet.has_prescribed_vol=true;
+    inlet.current_vol=.02; outlet.current_vol=balanced ? .02 : .019;
+    auto gap=edge("gap","A","B",0.);
+    auto wallA=edge("conductance","OA","A",0.);
+    auto wallB=edge("conductance","OA","B",0.);
+    wallA.conductance=wallB.conductance=20.;
+    VentilationNetwork vent; ThermalNetwork thermal;
+    std::ostringstream logs;
+    const std::vector<EdgeProperties> flows{inlet,gap,outlet};
+    vent.buildFromData(nodes,flows,c,logs);
+    thermal.buildFromData(nodes,{wallA,wallB},flows,c,logs);
+    const auto r=predict(vent,thermal,c,Method::CoupledNewton);
+    check(r.accepted==balanced,"floating pressure must retain all mass rows");
+    check(vent.getNode("A").current_p==4.,"floating pressure datum");
+    if (balanced) {
+        check(r.massResidual<=1e-9 && r.fullHeatResidual<=1e-5,"floating pressure physical balances");
+        for (auto e : vent.getGraph().edges())
+            check(std::abs(vent.getGraph()[e].flow_rate-.02)<1e-9,"floating component flow");
+    } else check(vent.getNode("B").current_p==1.,"rejected floating trial is atomic");
 }
 
 void hvac(SimulationConstants c) {
@@ -502,18 +556,44 @@ void hvac(SimulationConstants c) {
     c.humidityCalc=true;
     // 自動選択は解法だけを変更する。明示モードは対象判定より先に読む。
     auto policy = c;
-    for (int dt : {59, 60, 3600, 3601}) {
+    for (int dt : {0, 30, 59, 60, 3600, 3601, 7200}) {
         policy.timestep = dt;
         const char* selected = selectedMode(vent, thermal, policy);
-        if (dt == 60 || dt == 3600)
-            check(selected && std::string(selected) == "auto_hvac", "inclusive automatic HVAC time range");
+        if (dt > 0)
+            check(TrialMode(selected).automatic(), "positive time step uses automatic HVAC");
         else
-            check(!selected, "outside automatic HVAC time range");
+            check(!selected, "invalid time step rejected");
     }
     policy = c;
     policy.moistEnthalpyEnabled = true;
     const char* moistDefault = selectedMode(vent, thermal, policy);
     check(moistDefault && std::string(moistDefault) == "newton_moist_coupled", "explicit enthalpy selects PTX");
+    setenv("VTSIMNX_BETA_COUPLING", "auto_hvac", 1);
+    check(TrialMode(selectedMode(vent, thermal, policy)).moist(),
+          "automatic selection retains the required water rows");
+    check(TrialMode(selectedMode(vent, thermal, c)).automatic(),
+          "automatic sensible HVAC keeps PT selection");
+    unsetenv("VTSIMNX_BETA_COUPLING");
+    const auto savedMode=ac.current_mode;
+    const auto savedState=ac.aircon_control_state;
+    ac.current_mode=AirconRequestedMode::Cooling;
+    ac.aircon_control_state=AirconControlState::CapacityLimited;
+    for (auto control : {AirconControlMode::TemperaturePriority,
+                         AirconControlMode::HumidityPriority,
+                         AirconControlMode::TemperatureHumidity}) {
+        ac.control_mode=control;
+        check(TrialMode(selectedMode(vent,thermal,c)).automatic() && eligibleMoistState(thermal),
+              "direct fixed circulation remains eligible with unknown pressure and cooling limit");
+    }
+    ac.control_mode=AirconControlMode::TemperaturePriority;
+    const bool savedOn=ac.on;
+    ac.on=false;
+    ac.current_mode=AirconRequestedMode::Auto;
+    ac.aircon_control_state=AirconControlState::Off;
+    check(eligibleMoistState(thermal),"inactive AUTO has the same passive water rows");
+    ac.on=savedOn;
+    ac.current_mode=savedMode;
+    ac.aircon_control_state=savedState;
     for (const char* name : {"", "0", "sequential_hvac", "unknown"}) {
         setenv("VTSIMNX_BETA_COUPLING", name, 1);
         const char* selected = selectedMode(vent, thermal, policy);
@@ -576,6 +656,13 @@ void hvac(SimulationConstants c) {
           "opposite heating load is provisional for ON/OFF");
     check(!feasibleRacTrial(ac,20,.008,30,.2,true,&reason) &&
           reason && std::string(reason)=="rac_capacity","reject excessive enthalpy lift");
+    controlOnly=false;
+    check(!feasibleRacTrial(ac,20,.008,30,.2,true,&reason,&controlOnly) && !controlOnly,
+          "temperature-priority trial retains its dedicated coil constraint");
+    auto humidityUnit=ac;
+    humidityUnit.control_mode=AirconControlMode::HumidityPriority;
+    check(feasibleRacTrial(humidityUnit,20,.008,30,.2,true,&reason,&controlOnly) && controlOnly,
+          "humidity-priority over-limit candidate may only propose a control change");
     check(!feasibleRacTrial(ac,20,.008,61,.01,true,&reason) &&
           reason && std::string(reason)=="rac_temperature_guard","separate numerical guard");
     check(feasibleRacTrial(ac,20,.008,30,.1,true) &&
@@ -590,6 +677,12 @@ void hvac(SimulationConstants c) {
           20.,.008,30.,.008,.1,true))<1e-8,"RAC reporting basis");
     ac.aircon_step.rac_enthalpy_load=false;
     ac.current_mode=AirconRequestedMode::Cooling;
+    humidityUnit.current_mode=AirconRequestedMode::Cooling;
+    controlOnly=false;
+    check(!feasibleRacTrial(humidityUnit,27.,.008,4.,.01,false,&reason) &&
+          std::string(reason)=="rac_temperature_guard","standalone humidistat retains guard");
+    check(feasibleRacTrial(humidityUnit,27.,.008,4.,.01,false,&reason,&controlOnly) &&
+          controlOnly,"humidistat guard candidate requires changed control");
     controlOnly=false;
     check(feasibleRacTrial(ac,27,.008,28,.1,true,nullptr,&controlOnly) && controlOnly &&
           !feasibleRacTrial(ac,27,.008,28,.1,true), "opposite cooling load requires control");
@@ -617,11 +710,20 @@ void hvac(SimulationConstants c) {
         check(!feasibleRacTrial(ac,20.,.003,outlet,.01,true,&reason,&controlOnly,.003) &&
               !controlOnly,"RAC guard is unchanged with outer control");
         controlOnly=false;
-        check(!feasibleRacTrial(duct,20.,.003,outlet,1.,true,&reason,&controlOnly,.003) &&
-              std::string(reason)=="rac_capacity","provisional duct still checks rating");
+        const double ratedOutlet=heating ? 35. : 10.;
+        check(!feasibleRacTrial(duct,20.,.003,ratedOutlet,1.,true,&reason,nullptr,.003) &&
+              std::string(reason)=="rac_capacity","standalone duct cannot exceed rating");
+        check(feasibleRacTrial(duct,20.,.003,ratedOutlet,1.,true,&reason,&controlOnly,.003) &&
+              controlOnly,"over-rating duct duty requires a changed fan command");
+        controlOnly=false;
+        check(!feasibleRacTrial(ac,20.,.003,ratedOutlet,1.,true,&reason,&controlOnly,.003) &&
+              std::string(reason)=="rac_capacity" && !controlOnly,"individual rating remains a hard bound");
+        controlOnly=false;
+        check(feasibleRacTrial(duct,20.,.003,outlet,1.,true,&reason,&controlOnly,.003) &&
+              controlOnly,"guard and rating violations are never final duct states");
     }
     ac.current_mode=AirconRequestedMode::Heating;
-    // A failed direct trial must leave the physical state for the fallback solver intact.
+    // A failed trial must leave the physical state intact for the next joint trial.
     auto snapshot = [&]() {
         std::vector<double> state;
         const auto& vg = vent.getGraph();
@@ -844,22 +946,19 @@ void moistWallReuse(SimulationConstants c) {
 // Real pressure, heat and reduced-water solver with the fan speed as
 // another unknown. Compare its accepted load/speed to the common outer
 // controller law and audit the room and coil balances independently.
-void moistDuctFan(SimulationConstants c) {
+void moistDuctFan(SimulationConstants c, bool direct=false,
+                  AirconControlMode control=AirconControlMode::TemperaturePriority) {
     const TrialMode pt("auto_hvac"), ptx("newton_moist_coupled");
-    for (auto change : {"onoff", "flow", "condensation", "humidity"}) {
-        check(pt.retriesBoundary(change,true) && !pt.retriesBoundary(change,false) &&
-              ptx.retriesBoundary(change,false), "retry respects timestep selection");
-    }
-    check(!pt.retriesBoundary("capacity",true) && ptx.retriesBoundary("capacity",false),
-          "PT preserves the outer capacity search");
-    check(!pt.retriesBoundary("",true) &&
-          !ptx.retriesBoundary("",true), "unchanged boundaries preserve sequential recovery");
+    check(pt.coupled() && ptx.coupled() && pt.method()==ptx.method(),
+          "automatic PT and explicit PTX always use the same coupled Newton solver");
     c.humidityCalc=c.moistEnthalpyEnabled=c.moistureCouplingEnabled=true;
     c.temperatureRelaxation=c.humidityRelaxation=1.;
     c.latentCouplingMode=0;
     for (const std::string latent : {"rh95","bf","coil_aoaf","rh100","none","ideal_coil"})
         for (bool asymmetric : {false,true}) for (bool density : {false,true})
         for (bool heating : {true,false}) for (double x : {.004,heating?.010:.020,.015,.019}) {
+        if (direct && latent!="rh95") continue;
+        if (control!=AirconControlMode::TemperaturePriority && !heating) continue;
         // Probe intermediate humidity near the dry-to-wet transition.
         if ((x==.015 || x==.019) && (heating || !asymmetric || latent=="none")) continue;
         // Keep the exactly balanced fixture (with zero pressure at the
@@ -871,7 +970,9 @@ void moistDuctFan(SimulationConstants c) {
         c.ventilationMoistDensity=c.ventilationMassBalance=density;
         const double set=heating?20.:27., outside=heating?10.:32.;
         std::vector<VertexProperties> nodes;
+        const char* inlet=direct ? "R" : "RET";
         for(const std::string key : {"OA","R","RET","AC","S"}) {
+            if (direct && (key=="RET" || key=="S")) continue;
             VertexProperties v{};
             v.key=key;v.type=key=="AC"?"aircon":"normal";
             v.calc_p=v.calc_t=v.calc_x=key!="OA";
@@ -880,8 +981,8 @@ void moistDuctFan(SimulationConstants c) {
             v.current_p=key=="RET"?-1.:key=="AC"?1.:0.;
             if(key=="R") v.v=50.;
             if(key=="AC") {
-                v.model="DUCT_CENTRAL";v.on=true;
-                v.in_node="RET";v.set_node="R";v.outside_node="OA";
+                v.model="DUCT_CENTRAL";v.on=true;v.control_mode=control;
+                v.in_node=inlet;v.set_node="R";v.outside_node="OA";
                 v.current_mode=heating?AirconRequestedMode::Heating:AirconRequestedMode::Cooling;
                 v.current_pre_temp=v.current_requested_pre_temp=set;
                 v.aircon_control_state=AirconControlState::SetpointControlled;
@@ -905,22 +1006,24 @@ void moistDuctFan(SimulationConstants c) {
             f.current_vol=asymmetric && std::string_view(p.first)=="R" ? .019 : .02;
         }
         add("gap","R","OA");
-        add("pressure_loss","R","RET");
-        auto& fan=add("fan","RET","AC");
+        if (!direct) add("pressure_loss","R","RET");
+        auto& fan=add("fan",inlet,"AC");
         fan.subtype="aircon";fan.fan_curve_rated=true;
         fan.q_max_rated=.30;fan.q1_rated=.15;fan.p_max_rated=100.;fan.p1_rated=50.;
         aircon::airflow::applyFanAffinity(fan,.6);
-        add("pressure_loss","AC","S");
-        add("pressure_loss","S","R");
+        add("pressure_loss","AC",direct ? "R" : "S");
+        if (!direct) add("pressure_loss","S","R");
         auto wall=edge("conductance","R","OA",0.);
         wall.conductance=100.;
         VentilationNetwork vent;ThermalNetwork thermal;HumidityNetwork humidity;
         std::ostringstream logs;
+        logs<<"duct fixture direct="<<direct<<" control="<<control<<" latent="<<latent
+            <<" asymmetric="<<asymmetric<<" density="<<density<<" heating="<<heating<<" x="<<x<<"\n";
         vent.buildFromData(nodes,flows,c,logs);
         thermal.buildFromData(nodes,{wall},flows,c,logs);
         // The builder may leave equipment input state to updateForTimestep.
         auto& ac=thermal.getNode("AC");
-        ac.model="DUCT_CENTRAL";ac.on=true;
+        ac.model="DUCT_CENTRAL";ac.on=true;ac.control_mode=control;
         ac.current_mode=heating?AirconRequestedMode::Heating:AirconRequestedMode::Cooling;
         ac.aircon_control_state=AirconControlState::SetpointControlled;
         ac.current_pre_temp=ac.current_requested_pre_temp=set;
@@ -940,7 +1043,7 @@ void moistDuctFan(SimulationConstants c) {
         // Start the supply plenum without a discharge pressure. With
         // variable density the coupled direction can fail its line search.
         // Fixed-T,X pressure recovery must then restore a valid PTX trial.
-        if (heating && (!density || !asymmetric)) {
+        if (!direct && heating && (!density || !asymmetric)) {
             const double p=vent.getNode("S").current_p;
             vent.getNode("S").current_p=density ? 0. : vent.getNode("R").current_p;
             const bool ok=tryPrediction(vent,thermal,c,logs,TrialMode("newton_moist_coupled"),
@@ -975,7 +1078,7 @@ void moistDuctFan(SimulationConstants c) {
         const auto waterStats=core::humidity::solveHumidityImplicitStep(
             thermal.getGraph(),terms,c.timestep,c.humiditySolverTolerance,water);
         check(waterStats.converged,"moist duct ordinary water acceptance");
-        const auto coilv=thermal.getKeyToVertex().at("AC"), inv=thermal.getKeyToVertex().at("RET");
+        const auto coilv=thermal.getKeyToVertex().at("AC"), inv=thermal.getKeyToVertex().at(inlet);
         const double xo=water.xSolved[coilv], xi=water.xSolved[inv];
         double mass=0.,outMass=0.,speed=0.;
         for(auto e:vent.getGraph().edges()) {
@@ -988,7 +1091,7 @@ void moistDuctFan(SimulationConstants c) {
                 outMass+=g[e].flow_rate*g[e].advection_density_ratio*archenv::DENSITY_DRY_AIR;
         }
         check(mass>0. && std::abs(mass-outMass)<1e-9,"moist fan independent mass balance");
-        const double ti=thermal.getNode("RET").current_t, to=ac.current_t;
+        const double ti=thermal.getNode(inlet).current_t, to=ac.current_t;
         const double sensible=(heating?1.:-1.)*mass*archenv::air_specific_heat(.5*(xi+xo))*(to-ti);
         check(sensible>0. && std::abs(ac.required_heat_w-(heating?sensible:-sensible))<1e-6,
               "moist fan independent signed sensible load");
@@ -1014,19 +1117,59 @@ void moistDuctFan(SimulationConstants c) {
             if (heating) coupled_solver::test::checkReducedJacobian(vent,thermal,dry,true,true);
             ventilation::flow_curve::applySimulationTuning(c);
             // A previously binding constraint must be able to release when
-            // capacity is sufficient again. A fixed fan cannot own this row.
+            // capacity is sufficient again, with joint or prescribed fan.
             ac.aircon_control_state = AirconControlState::CapacityLimited;
             ac.current_pre_temp = set + (heating ? -1. : 1.);
-            check(!eligibleMoistState(thermal) && eligibleMoistState(thermal,true),
-                  "only a bounded duct trial may refresh a moist limit");
+            check(!eligibleMoistState(thermal,FanCommand::Joint) &&
+                  eligibleMoistState(thermal,FanCommand::RefreshLimit) &&
+                  eligibleMoistState(thermal,FanCommand::Prescribed),
+                  "joint fan must refresh its limit; prescribed fan retains the capacity equation");
             bool refresh = true;
             reason = nullptr;
             const bool released = tryPrediction(vent,thermal,c,logs,ptx,&reason,true,&refresh,&humidity);
             check(released && !refresh && ac.aircon_control_state == AirconControlState::SetpointControlled &&
                   ac.current_pre_temp == set && std::abs(room.current_t-set)<1e-8,
                   std::string("release wet duct limit: ")+(reason?reason:"wrong state"));
+            // Choose a rating below the verified demand so the same fixed
+            // fan must leave room demand unmet while conserving energy.
+            const double rating=.6*total;
+            ac.ac_spec["Q"][modeKey(mode)]["rtd"]=rating/1000.;
+            ac.ac_spec["Q"][modeKey(mode)]["max"]=rating/1000.;
+            ac.initializeAirconSpec();
+            ac.aircon_control_state=AirconControlState::CapacityLimited;
+            ac.current_pre_temp=set+(heating ? -1. : 1.);
+            const auto fanCommand=[&] {
+                for (auto e:vent.getGraph().edges()) {
+                    const auto& edge=vent.getGraph()[e];
+                    if (edge.type=="fan") return edge.q_max/edge.q_max_rated;
+                }
+                return 0.;
+            };
+            const double prescribedSpeed=fanCommand();
+            bool controlOnly=false;
+            const bool bounded=tryPrediction(vent,thermal,c,logs,ptx,&reason,false,&refresh,&humidity,nullptr,&controlOnly);
+            check(bounded && !controlOnly && refresh &&
+                  ac.aircon_control_state==AirconControlState::CapacityLimited &&
+                  (heating ? set-room.current_t : room.current_t-set)>1e-6,
+                  std::string("prescribed fan capacity equation: ")+(reason?reason:"wrong state"));
+            const auto finalX=[&](Vertex v) {
+                for (const auto& [row,value] : humidity.humiditySolverContext().coupledTrialX)
+                    if (row==v) return value;
+                return thermal.getGraph()[v].current_x;
+            };
+            double fixedMass=0.;
+            for (auto e:vent.getGraph().edges()) {
+                const auto& edge=vent.getGraph()[e];
+                if (edge.type=="fan")
+                    fixedMass=edge.flow_rate*edge.advection_density_ratio*archenv::DENSITY_DRY_AIR;
+            }
+            const double fixedDuty=(heating?1.:-1.)*fixedMass*(
+                archenv::total_enthalpy_from_x(ac.current_t,finalX(coilv))-
+                archenv::total_enthalpy_from_x(thermal.getNode(inlet).current_t,finalX(inv)));
+            check(std::abs(fanCommand()-prescribedSpeed)<1e-8 && fixedDuty<=rating && fixedDuty>=rating-.05,
+                  "prescribed fan preserves command and closes the rated duty");
         }
-        std::cout<<"moist_duct_fan latent="<<latent<<" moist_density="<<density<<" heating="<<heating<<" x="<<x
+        std::cout<<"moist_duct_fan direct="<<direct<<" latent="<<latent<<" moist_density="<<density<<" heating="<<heating<<" x="<<x
                  <<" sensible_W="<<sensible<<" total_W="<<total<<" speed="<<speed
                  <<" condensate_kg_s="<<mass*(xi-xo)<<"\n";
     }
@@ -1069,6 +1212,105 @@ void zeroFlowWater(SimulationConstants c, const std::string& kind, bool isolated
     for (auto v : thermal.getGraph().vertices()) history[v]=thermal.getGraph()[v].current_x;
     thermal.setMoistEnthalpyHumidityXn(history);
     coupled_solver::test::checkZeroFlowWaterJacobian(vent,thermal,c,kind,inlet.current_vol);
+}
+
+void traceFlowMixing(SimulationConstants c) {
+    c.humidityCalc=c.moistEnthalpyEnabled=c.moistureCouplingEnabled=true;
+    c.temperatureRelaxation=c.humidityRelaxation=1.;
+    c.ventilationMassBalance=c.ventilationMoistDensity=false;
+    VertexProperties oa{}, mixer{}, sink{};
+    oa.key="OA"; oa.type="normal"; oa.current_t=20.; oa.current_x=.012;
+    mixer.key="M"; mixer.type="normal"; mixer.current_t=40.; mixer.current_x=.004;
+    mixer.calc_p=mixer.calc_t=mixer.calc_x=true;
+    sink=oa; sink.key="OUT";
+    auto in=edge("fixed_flow","OA","M",0.);
+    auto out=edge("fixed_flow","M","OUT",0.);
+    in.has_prescribed_vol=out.has_prescribed_vol=true;
+    in.current_vol=2e-10; out.current_vol=4e-10;
+    std::vector<VertexProperties> nodes{oa,mixer,sink};
+    VentilationNetwork vent; ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData(nodes,{in,out},c,logs);
+    thermal.buildFromData(nodes,{},{in,out},c,logs);
+    ThermalSolverLinearDirect::captureUnconstrainedTemperatureReference(thermal);
+    std::vector<double> history(thermal.getGraph().vertexCount());
+    for (auto v:thermal.getGraph().vertices()) history[v]=thermal.getGraph()[v].current_x;
+    thermal.setMoistEnthalpyHumidityXn(history);
+    coupled_solver::test::checkTraceFlowMixing(vent,thermal,c);
+}
+
+// The global temperature switch, not the node flag, determines P/X unknowns.
+void prescribedTemperaturePX(SimulationConstants c, bool moistDensity) {
+    c.temperatureCalc = false;
+    c.pressureCalc = c.humidityCalc = c.moistureCouplingEnabled = true;
+    c.moistEnthalpyEnabled = false;
+    c.ventilationMassBalance = true;
+    c.ventilationMoistDensity = moistDensity;
+    c.humidityRelaxation = 1.;
+    VertexProperties source{}, room{}, sink{};
+    source.key="OA"; source.type="normal"; source.current_t=25.;
+    source.current_x=.012; source.current_p=10.;
+    sink=source; sink.key="OUT"; sink.current_t=10.; sink.current_p=0.;
+    room.key="R"; room.type="normal"; room.current_t=20.; room.current_x=.008;
+    room.current_p=5.; room.v=30.;
+    room.calc_p=room.calc_t=room.calc_x=true;
+    const auto inlet=edge("gap","OA","R",0.), outlet=edge("gap","R","OUT",0.);
+    VentilationNetwork vent; ThermalNetwork thermal; HumidityNetwork humidity;
+    std::ostringstream logs;
+    vent.buildFromData({source,room,sink},{inlet,outlet},c,logs);
+    thermal.buildFromData({source,room,sink},{},{inlet,outlet},c,logs);
+    std::vector<double> history(thermal.getGraph().vertexCount());
+    for (auto v:thermal.getGraph().vertices()) history[v]=thermal.getGraph()[v].current_x;
+    thermal.setMoistEnthalpyHumidityXn(history);
+    const auto r=predict(vent,thermal,c,Method::CoupledNewton);
+    check(r.accepted && r.pressures==1 && r.temperatures==0 && r.humidities==1,
+          "pressure/water reduction without a thermal row");
+    check(tryPrediction(vent,thermal,c,logs,TrialMode(selectedMode(vent,thermal,c)),
+                        nullptr,false,nullptr,&humidity),"P/X automatically selected");
+    const auto& trial=humidity.humiditySolverContext().coupledTrialX;
+    check(trial.size()==1 && trial.front().first==thermal.getKeyToVertex().at("R"),
+          "P/X water trial retains the single unknown");
+    const double x=trial.front().second, p=vent.getNode("R").current_p;
+    const auto mi=branchFlow(inlet,10.,p,25.,20.,.012,x).mass;
+    const auto mo=branchFlow(outlet,p,0.,20.,10.,x,.012).mass;
+    check(mi>0. && std::abs(mi-mo)<1e-9,"P/X independent air balance");
+    const double stored=thermal.getNode("R").effectiveMoistureCapacity()/c.timestep;
+    check(std::abs(stored*(x-.008)+mo*x-mi*.012)<1e-10,
+          "P/X independent water balance");
+    check(thermal.getNode("R").current_t==20. && vent.getNode("R").current_t==20.,
+          "global temperature switch preserves the prescribed room temperature");
+}
+
+// A purely conductive temperature block also has a valid Schur pivot.
+void wallOnlyTX(SimulationConstants c) {
+    c.pressureCalc=false;
+    c.temperatureCalc=c.humidityCalc=c.moistureCouplingEnabled=true;
+    c.moistEnthalpyEnabled=c.ventilationMoistDensity=false;
+    c.temperatureRelaxation=c.humidityRelaxation=1.;
+    VertexProperties oa{}, room{}, inner{}, outer{};
+    oa.key="OA"; oa.type="normal"; oa.current_t=0.; oa.current_x=.004;
+    room.key="R"; room.type="normal"; room.current_t=20.; room.current_x=.008;
+    room.v=30.; room.calc_x=true;
+    inner.key="W1"; inner.type="layer"; inner.current_t=10.; inner.calc_t=true;
+    outer=inner; outer.key="W2";
+    auto in=edge("fixed_flow","OA","R",0.), out=edge("fixed_flow","R","OA",0.);
+    in.has_prescribed_vol=out.has_prescribed_vol=true;
+    in.current_vol=out.current_vol=.02;
+    auto a=edge("conductance","R","W1",0.), b=edge("conductance","W1","W2",0.),
+         d=edge("conductance","W2","OA",0.);
+    a.conductance=b.conductance=d.conductance=10.;
+    VentilationNetwork vent; ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData({oa,room,inner,outer},{in,out},c,logs);
+    thermal.buildFromData({oa,room,inner,outer},{a,b,d},{in,out},c,logs);
+    std::vector<double> history(thermal.getGraph().vertexCount());
+    for (auto v:thermal.getGraph().vertices()) history[v]=thermal.getGraph()[v].current_x;
+    thermal.setMoistEnthalpyHumidityXn(history);
+    const auto r=predict(vent,thermal,c,Method::CoupledNewton);
+    check(r.accepted && r.pressures==0 && r.temperatures==1 && r.walls==1 &&
+          r.humidities==1 && r.fullHeatResidual<1e-5,"wall-only TX Schur system");
+    check(std::abs(thermal.getNode("W1").current_t-40./3)<1e-6 &&
+          std::abs(thermal.getNode("W2").current_t-20./3)<1e-6,"independent series conduction balance");
 }
 
 // The global pressure switch, not the node flag, determines TX unknowns.
@@ -1124,6 +1366,262 @@ void fixedFlowMoistTX(SimulationConstants c) {
           "pressure-off unscheduled pressure law rejects without state changes");
 }
 
+// Heating uses the same signed capacity and temperature margins as
+// cooling, including a small fixed circulation whose outlet guard binds.
+void directCapacityBound(SimulationConstants c, bool wet, bool guard, const std::string& model,
+                         bool heating=true, bool remote=false, bool prescribed=false) {
+    c.humidityCalc=c.moistureCouplingEnabled=c.moistEnthalpyEnabled=wet;
+    c.ventilationMoistDensity=c.ventilationMassBalance=false;
+    c.temperatureRelaxation=c.humidityRelaxation=1.;
+    c.latentCouplingMode=0;
+    VertexProperties oa{},room{},ac{};
+    const double target=heating ? 20. : 26., bound=heating ? 60. : 5.;
+    const double sign=heating ? 1. : -1.;
+    oa.key="OA"; oa.type="normal"; oa.current_t=heating ? 0. : 50.; oa.current_x=.002;
+    room.key="R"; room.type="normal"; room.calc_p=room.calc_t=true; room.calc_x=wet;
+    room.current_t=target; room.current_x=.004; room.v=40.;
+    ac.key="AC"; ac.type="aircon"; ac.calc_t=true; ac.calc_x=wet;
+    ac.current_t=target+sign*2.; ac.current_x=.004; ac.on=true; ac.model=model;
+    ac.in_node=remote ? "RET" : "R"; ac.set_node="R"; ac.outside_node="OA";
+    ac.current_mode=heating ? AirconRequestedMode::Heating : AirconRequestedMode::Cooling;
+    ac.current_pre_temp=ac.current_requested_pre_temp=target;
+    ac.aircon_control_state=AirconControlState::SetpointControlled;
+    const double rating=guard ? 8. : .3, volume=guard ? .005 : .15;
+    ac.ac_spec=nlohmann::json::parse(R"({"Q":{"heating":{"max":8.0},"cooling":{"max":8.0}}})");
+    ac.ac_spec["Q"][heating ? "heating" : "cooling"]["max"]=rating;
+    ac.initializeAirconSpec();
+    const auto fixed=[](const char* from,const char* to,double q) {
+        auto e=edge("fixed_flow",from,to,0.);
+        e.has_prescribed_vol=true; e.current_vol=q;
+        return e;
+    };
+    auto gap=edge("gap","R","OA",0.); gap.a=.01; gap.n=1.;
+    auto wall=edge("conductance","OA","R",0.); wall.conductance=80.;
+    std::vector<VertexProperties> nodes{oa,room,ac};
+    std::vector<EdgeProperties> flows={fixed("OA","R",.02),fixed("R","OA",.019),
+        fixed(remote ? "RET" : "R","AC",volume),fixed("AC","R",volume),gap};
+    std::vector<EdgeProperties> walls{wall};
+    if (remote) {
+        auto ret=room; ret.key="RET"; ret.calc_p=false; ret.v=0.;
+        if (prescribed) {
+            ret.calc_t=ret.calc_x=false;
+            ret.current_t=heating ? 10. : 30.;
+        }
+        nodes.push_back(ret);
+        flows.push_back(fixed("R","RET",volume));
+        auto loss=edge("conductance","OA","RET",0.); loss.conductance=20.;
+        walls.push_back(loss);
+    }
+    VentilationNetwork vent; ThermalNetwork thermal; HumidityNetwork humidity;
+    std::ostringstream logs;
+    vent.buildFromData(nodes,flows,c,logs);
+    thermal.buildFromData(nodes,walls,flows,c,logs);
+    ThermalSolverLinearDirect::captureUnconstrainedTemperatureReference(thermal);
+    std::vector<double> history(thermal.getGraph().vertexCount());
+    for (auto v : thermal.getGraph().vertices()) history[v]=thermal.getGraph()[v].current_x;
+    thermal.setMoistEnthalpyHumidityXn(history);
+    const char* reason=nullptr;
+    check(tryPrediction(vent,thermal,c,logs,TrialMode(wet ? "newton_moist_coupled" : "auto_hvac"),
+                        &reason,false,nullptr,&humidity),
+          std::string("direct signed capacity MCP ")+model+(reason ? reason : ""));
+    const auto& unit=thermal.getNode("AC");
+    const double tr=thermal.getNode("R").current_t,to=unit.current_t;
+    const double ti=thermal.getNode(unit.in_node).current_t;
+    const double mass=volume*archenv::DENSITY_DRY_AIR;
+    // xSolved is the linear water workspace, not the accepted reduced
+    // state (and does not populate prescribed boundary rows).
+    const auto& acceptedX=humidity.humiditySolverContext().coupledTrialX;
+    const auto waterAt=[&](const std::string& key) {
+        const auto v=thermal.getKeyToVertex().at(key);
+        const auto it=std::find_if(acceptedX.begin(),acceptedX.end(),[v](const auto& row){return row.first==v;});
+        if (it!=acceptedX.end()) return it->second;
+        check(!thermal.getNode(key).calc_x,"missing accepted water unknown: "+key);
+        return thermal.getNode(key).current_x;
+    };
+    const double q=sign*(wet ? mass*thermal_moist_air::enthalpyRise(ti,waterAt(unit.in_node),to,waterAt("AC")) :
+                            mass*archenv::SPECIFIC_HEAT_AIR*(to-ti));
+    if (remote) check(std::abs(ti-tr)>1e-3,"remote inlet differs from controlled room");
+    if (prescribed) check(ti==(heating ? 10. : 30.) && thermal.getNode(unit.in_node).current_x==.004,
+                          "prescribed return temperature and humidity remain fixed");
+    check(sign*(target-tr)>0. && sign*(bound-to)>=0. && q>0. && q<=rating*1000. &&
+          unit.aircon_control_state==AirconControlState::CapacityLimited &&
+          thermal.getLastThermalMaxBalance()<1e-5,
+          "direct signed physical constraints: "+model+" heating="+std::to_string(heating)+
+          " wet="+std::to_string(wet)+" guard="+std::to_string(guard)+" prescribed="+std::to_string(prescribed)+
+          " Troom="+std::to_string(tr)+" Tin="+std::to_string(ti)+" Tout="+std::to_string(to)+
+          " duty="+std::to_string(q)+" balance="+std::to_string(thermal.getLastThermalMaxBalance()));
+    if (guard) check(std::abs(to-bound)<1e-5,"outlet bound binds");
+    else check(std::abs(q-(rating*1000.-.0005))<1e-5,"rating row binds");
+    coupled_solver::test::checkReducedJacobian(vent,thermal,c,false,false,&humidity);
+}
+
+// The number of independent control rows and the timestep are physical
+// input, not a reason to select the retired sequential method.
+void fixedHeatingFleet(SimulationConstants c, int dt) {
+    c.timestep=dt;
+    c.humidityCalc=c.moistureCouplingEnabled=c.moistEnthalpyEnabled=false;
+    c.temperatureRelaxation=c.humidityRelaxation=1.;
+    VertexProperties oa{};
+    oa.key="OA"; oa.type="normal"; oa.current_t=0.; oa.current_x=.002;
+    std::vector<VertexProperties> nodes{oa};
+    std::vector<EdgeProperties> flows, walls;
+    const auto fixed=[](const std::string& a,const std::string& b,double q) {
+        auto e=edge("fixed_flow",a,b,0.);
+        e.has_prescribed_vol=true; e.current_vol=q;
+        return e;
+    };
+    for (int k=0;k<5;++k) {
+        const std::string r="R"+std::to_string(k), a="AC"+std::to_string(k);
+        VertexProperties room{},ac{};
+        room.key=r; room.type="normal"; room.calc_p=room.calc_t=true;
+        room.current_t=20.; room.current_x=.004; room.v=40.;
+        ac.key=a; ac.type="aircon"; ac.calc_t=true; ac.on=true; ac.model="RAC";
+        ac.current_t=22.; ac.current_x=.004;
+        ac.in_node=ac.set_node=r; ac.outside_node="OA";
+        ac.current_mode=AirconRequestedMode::Heating;
+        ac.current_pre_temp=ac.current_requested_pre_temp=20.;
+        ac.aircon_control_state=AirconControlState::SetpointControlled;
+        ac.ac_spec=nlohmann::json::parse(R"({"Q":{"heating":{"max":0.3},"cooling":{"max":0.3}}})");
+        ac.initializeAirconSpec();
+        nodes.push_back(room); nodes.push_back(ac);
+        flows.push_back(fixed("OA",r,.02)); flows.push_back(fixed(r,"OA",.019));
+        flows.push_back(fixed(r,a,.15)); flows.push_back(fixed(a,r,.15));
+        auto gap=edge("gap",r,"OA",0.); gap.a=.01; gap.n=1.; flows.push_back(gap);
+        auto wall=edge("conductance","OA",r,0.); wall.conductance=80.; walls.push_back(wall);
+    }
+    VentilationNetwork vent; ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData(nodes,flows,c,logs);
+    thermal.buildFromData(nodes,walls,flows,c,logs);
+    const TrialMode mode(selectedMode(vent,thermal,c));
+    check(mode.automatic(),"five fixed units use joint trial");
+    const char* reason=nullptr;
+    check(tryPrediction(vent,thermal,c,logs,mode,&reason), "five-unit Newton convergence");
+    for (int k=0;k<5;++k) {
+        const auto& room=thermal.getNode("R"+std::to_string(k));
+        const auto& ac=thermal.getNode("AC"+std::to_string(k));
+        const double q=.15*archenv::DENSITY_DRY_AIR*archenv::SPECIFIC_HEAT_AIR*
+            (ac.current_t-room.current_t);
+        check(room.current_t<20. && ac.current_t<=60. && q>0. && q<=300. &&
+              ac.aircon_control_state==AirconControlState::CapacityLimited,
+              "five-unit physical capacity limits");
+    }
+    check(thermal.getLastThermalMaxBalance()<1e-5,"five-unit thermal balance");
+}
+
+// Passive heat transport must not be excluded by the raw node count or
+// lack of pressure unknowns. Schur reduction operates on the real rows.
+void largePrescribedPressureWall(SimulationConstants c) {
+    c.pressureCalc=c.temperatureCalc=true;
+    c.humidityCalc=c.moistureCouplingEnabled=c.moistEnthalpyEnabled=false;
+    c.temperatureRelaxation=1.;
+    VertexProperties a{},b{};
+    a.key="A"; a.type="normal"; a.current_t=20.;
+    b.key="B"; b.type="normal"; b.current_t=0.;
+    std::vector<VertexProperties> nodes{a,b};
+    std::vector<EdgeProperties> walls;
+    std::string previous="A";
+    for (int k=0;k<80;++k) {
+        VertexProperties layer{};
+        layer.key="W"+std::to_string(k); layer.type="layer";
+        layer.calc_t=true; layer.current_t=10.;
+        nodes.push_back(layer);
+        auto e=edge("conductance",previous,layer.key,0.);
+        e.conductance=10.; walls.push_back(e); previous=layer.key;
+    }
+    auto e=edge("conductance",previous,"B",0.);
+    e.conductance=10.; walls.push_back(e);
+    VentilationNetwork vent; ThermalNetwork thermal;
+    std::ostringstream logs;
+    vent.buildFromData(nodes,{},c,logs);
+    thermal.buildFromData(nodes,walls,{},c,logs);
+    const TrialMode mode(selectedMode(vent,thermal,c));
+    check(mode.name==TrialMode::directName && mode.coupled() &&
+          mode.method()==Method::DirectNewton,"large wall selects coupled direct Newton");
+    const auto result=predict(vent,thermal,c,Method::DirectNewton);
+    check(result.accepted && result.pressures==0 && result.walls>0 &&
+          result.fullHeatResidual<1e-5,"large wall joint row reduction");
+    check(tryPrediction(vent,thermal,c,logs,mode) &&
+          thermal.getLastThermalConverged() && thermal.getLastThermalMaxBalance()<1e-5,
+          "runtime direct path executes the same joint trial and checks heat balance");
+    for (int k=0;k<80;++k)
+        check(std::abs(thermal.getNode("W"+std::to_string(k)).current_t-
+                       20.*(80.-k)/81.)<1e-6,"series conduction across 80 layers");
+}
+
+// Water reduction must not turn sensible transport into enthalpy transport.
+// Its full thermal postprocess has no dry-row edge cache.
+void directCoolingWater(SimulationConstants c, const std::string& latent="rh95",
+                        double rating=8., double surfaceFloor=5., const std::string& model="RAC") {
+    c.humidityCalc = c.moistureCouplingEnabled = true;
+    c.moistEnthalpyEnabled = latent!="rh95";
+    c.ventilationMoistDensity = c.ventilationMassBalance = false;
+    c.temperatureRelaxation = c.humidityRelaxation = 1.;
+    c.latentCouplingMode = 0;
+    VertexProperties oa{}, room{}, ac{};
+    oa.key="OA"; oa.type="normal"; oa.current_t=32.; oa.current_x=.012;
+    room.key="R"; room.type="normal"; room.calc_p=room.calc_t=room.calc_x=true;
+    room.current_t=27.; room.current_x=.012; room.v=40.;
+    ac.key="AC"; ac.type="aircon"; ac.calc_t=ac.calc_x=true;
+    ac.current_t=22.; ac.current_x=.010; ac.on=true; ac.model=model;
+    ac.in_node=ac.set_node="R"; ac.outside_node="OA";
+    ac.current_mode=AirconRequestedMode::Cooling;
+    ac.current_pre_temp=ac.current_requested_pre_temp=27.;
+    ac.aircon_control_state=AirconControlState::SetpointControlled;
+    ac.ac_spec=nlohmann::json::parse(R"({"Q":{"heating":{"max":8.0},"cooling":{"max":8.0}},"latent_method":"rh95"})");
+    ac.ac_spec["latent_method"]=latent;
+    if (model=="IDEAL") ac.ac_spec.erase("Q");
+    else ac.ac_spec["Q"]["cooling"]["max"]=rating;
+    ac.ac_spec["bf"]=.2; ac.ac_spec["Af"]=.133; ac.ac_spec["Ao"]=4.84;
+    ac.min_coil_temperature=surfaceFloor;
+    ac.initializeAirconSpec();
+    auto fixed=[](const char* from,const char* to,double volume) {
+        auto e=edge("fixed_flow",from,to,0.);
+        e.has_prescribed_vol=true; e.current_vol=volume;
+        return e;
+    };
+    auto gap=edge("gap","R","OA",0.); gap.a=.01; gap.n=1.;
+    auto wall=edge("conductance","OA","R",0.); wall.conductance=80.;
+    const std::vector<EdgeProperties> flows={fixed("OA","R",.02),fixed("R","OA",.019),
+        fixed("R","AC",.15),fixed("AC","R",.15),gap};
+    VentilationNetwork vent; ThermalNetwork thermal; HumidityNetwork humidity;
+    std::ostringstream logs;
+    vent.buildFromData({oa,room,ac},flows,c,logs);
+    thermal.buildFromData({oa,room,ac},{wall},flows,c,logs);
+    ThermalSolverLinearDirect::captureUnconstrainedTemperatureReference(thermal);
+    std::vector<double> history(thermal.getGraph().vertexCount());
+    for (auto v : thermal.getGraph().vertices()) history[v]=thermal.getGraph()[v].current_x;
+    thermal.setMoistEnthalpyHumidityXn(history);
+    const char* reason=nullptr;
+    const bool accepted=tryPrediction(vent,thermal,c,logs,TrialMode(
+        c.moistEnthalpyEnabled ? "newton_moist_coupled" : "auto_hvac"),&reason,false,nullptr,&humidity);
+    check(accepted && thermal.getLastThermalConverged(),
+          std::string("sensible cooling water trial ")+model+": "+(reason?reason:"none"));
+    const auto& unit=thermal.getNode("AC");
+    const double tr=thermal.getNode("R").current_t;
+    const bool limited=rating<1. || surfaceFloor>5.;
+    check((limited ? tr>27. : std::abs(tr-27.)<1e-6) &&
+          thermal.getLastThermalMaxBalance()<1e-5,"direct water trial full heat balance");
+    check((unit.aircon_control_state==AirconControlState::CapacityLimited)==limited,
+          "direct cooling constraint state");
+    if (c.moistEnthalpyEnabled) {
+        // Test independently computed full coil duty and all columns of
+        // the actual min-complementarity residual, away from row ties.
+        const auto& x=humidity.humiditySolverContext().xSolved;
+        const double xi=x[thermal.getKeyToVertex().at("R")], xo=x[thermal.getKeyToVertex().at("AC")];
+        const double m=.15*archenv::DENSITY_DRY_AIR;
+        const double q=m*thermal_moist_air::enthalpyRise(unit.current_t,xo,tr,xi);
+        const auto loads=aircon::latent::evaluateCoolingCoil(unit,tr,unit.current_t,xi,m);
+        check(q>0. && q<=rating*1000. && loads.coilTemp>=surfaceFloor,"direct cooling physical limits");
+        if (rating<1.) check(std::abs(q-(rating*1000.-.0005))<1e-5,"rating row binding");
+        if (surfaceFloor>5.) check(loads.coilTemp-surfaceFloor<1e-6,"surface row binding");
+        coupled_solver::test::checkReducedJacobian(vent,thermal,c,false,false,&humidity);
+    } else {
+        check(ThermalSolverLinearDirect::validateCurrentState(thermal,c,1e-6,logs),
+              "sensible water trial independent postprocess");
+    }
+}
+
 void moistDirect(SimulationConstants c) {
     c.humidityCalc = c.moistEnthalpyEnabled = c.moistureCouplingEnabled = true;
     c.temperatureRelaxation = c.humidityRelaxation = 1.;
@@ -1154,15 +1652,19 @@ void moistDirect(SimulationConstants c) {
     const char* automatic = selectedMode(vent,thermal,c);
     check(automatic && std::string(automatic) == "newton_moist_coupled", "default moist PTX");
     setenv("VTSIMNX_BETA_COUPLING","moist_sequential",1);
-    check(!selectedMode(vent,thermal,c), "sequential comparison");
+    const auto retired = selectedMode(vent,thermal,c);
+    check(retired && std::string(retired)=="moist_sequential" && !coupled_solver::TrialMode(retired).method(),
+          "explicit retired mode cannot silently select a default method");
     auto sensible = c;
     sensible.moistEnthalpyEnabled = false;
     const char* ordinaryMode = selectedMode(vent,thermal,sensible);
     check(!ordinaryMode || std::string(ordinaryMode) != "newton_moist_coupled", "no enthalpy activation");
-    check(coupling_options::requestedMode() == nullptr, "moist reference preserves equipment policy");
+    check(ordinaryMode && !coupled_solver::TrialMode(ordinaryMode).method() &&
+          std::string(coupling_options::requestedMode()) == retired, "retired override is explicit for both energy equations");
     unsetenv("VTSIMNX_BETA_COUPLING");
     const char* sensibleDefault = selectedMode(vent,thermal,sensible);
-    check(ordinaryMode == sensibleDefault, "moist reference preserves sensible selection");
+    check(sensibleDefault && coupled_solver::TrialMode(sensibleDefault).coupled() &&
+          !coupled_solver::TrialMode(sensibleDefault).moist(), "default restores sensible coupling");
     setenv("VTSIMNX_BETA_COUPLING","0",1);
     check(std::string(selectedMode(vent,thermal,c)) == "0", "legacy sequential override");
     unsetenv("VTSIMNX_BETA_COUPLING");
@@ -1195,8 +1697,16 @@ void moistDirect(SimulationConstants c) {
     const auto solved=core::humidity::solveHumidityImplicitStep(
         thermal.getGraph(),terms,c.timestep,c.humiditySolverTolerance,workspace);
     const auto v=thermal.getKeyToVertex().at("A");
-    check(solved.converged && solved.solutionReuse==1 &&
-          std::abs(workspace.xSolved[v]-.010)<1e-12,"ordinary update reuses accepted water solution");
+    // The reduced mixing row adds a multiple of the air balance. The
+    // accepted-state water solve retains the original mass-flow balance;
+    // roundoff in the air equation may make its matrix differ. Test the
+    // physical solution first, then exact reuse of the same ordinary row.
+    check(solved.converged &&
+          std::abs(workspace.xSolved[v]-.010)<1e-12,"ordinary update agrees with accepted water solution");
+    const auto repeated=core::humidity::solveHumidityImplicitStep(
+        thermal.getGraph(),terms,c.timestep,c.humiditySolverTolerance,workspace);
+    check(repeated.converged && repeated.solutionReuse==1 && repeated.factorizes==0 &&
+          std::abs(workspace.xSolved[v]-.010)<1e-12,"unchanged ordinary water matrix reuses solution");
     // A scheduled liquid drain is a constant RHS in the linear water
     // block. Its energy source is held fixed during this outer phase trial.
     // The ordinary phase solver, not the Newton trial, updates that rate.
@@ -1237,7 +1747,32 @@ void moistDirect(SimulationConstants c) {
 }
 } // namespace
 
+static void waterStepBounds() {
+    using core::humidity::feasibleWaterStep;
+    Eigen::VectorXd x(3), decrease(3);
+    x << .008, .002, 0.;
+    decrease << .004, .008, -.001;
+    check(feasibleWaterStep(x,decrease)==.25, "downstream humidity limits joint step");
+    decrease << .008, -.001, 0.;
+    check(feasibleWaterStep(x,decrease)==1., "zero humidity reachable without clipping");
+    decrease[2]=.001;
+    check(feasibleWaterStep(x,decrease)==0., "dry node forbids further drying");
+}
+
 int main() {
+    {
+        EdgeProperties fan{};
+        fan.type = "fan";
+        fan.current_enabled = true;
+        check(!ventilation::couplesPressure(fan), "stopped fan separates pressure components");
+        fan.q_max = .3;
+        check(ventilation::couplesPressure(fan), "active fan connects pressure components");
+        fan.has_prescribed_vol = true;
+        fan.current_vol = .1;
+        check(!ventilation::couplesPressure(fan) && !FlowCalculation::identicallyZeroFlow(fan),
+              "prescribed transport has no pressure slope");
+    }
+    waterStepBounds();
     testReducedNewton();
     branchSweep();
     materialSweep();
@@ -1256,9 +1791,44 @@ int main() {
         ventilation::flow_curve::applySimulationTuning(c);
         if (mode == 0) {
             roomSweep(c);
+            floatingPressure(c,true);
+            floatingPressure(c,false);
+            traceFlowMixing(c);
             fixedFlowMoistTX(c);
+            wallOnlyTX(c);
+            prescribedTemperaturePX(c,false);
+            prescribedTemperaturePX(c,true);
+            fixedHeatingFleet(c,30);
+            fixedHeatingFleet(c,7200);
+            largePrescribedPressureWall(c);
+            directCoolingWater(c);
+            directCoolingWater(c,"rh95",8.,5.,"DUCT_CENTRAL");
+            directCoolingWater(c,"rh95",8.,5.,"IDEAL");
+            for (bool wet : {false,true})
+                for (bool guard : {false,true})
+                    for (const std::string model : {"RAC","CRIEPI"})
+                        directCapacityBound(c,wet,guard,model);
+            for (bool guard : {false,true})
+                for (const std::string model : {"RAC","CRIEPI"})
+                    directCapacityBound(c,false,guard,model,false);
+            for (bool wet : {false,true})
+                for (bool prescribed : {false,true})
+                    for (bool heating : {false,true})
+                        directCapacityBound(c,wet,false,"DUCT_CENTRAL",heating,true,prescribed);
+            // A retired experiment switch must not remove coupled limits.
+            setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS","0",1);
+            for (bool guard : {false,true})
+                directCapacityBound(c,false,guard,"RAC",false);
+            unsetenv("VTSIMNX_BETA_HVAC_CONSTRAINTS");
+            for (const std::string latent : {"bf","coil_aoaf"}) {
+                directCoolingWater(c,latent);
+                directCoolingWater(c,latent,.3);
+                directCoolingWater(c,latent,8.,25.);
+            }
             moistDirect(c); moistWorkspaceReuse(c);
-            moistWallReuse(c); moistDuctFan(c);
+            moistWallReuse(c); moistDuctFan(c); moistDuctFan(c,true);
+            for (const auto control : {AirconControlMode::HumidityPriority, AirconControlMode::TemperatureHumidity})
+                moistDuctFan(c,true,control);
             for (const std::string kind : {"gap", "pressure_loss", "simple_opening"}) {
                 zeroFlowWater(c, kind, false, false);
                 zeroFlowWater(c, kind, true, false);
@@ -1272,18 +1842,23 @@ int main() {
         hvac(c);
         unbalancedMixer(c,true);
         unbalancedMixer(c,false);
-        const auto reference = mixed(c,Method::Newton,false);
-        for (auto m : {Method::Newton,Method::DirectNewton}) {
+        const auto reference = mixed(c,Method::DirectNewton,false);
+        for (auto m : {Method::DirectNewton,Method::CoupledNewton}) {
             const auto reduced = mixed(c,m,true);
             for (size_t i=0;i<reference.size();++i)
                 check(std::abs(reduced[i]-reference[i])<1e-5,"Schur comparison");
         }
         for (double wind : {-2.,2.}) {
             for (bool fan : {false,true}) {
-                auto ref = run(c,Method::Newton,wind,fan);
-                auto y = run(c,Method::DirectNewton,wind,fan);
+                auto ref = run(c,Method::DirectNewton,wind,fan);
+                auto y = run(c,Method::CoupledNewton,wind,fan,true);
                 for (size_t k=0;k<y.size();++k)
-                    check(std::abs(ref[k]-y[k]) < 1e-5, "warm-start/direct Newton disagree");
+                    check(std::abs(ref[k]-y[k]) < 1e-5, "joint Newton modes disagree from different initial states");
+                auto damped=c;
+                damped.temperatureRelaxation=.5;
+                const auto relaxed=run(damped,Method::CoupledNewton,wind,fan,true);
+                for (size_t k=0;k<relaxed.size();++k)
+                    check(std::abs(ref[k]-relaxed[k])<1e-5, "damped coupled solution preserves the physical root");
             }
         }
     }

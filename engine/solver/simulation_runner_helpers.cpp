@@ -75,30 +75,9 @@ std::size_t effectiveMaxAirconControlIterations(const SimulationConstants& const
                                                     : constants.maxInnerIterations;
 }
 
-static void ensureHeatSourceVectors(SeparatedHeatSources& src, std::size_t nV) {
-    auto ensureSize = [nV](std::vector<double>& v) {
-        if (v.size() != nV) {
-            v.assign(nV, 0.0);
-        }
-    };
-    ensureSize(src.scheduled);
-    ensureSize(src.humidityLatent);
-}
-
-void captureScheduledHeatSources(const Graph& graph, SeparatedHeatSources& src) {
-    simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::StateCapture);
-    const size_t nV = static_cast<size_t>(graph.vertexCount());
-    ensureHeatSourceVectors(src, nV);
-    for (auto v : graph.vertices()) {
-        src.scheduled[static_cast<size_t>(v)] = graph[v].heat_source;
-    }
-    src.scheduleChanged = false;
-}
-
 void prepareTrialHeatSources(Graph& graph, SeparatedHeatSources& src, bool latentActive) {
     // Without latent feedback, aircon retries retain the captured schedule.
     if (!latentActive && !src.scheduleChanged) return;
-    ensureHeatSourceVectors(src, graph.vertexCount());
     composeHeatSourcesIntoGraph(graph, src);
     src.scheduleChanged = false;
 }
@@ -168,15 +147,6 @@ void capturePrevTempsByVertex(const Graph& graph, std::vector<double>& prevTemps
     }
 }
 
-void captureInitialMoisture(const Graph& graph, std::vector<double>& x, std::vector<double>& w) {
-    x.resize(graph.vertexCount());
-    w.resize(graph.vertexCount());
-    for (auto v : graph.vertices()) {
-        x[v] = graph[v].current_x;
-        w[v] = graph[v].current_w;
-    }
-}
-
 void captureHumidity(const Graph& graph, HumiditySnapshot& samples, bool includeBoundaries) {
     // The graph and calc_x are fixed within an inner loop. Air conditioners
     // can switch roles during a trial, so always retain their previous value.
@@ -200,24 +170,6 @@ double calculateHumidityChangeByVertex(const Graph& graph, const HumiditySnapsho
         maxChange = std::max(maxChange, std::abs(graph[v].current_x - value));
     }
     return maxChange;
-}
-
-double couplingTemperatureRelaxation(double configured,
-                                     std::size_t coupledIter,
-                                     double temperatureChange,
-                                     double prevTemperatureChange,
-                                     double temperatureTol) {
-    double alpha = configured;
-    if (!(alpha > 0.0) || alpha > 1.0) alpha = 1.0;
-    const double stallFloor = std::max(1e-12, 10.0 * std::max(0.0, temperatureTol));
-    if (coupledIter >= 2 && temperatureChange > stallFloor &&
-        temperatureChange >= prevTemperatureChange) {
-        alpha = std::min(alpha, kCouplingTemperatureStallRelaxation);
-    }
-    if (temperatureChange > kCouplingTemperatureMaxMixedStepK && temperatureChange > 0.0) {
-        alpha = std::min(alpha, kCouplingTemperatureMaxMixedStepK / temperatureChange);
-    }
-    return alpha;
 }
 
 void restoreTemperaturesByVertex(Graph& graph, const std::vector<double>& prevTemps) {
@@ -248,15 +200,6 @@ void invalidateAirconRequiredHeat(Graph& graph) {
     for (auto v : graph.vertices()) {
         if (graph[v].getTypeCode() != VertexProperties::TypeCode::Aircon) continue;
         graph[v].required_heat_w = std::numeric_limits<double>::quiet_NaN();
-    }
-}
-
-void relaxTemperatureByVertex(Graph& graph, const std::vector<double>& prevTemps, double alpha,
-                              TemperatureChange& change) {
-    for (auto v : graph.vertices()) {
-        if (v >= prevTemps.size() || !graph[v].calc_t) continue;
-        graph[v].current_t = prevTemps[v] + alpha * (graph[v].current_t - prevTemps[v]);
-        change.observe(v, graph[v].current_t - prevTemps[v]);
     }
 }
 

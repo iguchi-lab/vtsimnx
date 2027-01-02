@@ -26,7 +26,7 @@
 #include "simulation_inner_coupling.h"
 #include "simulation_metrics.h"
 #include "simulation_runner_helpers.h"
-#include "simulation_runtime_state.h"
+#include <algorithm>
 #include "simulation_timestep_result.h"
 #include "simulation_timestep_state.h"
 #include "transport/concentration_solver.h"
@@ -59,16 +59,17 @@ std::uint64_t airconStateSignature(const ThermalNetwork& thermal) {
 } // namespace
 
 static void initializeAttemptHeatSources(simulation::Context& ctx, SeparatedHeatSources& heatSources) {
-    // タイムステップ開始時の heat_source を scheduled として保持
-    captureScheduledHeatSources(ctx.thermal.getGraph(), heatSources);
-
-    // 同一 ThermalNetwork に保持した前ステップ潜熱を latent(0) として引き継ぐ
+    simulation::data_profile::Timer timer(simulation::data_profile::Phase::StateCapture);
+    const auto& graph = ctx.thermal.getGraph();
+    heatSources.scheduled.resize(graph.vertexCount());
+    const auto& vertices = graph.vertices();
+    std::transform(vertices.begin(), vertices.end(), heatSources.scheduled.begin(),
+                   [&](Vertex v) { return graph[v].heat_source; });
+    heatSources.scheduleChanged = false;
     if (ctx.constants.latentCouplingActive() &&
-        ctx.thermal.carriedHumidityLatent().size() == heatSources.humidityLatent.size()) {
+        ctx.thermal.carriedHumidityLatent().size() == graph.vertexCount()) {
         heatSources.humidityLatent = ctx.thermal.carriedHumidityLatent();
-    } else {
-        std::fill(heatSources.humidityLatent.begin(), heatSources.humidityLatent.end(), 0.0);
-    }
+    } else heatSources.humidityLatent.resize(graph.vertexCount());
 }
 
 static void commitHeatSources(simulation::Context& ctx, const SeparatedHeatSources& heatSources) {
@@ -92,7 +93,7 @@ static bool eligibleForReverseLoad(const VertexProperties& ac, bool heating) {
         aircon::airflow::isDuctCentralModel(ac) && !aircon::humidity_control::enabled(ac);
 }
 
-// Sequential pressure solves already return the directed flow sums.
+// Pressure-only solves already return the directed flow sums.
 // For Newton and prescribed flows, collect them only at a consumer,
 // after the inner loop has stopped changing the graph.
 static void ensureControlFlows(const simulation::Context& ctx, CoupledStepData& step) {
@@ -103,11 +104,10 @@ static void commitAttemptResult(simulation::Context& ctx, CoupledStepData& step,
                                 const SeparatedHeatSources& heatSources, TimestepResult& timestepResultOut) {
     ctx.aircon.observeAirconStateSignature(airconStateSignature(ctx.thermal));
 
-    const auto sharedNodeState = makeSharedNodeStateArgs(ctx.thermal);
     const auto concStats = transport::updateConcentrationIfEnabled(ctx.constants,
                                             ctx.ventilation,
-                                            sharedNodeState.nodeGraph,
-                                            sharedNodeState.nodeState,
+                                            ctx.thermal.getGraph(),
+                                            std::as_const(ctx.thermal).nodeStateView(),
                                             ctx.contaminant,
                                             ctx.logs,
                                             ctx.timings,
@@ -129,26 +129,6 @@ static void commitAttemptResult(simulation::Context& ctx, CoupledStepData& step,
     }
     if (ctx.constants.humidityCalc) ctx.humidity.commitEvaluatedBalance();
     commitHeatSources(ctx, heatSources);
-}
-
-static void setTrialRelaxation(simulation::Context& ctx, simulation::InnerCouplingContext& innerCtx,
-                               const simulation::AirconIterationBudget& budget, bool wetDuct,
-                               bool dampDuctRetry, unsigned consecutiveRejections) {
-    // A small alternating pressure/temperature cycle can span
-    // several final checks. Dampen the next trial only, keeping
-    // all tolerances and the independent balance check intact.
-    innerCtx.constants.temperatureRelaxation = ctx.constants.temperatureRelaxation;
-    const bool slowBoundary = wetDuct && budget.boundary > 3 * budget.maxBoundary / 4;
-    // A converging coil boundary can be smaller than the noise from
-    // the room solve. Refine that solve before the boundary budget expires.
-    if (ctx.constants.moistEnthalpyEnabled && budget.boundary > budget.maxBoundary / 2)
-        innerCtx.refineMoistureBoundary(1e-6, ctx.constants.pressureCalc);
-    if (dampDuctRetry || slowBoundary || (ctx.constants.moistEnthalpyEnabled && consecutiveRejections >= 4)) {
-        auto& alpha = innerCtx.constants.temperatureRelaxation;
-        alpha = std::min(alpha, 0.5);
-    }
-    if (dampDuctRetry)
-        innerCtx.constants.humidityRelaxation = std::min(0.5, ctx.constants.humidityRelaxation);
 }
 
 static void resetAttemptMetrics(simulation::Context& ctx) {
@@ -194,6 +174,12 @@ struct AutoBandControl {
     bool restart = false;
     bool canSelectEarly = false;
 
+    // A scheduled single target is the zero-width form of the same band.
+    static std::pair<double,double> targets(const VertexProperties& unit) {
+        const double target = unit.current_requested_pre_temp;
+        return unit.auto_setpoints.value_or(std::pair{target,target});
+    }
+
     explicit AutoBandControl(const simulation::Context& ctx) {
         if (!ctx.constants.temperatureCalc) return;
         const auto& keys = ctx.aircon.getAirconKeys();
@@ -201,9 +187,9 @@ struct AutoBandControl {
         bool hasInactive = false;
         for (const auto& key : keys) {
             const auto& unit = ctx.thermal.getNode(key);
-            if (!unit.auto_setpoints || unit.current_mode != Mode::Auto) continue;
+            if (unit.current_mode != Mode::Auto) continue;
             const double t = ctx.thermal.getNode(unit.set_node).current_t;
-            const auto [heat, cool] = *unit.auto_setpoints;
+            const auto [heat, cool] = targets(unit);
             // Warm-start the active boundary, including an exact setpoint.
             const double guessBand = std::min(effectiveAirconTemperatureToleranceK(ctx.constants),
                                               (cool - heat) / 3.);
@@ -223,7 +209,7 @@ struct AutoBandControl {
     void apply(simulation::Context& ctx) const {
         for (const auto& [key, mode] : choices) {
             auto& unit = ctx.thermal.getNode(key);
-            const auto [heat, cool] = *unit.auto_setpoints;
+            const auto [heat, cool] = targets(unit);
             unit.current_mode = mode;
             unit.current_pre_temp = unit.current_requested_pre_temp =
                 mode == Mode::Cooling ? cool : heat;
@@ -274,10 +260,14 @@ struct AutoBandControl {
         for (auto& [key, mode] : choices) {
             const auto& unit = ctx.thermal.getNode(key);
             const double t = ctx.thermal.getNode(unit.set_node).current_t;
-            const auto [heat, cool] = *unit.auto_setpoints;
-            // Keep a capacity-/timing-limited result on its own side. An
-            // inactive or opposite boundary must instead be activated.
-            const Mode next = t < heat ? Mode::Heating :
+            const auto [heat, cool] = targets(unit);
+            // The accepted active row already proves the selected target.
+            // Roundoff at coincident bounds must not reverse its mode.
+            // Free or capacity-limited responses still select violated bounds.
+            const bool activeTarget = unit.on && unit.current_mode==mode && mode!=Mode::Off &&
+                unit.aircon_control_state==AirconControlState::SetpointControlled &&
+                unit.current_pre_temp==(mode==Mode::Cooling ? cool : heat);
+            const Mode next = activeTarget ? mode : t < heat ? Mode::Heating :
                               t > cool ? Mode::Cooling : mode;
             // Activate the complete set or let the ordinary controller
             // resolve it. A partial restart changes the other room loads.
@@ -317,7 +307,8 @@ namespace {
 // survive a mode retry or a change of the heating restart band.
 struct AttemptControl {
     simulation::Context& ctx;
-    simulation::InnerCouplingContext& inner;
+    simulation::InnerCouplingContext inner{ctx.ventilation, ctx.thermal, ctx.humidity, ctx.constants,
+        ctx.logs, ctx.timings, ctx.meta, ctx.metrics, &ctx.automatic};
     const std::size_t count = ctx.aircon.getAirconKeys().size();
     const bool tryRestart = count == 1 && ctx.constants.temperatureCalc &&
         ctx.constants.pressureCalc && ctx.constants.humidityCalc &&
@@ -327,8 +318,7 @@ struct AttemptControl {
     simulation::AirconIterationBudget budget{effectiveMaxAirconControlIterations(ctx.constants),
                                              effectiveMaxCouplingIterations(ctx.constants), 8 * count};
 
-    AttemptControl(simulation::Context& context, simulation::InnerCouplingContext& coupling)
-        : ctx(context), inner(coupling) {
+    explicit AttemptControl(simulation::Context& context) : ctx(context) {
         if (count && simulation::AirconProfile::enabled()) ctx.metrics->airconProfile.emplace();
         if (count == 1) {
             inner.fanSearch = &heatingFanSearch;
@@ -344,37 +334,29 @@ struct AttemptControl {
         return ac.current_mode == AirconRequestedMode::Cooling && aircon::airflow::isDuctCentralModel(ac);
     }
 
-    bool needsCoolingBisection() const {
-        // Let ordinary predictor/corrector transients finish before switching methods.
+    void prepareFanSpeed(std::size_t iteration, bool cooling) {
+        // A prescribed fan command takes precedence over inner speed correction.
         constexpr std::size_t kSlowCoolingPasses = 48;
-        return !ctx.constants.moistEnthalpyEnabled && budget.control >= kSlowCoolingPasses &&
-            !ductPoint.ownsSpeed() && !ctx.aircon.hasCapacityFlowBoost() && coolingDuct() &&
-            unit().control_mode == AirconControlMode::TemperaturePriority;
-    }
-
-    void prepareFanSpeed(std::size_t iteration, bool wetDuct) {
-        const bool lateCooling = needsCoolingBisection();
-        inner.outerFanOnly = lateCooling &&
-            ctx.aircon.beginCoolingFanBisection(ctx.aircon.getAirconKeys().front());
-        inner.holdFanSpeed = lateCooling || (wetDuct && iteration > 0) ||
-            ductPoint.ownsSpeed() ||
-            (count == 1 && ctx.aircon.hasCapacityFlowBoost());
-    }
-
-    bool prepareDuctTrial(std::size_t iteration) {
-        if (tryRestart) ductPoint.seedRestart(ctx.ventilation, unit(), ctx.logs);
-
-        // Capacity-driven airflow and the operating-point search take
-        // precedence over the inner sensible-load speed correction.
-        // In a slow wet-coil solve, provisional fan corrections move the
-        // humidity root. Finish the boundary at fixed speed, then still
-        // require the outer fan curve and all acceptance checks to pass.
-        const bool wetDuct = ctx.constants.moistEnthalpyEnabled && coolingDuct();
+        const bool prescribed = ductPoint.ownsSpeed() || (count == 1 && ctx.aircon.hasCapacityFlowBoost());
+        const bool wet = ctx.constants.moistEnthalpyEnabled;
         // Resolve temperature noise below the speed-ratio tolerance for a 1 K lift.
-        if (wetDuct && budget.control > budget.maxControl / 2)
+        if (cooling && wet && budget.control > budget.maxControl / 2)
             inner.refineMoistureBoundary(aircon::airflow::kFanRatioTol, true);
-        prepareFanSpeed(iteration, wetDuct);
-        return wetDuct;
+        const bool bisect = cooling && !wet && !prescribed && budget.control >= kSlowCoolingPasses &&
+            unit().control_mode == AirconControlMode::TemperaturePriority;
+        inner.outerFanOnly = bisect && ctx.aircon.beginCoolingFanBisection(ctx.aircon.getAirconKeys().front());
+        inner.holdFanSpeed = prescribed || bisect || (cooling && wet && iteration > 0);
+    }
+
+    void prepareDuctTrial(std::size_t iteration) {
+        heatingFanSearch.beginIteration();
+        ctx.aircon.syncHumidityBoundariesBeforeSolve(ctx.thermal);
+        ctx.aircon.prepareAirflowForSolve(ctx.thermal, ctx.ventilation);
+        if (tryRestart) ductPoint.seedRestart(ctx.ventilation, unit(), ctx.logs);
+        const bool cooling = coolingDuct();
+        prepareFanSpeed(iteration, cooling);
+        if (ctx.constants.moistEnthalpyEnabled && budget.boundary > budget.maxBoundary / 2)
+            inner.refineMoistureBoundary(1e-6, ctx.constants.pressureCalc);
     }
 
     void requireNextCandidate() {
@@ -383,14 +365,11 @@ struct AttemptControl {
                                     "Humidity airflow candidate limit exceeded");
     }
 
-    simulation::AirconIterationAction advance(const FlowRateMap& flows, std::optional<double> band, int pass) {
+    AirconRecomputeReason advance(const FlowRateMap& flows, std::optional<double> band, int pass) {
         const auto meta = simulation::appendLoopMeta(ctx.meta, pass);
-        auto ac = simulation::makeAirconIterationContext(ctx, meta);
-        ac.fanSearch = inner.fanSearch;
-        ac.ductCapacityLimited = inner.refreshDuctLimit;
+        simulation::AirconIterationContext ac{ctx, meta, inner.fanSearch, band, inner.refreshDuctLimit};
         if (tryRestart && ductPoint.useForControl(ctx.constants.moistEnthalpyEnabled, unit()))
             ac.ductPoint = &ductPoint;
-        ac.heatingRestartBandK = band;
         const auto action = runAirconIteration(ac, flows);
         if (!budget.count(action, inner.refreshDuctLimit))
             throw simulation::Error(simulation::ErrorCode::HumidityNotConverged,
@@ -411,26 +390,36 @@ enum class AttemptResult { Committed, Reselect };
 // existing stricter boundary scale. A provisional control-only trial
 // still requires a changed control, not a looser acceptance gate.
 static void refineRejectedAcceptance(simulation::InnerCouplingContext& inner,
-                                     const CoupledStepData& step, unsigned previousRejections) {
-    if (previousRejections != 0 || step.controlOnly || !inner.constants.needsCoupledHumidity()) return;
-    // The humidistat searches a sequence of physically distinct boundaries.
-    // Its existing boundary/condensation refinement policy owns that search;
-    // keep this extra temperature-control retry from tightening later points.
-    const auto& graph=inner.thermal.getGraph();
-    for (auto v : inner.thermal.nodeGroups().aircons)
-        if (graph[v].control_mode != AirconControlMode::TemperaturePriority) return;
+                                     const CoupledStepData& step, bool previouslyRejected) {
+    if (previouslyRejected || step.controlOnly || !inner.constants.needsCoupledHumidity()) return;
     inner.refineMoistureBoundary(1e-6, false);
+    // Reconcile the inflow-based Newton mixer with physical outflow in
+    // the independent water check. Tighten only the rejected PTX trial.
+    if (inner.constants.pressureCalc)
+        inner.constants.ventilationTolerance = std::min(inner.constants.ventilationTolerance, 1e-12);
     inner.changedBoundary = "acceptance_recheck";
+}
+
+// Only a speculative airflow has a snapshot to restore. Other provisional
+// duties still have to pass the independent final balance checks.
+static bool rejectOutletTrial(simulation::Context& ctx, CoupledStepData& step) {
+    const auto invalid = ctx.constants.humidityCalc
+        ? ctx.aircon.invalidCoolingOutlet(ctx.thermal, step.flowRates) : std::string{};
+    if (invalid.empty() && !step.controlOnly) return false;
+    if (ctx.aircon.rejectHumidityAirflowCandidate(ctx.thermal, ctx.ventilation, ctx.logs,
+            invalid.empty() ? "provisional coil duty" : invalid)) return true;
+    if (!invalid.empty())
+        throw simulation::Error(simulation::ErrorCode::CapacityConstraintUnresolved, invalid);
+    return false;
 }
 
 static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult& timestepResultOut,
                                std::optional<double> heatingRestartBandK,
-                               bool dampDuctRetry, AutoBandControl& band) {
+                               AutoBandControl& band) {
     auto* metrics = ctx.metrics;
     resetAttemptMetrics(ctx);
 
     const bool logEnabled = (ctx.constants.logVerbosity > 0);
-    int totalIterations = 0;
     CoupledStepData step;
 
     const TimestepInitialState initial =
@@ -445,7 +434,6 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
     ctx.aircon.setMoistEnthalpyEnabled(ctx.constants.moistEnthalpyEnabled);
 
     std::optional<core::humidity::RoomCondensation> condensation;
-    // Explicit beta runs retain their sequential solver and compatibility checks.
     // Moist balances subtract the drained vapour enthalpy as well as releasing latent heat.
     if (ctx.constants.temperatureCalc && ctx.constants.humidityCalc &&
         coupling_options::condensation().enabled(true)) {
@@ -455,8 +443,8 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
     SeparatedHeatSources heatSources;
     initializeAttemptHeatSources(ctx, heatSources);
 
-    auto innerCtx = simulation::makeInnerCouplingContext(ctx);
-    AttemptControl control(ctx, innerCtx);
+    AttemptControl control(ctx);
+    auto& innerCtx = control.inner;
     auto& budget = control.budget;
     auto* trace = metrics->airconProfile ? &*metrics->airconProfile : nullptr;
     watchAutoDemand(ctx, innerCtx, band);
@@ -468,16 +456,17 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
 
     // The schedule changes only with condensation. Rejected airflow
     // candidates restore just the last accepted latent feedback.
-    auto acceptedLatent = heatSources.humidityLatent;
-    const auto rejectCandidate = [&](const std::string& reason) {
-        return ctx.aircon.rejectHumidityAirflowCandidate(ctx.thermal, ctx.ventilation, ctx.logs, reason);
+    // A speculative airflow always follows an accepted candidate.
+    std::vector<double> acceptedLatent;
+    const auto restoreCandidate = [&](const AirconPassRecorder& record, const char* reason) {
+        record(reason);
+        heatSources.humidityLatent = acceptedLatent;
     };
     bool outerLoopConverged = false;
-    unsigned consecutiveRejections = 0;
+    bool acceptanceRejected = false;
     for (std::size_t iteration = 0; budget.control < budget.maxControl; ++iteration) {
         const AirconPassRecorder recordPass(trace, *metrics, iteration);
-        control.heatingFanSearch.beginIteration();
-        const unsigned previousRejections = std::exchange(consecutiveRejections, 0u);
+        const bool previouslyRejected = std::exchange(acceptanceRejected, false);
         metrics->outerIterations = iteration + 1;
         const int loopIndex1Based = simulation::toLogIndex1Based(iteration);
         const std::string loopLabel =
@@ -485,21 +474,17 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
         {
             ScopedLogSection coupledScope(ctx.logs, loopLabel);
 
-            // 湿度連成の前に空調吹出境界を整える（current_x=0 固定境界による室内乾燥を防ぐ）
-            ctx.aircon.syncHumidityBoundariesBeforeSolve(ctx.thermal);
-            ctx.aircon.prepareAirflowForSolve(ctx.thermal, ctx.ventilation);
-            const bool wetDuct = control.prepareDuctTrial(iteration);
+            control.prepareDuctTrial(iteration);
             try {
-                setTrialRelaxation(ctx, innerCtx, budget, wetDuct, dampDuctRetry, previousRejections);
-                runInnerCoupling(innerCtx, logEnabled, iteration, initial, step, totalIterations,
+                runInnerCoupling(innerCtx, logEnabled, iteration, initial, step,
                                  heatSources, forceMinTwo && iteration == 0);
             } catch (const simulation::OppositeModeOutletTemperatureError&) {
                 throw; // The mode retry owns this failure.
             } catch (const simulation::Error& error) {
-                if (!canRejectAirflowTrial(error) || !rejectCandidate(error.what()) ||
+                if (!canRejectAirflowTrial(error) ||
+                    !ctx.aircon.rejectHumidityAirflowCandidate(ctx.thermal, ctx.ventilation, ctx.logs, error.what()) ||
                     !budget.startNextCandidate()) throw;
-                recordPass("trial_rejected");
-                heatSources.humidityLatent = acceptedLatent;
+                restoreCandidate(recordPass, "trial_rejected");
                 continue;
             }
 
@@ -508,7 +493,7 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
             ensureControlFlows(ctx, step);
             band.selectBoundaries(ctx, iteration);
             const auto airconAction = control.advance(step.flowRates, heatingRestartBandK, loopIndex1Based);
-            if (airconAction != simulation::AirconIterationAction::Accept) {
+            if (airconAction != AirconRecomputeReason::None) {
                 const auto reason = simulation::airconPassName(airconAction);
                 innerCtx.changedBoundary = reason;
                 recordPass(reason);
@@ -516,21 +501,16 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
                 continue;
             }
 
-            const auto invalidOutlet = ctx.constants.humidityCalc
-                ? ctx.aircon.invalidCoolingOutlet(ctx.thermal, step.flowRates) : std::string{};
-            if (!invalidOutlet.empty()) {
-                if (!rejectCandidate(invalidOutlet))
-                    throw simulation::Error(simulation::ErrorCode::CapacityConstraintUnresolved, invalidOutlet);
+            if (rejectOutletTrial(ctx, step)) {
                 control.requireNextCandidate();
-                recordPass("invalid_outlet");
-                heatSources.humidityLatent = acceptedLatent;
+                restoreCandidate(recordPass, "invalid_outlet");
                 continue;
             }
             // Reuse this check unless humidity control or condensation moves the boundary.
             const auto accepted = evaluateAcceptedState(ctx, initial, heatSources, step);
             if (!accepted) {
-                consecutiveRejections = previousRejections + 1;
-                refineRejectedAcceptance(innerCtx, step, previousRejections);
+                acceptanceRejected = true;
+                refineRejectedAcceptance(innerCtx, step, previouslyRejected);
                 recordPass("acceptance_rejected");
                 continue;
             }
@@ -559,7 +539,7 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
         }
     }
 
-    if (consecutiveRejections) {
+    if (acceptanceRejected) {
         throw simulation::Error(simulation::ErrorCode::CouplingMaxIterations,
             "Final coupled state did not satisfy thermal/moisture/latent acceptance criteria within the iteration limit");
     }
@@ -571,7 +551,7 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
     commitAttemptResult(ctx, step, heatSources, timestepResultOut);
 
     if (condensation) condensation->finish(ctx.thermal.getGraph(), metrics);
-    logTimestepFinished(ctx.logs, logEnabled, totalIterations);
+    logTimestepFinished(ctx.logs, logEnabled, metrics->coupledIterations);
     metrics->finalizeTimestepOuterStats();
     return AttemptResult::Committed;
 }
@@ -599,23 +579,20 @@ void runSimulation(VentilationNetwork& ventNetwork,
 }
 
 struct TimestepAttemptStart {
-    CoupledNetworkRuntimeState& network;  // 毎ステップ確保し直さず使い回す
+    simulation::Context& ctx;
     ventilation::WindPressureHistory windHistory;
     bool pressureConverged = false;
-    aircon::AirconAttemptWarmState airconWarm;
 
-    explicit TimestepAttemptStart(CoupledNetworkRuntimeState& buffer) : network(buffer) {}
-    void capture(simulation::Context& ctx) {
+    explicit TimestepAttemptStart(simulation::Context& context) : ctx(context) { capture(); }
+    void capture() {
         simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::RetryCapture);
-        network.capture(ctx.thermal.getGraph(), ctx.ventilation.getGraph());
+        ctx.aircon.captureAttempt(ctx.thermal.getGraph(), ctx.ventilation.getGraph());
         windHistory = ctx.ventilation.windPressureHistory();
         pressureConverged = ctx.ventilation.getLastPressureConverged();
-        ctx.aircon.captureAttemptWarmState(airconWarm);
     }
-    void restore(simulation::Context& ctx,
-                 ThermalChange change = ThermalChange::Pattern) const {
+    void restore(ThermalChange change = ThermalChange::Pattern) const {
         simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::RetryRestore);
-        network.restore(ctx.thermal.getGraph(), ctx.ventilation.getGraph());
+        ctx.aircon.restoreAttempt(ctx.thermal.getGraph(), ctx.ventilation.getGraph());
         ctx.ventilation.windPressureHistory() = windHistory;
         ctx.ventilation.setLastPressureConverged(pressureConverged);
         ctx.ventilation.invalidatePressureSolverContext();
@@ -623,7 +600,6 @@ struct TimestepAttemptStart {
         ctx.thermal.syncFlowRatesFromVentilationNetwork(ctx.ventilation);
         if (change == ThermalChange::AirconValues) ctx.humidity.invalidateTrialValues();
         else ctx.humidity.invalidateCaches();
-        ctx.aircon.restoreAttemptWarmState(airconWarm);
     }
 };
 
@@ -644,18 +620,14 @@ struct OutletOffTrial {
         : unit(node), scheduled(std::exchange(node.current_mode, AirconRequestedMode::Off)) {
         unit.on = false;
     }
+    bool hasDemand(ThermalNetwork& network, const SimulationConstants& c) const {
+        const double room = network.getNode(unit.set_node).current_t;
+        return !std::isfinite(room) || aircon::onoff::temperatureWouldRestart(
+            scheduled,room,unit.current_requested_pre_temp,
+            aircon::onoff::restartBandK(effectiveAirconTemperatureToleranceK(c),c.airconRestartBandK));
+    }
     ~OutletOffTrial() { unit.current_mode = scheduled; }
 };
-
-// A failed reverse-load probe belongs to AUTO selection, never to the
-// damped retry for an oscillating moist cooling boundary.
-static bool canRetryMoistCooling(const simulation::Context& ctx, const simulation::Error& error) {
-    const auto& keys = ctx.aircon.getAirconKeys();
-    return ctx.constants.moistEnthalpyEnabled && keys.size() == 1 &&
-        error.code() == simulation::ErrorCode::CouplingMaxIterations &&
-        aircon::airflow::DuctOperatingPoint::enabled(true) &&
-        ctx.thermal.getNode(keys.front()).current_mode == AirconRequestedMode::Cooling;
-}
 
 static AttemptResult solveSelectedModes(simulation::Context& ctx, TimestepResult& timestepResultOut,
                                TimestepAttemptStart& start, AutoBandControl& bandControl) {
@@ -663,8 +635,8 @@ static AttemptResult solveSelectedModes(simulation::Context& ctx, TimestepResult
     auto& thermalNetwork = ctx.thermal;
     auto& logs = ctx.logs;
     auto* metrics = ctx.metrics;
-    const auto run = [&](std::optional<double> band, bool damped = false) {
-        return runTimestepAttempt(ctx, timestepResultOut, band, damped, bandControl);
+    const auto run = [&](std::optional<double> band) {
+        return runTimestepAttempt(ctx, timestepResultOut, band, bandControl);
     };
     if (!constants.temperatureCalc) return run(std::nullopt);
 
@@ -692,32 +664,13 @@ static AttemptResult solveSelectedModes(simulation::Context& ctx, TimestepResult
     attempt.restart();
     const auto restoreSelected = [&](nlohmann::json& event) {
         attempt.stampDiscarded(event);
-        start.restore(ctx);
+        start.restore();
         bandControl.apply(ctx);
     };
-    // 同じ設定幅での再試行は1回だけ。再試行中の例外をこの層で捕捉し直さない。
-    const auto runDuctAttempt = [&](std::optional<double> band) {
-        const auto selection = ctx.automatic;
-        try {
-            return run(band);
-        } catch (const simulation::ReverseLoadLimit&) {
-            throw;
-        } catch (const simulation::Error& error) {
-            if (!canRetryMoistCooling(ctx, error)) throw;
-            // 全熱交換器の還気履歴による二周期振動に対する緩和。
-            nlohmann::json event = {{"kind", "duct_moist_coupling_retry"}, {"previous_error", error.what()}};
-            restoreSelected(event);
-            retries.record(std::move(event));
-        }
-        ctx.automatic = selection;
-        attempt.restart();
-        return run(band, true);
-    };
-
     bool outletRetried = false;
     const auto runWithOutletRetry = [&](std::optional<double> band) {
         try {
-            return runDuctAttempt(band);
+            return run(band);
         } catch (const simulation::OppositeModeOutletTemperatureError& error) {
             if (!canRetryOppositeOutlet || outletRetried) throw;
             outletRetried = true;
@@ -736,6 +689,7 @@ static AttemptResult solveSelectedModes(simulation::Context& ctx, TimestepResult
             AttemptResult result;
             try {
                 result = run(band);
+                if (trial.hasDemand(thermalNetwork,constants)) throw;
             } catch (...) {
                 event["accepted"] = false;
                 ++metrics->offOutletRetryRejected;
@@ -795,20 +749,13 @@ static void solveWithBand(simulation::Context& ctx, TimestepResult& timestepResu
     // No mandatory all-OFF prediction. A converged first candidate is
     // directly committed. Rejected boundary choices restore the original
     // timestep state, never an already committed temperature or humidity.
-    const auto selection = ctx.automatic;
-    // AUTO retries discard the solver selection too. Within one selected
-    // mode the heating restart bands retain failed solver history.
-    const auto restoreAuto = [&](ThermalChange change) {
-        start.restore(ctx, change);
-        ctx.automatic = selection;
-    };
     simulation::AutoBandProfile profile;
     profile.steps = 1;
     std::optional<simulation::Error> failedOn;
     for (std::size_t pass = 0; pass < effectiveMaxAirconControlIterations(constants); ++pass) {
         band.apply(ctx);
         thermalNetwork.notifyChanged(ThermalChange::AirconValues);
-        const auto begin = std::chrono::steady_clock::now();
+        const StageTimer attempt;
         ++profile.attempts;
         try {
             const auto result = solveSelectedModes(ctx, timestepResultOut, start, band);
@@ -824,14 +771,13 @@ static void solveWithBand(simulation::Context& ctx, TimestepResult& timestepResu
             band.canSelectEarly = false;
         } catch (const simulation::Error&) {
             if (!failedOn) throw;
-            restoreAuto(ThermalChange::Pattern);
+            start.restore(ThermalChange::Pattern);
             throw *failedOn;
         }
         profile.discardedIterations += metrics->coupledIterations;
         profile.discardedPressureSolves += metrics->pressureSolveCalls;
-        profile.discardedMs += std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - begin).count();
-        restoreAuto(failedOn ? ThermalChange::Pattern : ThermalChange::AirconValues);
+        profile.discardedMs += attempt.elapsedMs();
+        start.restore(failedOn ? ThermalChange::Pattern : ThermalChange::AirconValues);
         // reconsider() runs before commit. A violated OFF bound would
         // restart this unit, so return the original failure without cycling.
         if (failedOn && band.choices.front().second != AirconRequestedMode::Off) throw *failedOn;
@@ -843,23 +789,17 @@ static void solveWithBand(simulation::Context& ctx, TimestepResult& timestepResu
 
 void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResult& timestepResultOut) {
     auto& thermalNetwork = ctx.thermal;
-    auto* metrics = ctx.metrics;
-    metrics->offOutletRetryAccepted = 0;
-    metrics->offOutletRetryRejected = 0;
-    TimestepAttemptStart start(ctx.aircon.attemptStateBuffer());
     AutoBandControl band(ctx);
-    start.capture(ctx);
-    const auto selection=ctx.automatic;
+    TimestepAttemptStart start(ctx);
     auto& graph=thermalNetwork.getGraph();
     for(int pass=0;pass<10;++pass) {
         solveWithBand(ctx,timestepResultOut,start,band);
         if (people::consistent(graph)) return;
         const auto temperatures = people::roomTemperatures(graph);
-        start.restore(ctx,ThermalChange::AirconValues);
-        ctx.automatic=selection;
+        start.restore(ThermalChange::AirconValues);
         people::reselect(graph, temperatures);
         // AUTO and equipment retries must restore the newly selected source branch.
-        start.capture(ctx);
+        start.capture();
     }
     throw std::runtime_error("occupant active set did not converge");
 }

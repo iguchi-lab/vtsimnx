@@ -22,6 +22,16 @@ inline bool& timingsEnabledRef() {
 inline bool timingsEnabled() { return timingsEnabledRef(); }
 inline void setTimingsEnabled(bool enabled) { timingsEnabledRef() = enabled; }
 
+// Aggregate stage costs even when the detailed timing list is disabled.
+class StageTimer {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point start_ = Clock::now();
+public:
+    double elapsedMs() const {
+        return std::chrono::duration<double, std::milli>(Clock::now() - start_).count();
+    }
+};
+
 class ScopedTimer {
 public:
     ScopedTimer(TimingList& timings, std::string name, std::string metadata = {})

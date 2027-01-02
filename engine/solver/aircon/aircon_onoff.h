@@ -51,8 +51,6 @@ struct OnOffPolicy {
     bool idealRoomLoad = false;
     double restartBandFloorK = kRestartBandK;
     double trustBandK = kQreqTrustBandK;
-    bool trustUsesProcessFlow = true;
-    bool allowMinProcess = true;
 
     // temperatureTolK = ε_T,ac。configuredRestartFloorK = aircon_restart_band。
     static OnOffPolicy make(bool idealRoomLoad,
@@ -98,16 +96,12 @@ struct OnOffTimingLimits {
     // 2 以上のとき、simulationTimestepIndex % interval == 0 のステップだけ ON/OFF を再評価する。
     std::uint32_t controlIntervalTimesteps = 0;
     long simulationTimestepIndex = 0;
-
-    static OnOffTimingLimits fromSimulation(std::uint32_t minOn,
-                                            std::uint32_t minOff,
-                                            std::uint32_t controlInterval,
-                                            long timestepIndex);
 };
 
 struct OnOffDurationState {
     std::uint32_t stepsInCurrentState = 0;
     bool primed = false;
+    std::optional<bool> beganOn;  // 試行中は確定済みの開始状態を保持
 };
 
 // 時間ステップ開始時（内側反復の前）に 1 回呼ぶ。
@@ -115,11 +109,6 @@ void beginTimestepDuration(OnOffDurationState& state);
 
 // 時間ステップ採用後に 1 回呼ぶ（開始時の ON/OFF と比較して遷移を確定）。
 void endTimestepDuration(OnOffDurationState& state, bool beganOn, bool endedOn);
-
-std::uint32_t resolveMinOnTimesteps(std::optional<std::uint32_t> perNode,
-                                    std::uint32_t simulationDefault);
-std::uint32_t resolveMinOffTimesteps(std::optional<std::uint32_t> perNode,
-                                     std::uint32_t simulationDefault);
 
 bool shouldThrottleOnOffControl(const OnOffTimingLimits& limits);
 
@@ -191,7 +180,7 @@ struct MinProcessPlan {
     bool hold = false;
 };
 
-// policy.allowMinProcess が false、または minProcessKW 無効なら hold=false。
+// 理想負荷、または minProcessKW 無効なら hold=false。
 MinProcessPlan planMinProcess(const OnOffPolicy& policy,
                               AirconRequestedMode currentMode,
                               double requiredHeatW,
@@ -205,12 +194,6 @@ MinProcessPlan planMinProcessForCoolingDemand(double coolingDemandW,
                                               bool previouslyHeld,
                                               double deadbandW = kLoadDeadbandW);
 
-// 通常機種・非 humidistat・非 DUCT で hold 中なら required_heat を置き換えてよい。
-bool shouldOverwriteRequiredHeat(const OnOffPolicy& policy,
-                                 const MinProcessPlan& plan,
-                                 bool humidityControlEnabled,
-                                 bool isDuctCentral,
-                                 bool decidedOn);
 
 // 設定維持中の室負荷、または停止中の温度バンドで ON/OFF を決める。
 // 負荷経路の継続条件はデッドバンドのみ（最低能力ホールドはここでは見ない）。

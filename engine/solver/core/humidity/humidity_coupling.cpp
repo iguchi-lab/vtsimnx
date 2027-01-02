@@ -212,13 +212,27 @@ bool HumiditySolverContext::solveSensitivity(const Eigen::MatrixXd& forcing, Eig
     for (int j=0;j<packed.cols();++j) packed.col(j)=forcing.col(active[j]);
     // Apply the SparseLU permutations to the entire RHS block. The
     // triangular solves and their order are the same as for a single RHS.
-    packed.applyOnTheLeft(solver->rowsPermutation());
-    solver->matrixL().solveInPlace(packed);
-    solver->matrixU().solveInPlace(packed);
-    packed.applyOnTheLeft(solver->colsPermutation().inverse());
-    if (solver->info()!=Eigen::Success || !packed.allFinite()) return false;
+    const auto backsolve=[&](Eigen::MatrixXd& block) {
+        block.applyOnTheLeft(solver->rowsPermutation());
+        solver->matrixL().solveInPlace(block);
+        solver->matrixU().solveInPlace(block);
+        block.applyOnTheLeft(solver->colsPermutation().inverse());
+        return solver->info()==Eigen::Success && block.allFinite();
+    };
+    if (!backsolve(packed)) return false;
     for (int j=0;j<packed.cols();++j) response.col(active[j])=packed.col(j);
-    return residualWithin((matrix*response-forcing).norm(), forcing.norm(), tol);
+    // A closed recirculation can subtract large opposing transport terms.
+    // Improve the same linear solution rather than weakening its residual
+    // test. Use the existing factors; ordinary accurate solves cost nothing.
+    const double scale=forcing.norm();
+    Eigen::MatrixXd defect=forcing-matrix*response;
+    for (int i=0;i<2 && !residualWithin(defect.norm(),scale,tol);++i) {
+        Eigen::MatrixXd correction=defect;
+        if (!backsolve(correction)) return false;
+        response+=correction;
+        defect=forcing-matrix*response;
+    }
+    return response.allFinite() && residualWithin(defect.norm(),scale,tol);
 }
 
 void HumiditySolverContext::invalidate() {

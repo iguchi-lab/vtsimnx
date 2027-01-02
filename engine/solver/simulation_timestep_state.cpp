@@ -23,47 +23,35 @@
 namespace simulation {
 namespace {
 
-using Selector = coupled_solver::AutoHvac;
-using Bucket = Selector::State;
-
-// The preset determines the selection. Retries may change the active units
-// but the selector must learn from the original bucket exactly once.
-struct AutomaticSelection {
-    std::optional<Bucket> bucket;
-    const char* skipped;
-
-    void finish(Selector& selector, const AutomaticTrial& trial, bool coupled,
-                TimestepSolveMetrics& run) const {
-        if (bucket) selector.observe(*bucket, trial.attempted(), trial.accepted());
-        run.autoFinal.record(coupled);
-        run.autoSelected += skipped == nullptr;
-        run.autoTrials += trial.attempted();
-        run.autoAccepted += trial.accepted();
-        run.recordAutoStep(bucket ? Selector::name(*bucket) : "excluded", skipped ? skipped : trial.outcome());
-    }
-};
-
-std::optional<AutomaticSelection> selectAutomaticTrial(Context& ctx, const Selector& selector) {
+// The schedule labels diagnostics only. Fixed and variable fan commands
+// both use coupled transport, including circuits without a pressure datum.
+const char* selectAutomaticTrial(Context& ctx) {
     const auto& keys = ctx.aircon.getAirconKeys();
     const auto& constants = ctx.constants;
     const coupled_solver::TrialMode mode(keys.empty() ? coupling_options::requestedMode()
         : coupled_solver::selectedMode(ctx.ventilation, ctx.thermal, constants));
-    if (!mode.automatic()) return std::nullopt;
+    if (!mode.automatic()) return nullptr;
     if (!constants.pressureCalc || !constants.temperatureCalc || constants.moistEnthalpyEnabled)
-        return AutomaticSelection{std::nullopt, "ineligible"};
+        return "excluded";
 
-    Bucket bucket = Bucket::Idle;
+    ctx.automatic.state = AutomaticTrial::State::Ready;
+    int running = 0;
     for (const auto& key : keys) {
         const auto& unit = ctx.thermal.getNode(key);
         if (!unit.on) continue;
-        if (aircon::airflow::isDuctCentralModel(unit)) { bucket = Bucket::Duct; break; }
-        bucket = bucket == Bucket::Idle ? Bucket::Single : Bucket::Multiple;
+        if (aircon::airflow::isDuctCentralModel(unit)) return "duct";
+        ++running;
     }
-    const bool ductNewton = bucket == Bucket::Duct && aircon::DuctOptions{}.useNewton;
-    if (!selector.choose(bucket, ductNewton))
-        return AutomaticSelection{bucket, bucket == Bucket::Duct && !ductNewton ? "duct_sequential" : "cooldown"};
-    ctx.automatic.state = AutomaticTrial::State::Ready;
-    return AutomaticSelection{bucket, nullptr};
+    return running == 0 ? "idle" : running == 1 ? "single" : "multiple";
+}
+
+void recordAutomaticTrial(const char* bucket, const AutomaticTrial& trial,
+                          bool coupled, TimestepSolveMetrics& run) {
+    run.autoFinal.record(coupled);
+    run.autoSelected += trial.enabled();
+    run.autoTrials += trial.attempted();
+    run.autoAccepted += trial.accepted();
+    run.recordAutoStep(bucket,trial.enabled() ? trial.outcome() : "ineligible");
 }
 
 void appendTimestepDiagnostics(TimestepSolveMetrics& runMetrics,
@@ -91,14 +79,13 @@ void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepS
         append(runMetrics.surfaceCondensation, stepMetrics.surfaceCondensation);
         append(runMetrics.surfaceFrostUnmodeled, stepMetrics.surfaceFrostUnmodeled);
     }
-    if (stepMetrics.airconProfile) {
-        if (!runMetrics.airconProfile) runMetrics.airconProfile.emplace();
-        runMetrics.airconProfile->merge(*stepMetrics.airconProfile, timestep);
-    }
-    if (stepMetrics.couplingProfile) {
-        if (!runMetrics.couplingProfile) runMetrics.couplingProfile.emplace();
-        runMetrics.couplingProfile->merge(*stepMetrics.couplingProfile, timestep);
-    }
+    const auto mergeProfile = [timestep](auto& run, const auto& step) {
+        if (!step) return;
+        if (!run) run.emplace();
+        run->merge(*step, timestep);
+    };
+    mergeProfile(runMetrics.airconProfile, stepMetrics.airconProfile);
+    mergeProfile(runMetrics.couplingProfile, stepMetrics.couplingProfile);
     runMetrics.outerIterations += stepMetrics.outerIterations;
     if (stepMetrics.outerIterationsMax > runMetrics.outerIterationsMax) {
         runMetrics.outerIterationsMax = stepMetrics.outerIterationsMax;
@@ -135,25 +122,15 @@ void accumulateTimestepMetrics(TimestepSolveMetrics& runMetrics, const TimestepS
 } // namespace
 
 TimestepStateUpdater::TimestepStateUpdater(const ThermalNetwork& thermalNetwork,
-                                           const SimulationConstants& constants)
-    : temperatureCalc_(constants.temperatureCalc) {
-    if (!temperatureCalc_) return;
-    // string map を避け、vertex index ベースで保持する
+                                           const SimulationConstants& constants) {
+    if (!constants.temperatureCalc) return;
     const auto& thermalGraph = thermalNetwork.getGraph();
-    const size_t vCount = static_cast<size_t>(thermalGraph.vertexCount());
-    prevTempByVertex_.assign(vCount, 0.0);
-    capacityVertices_.reserve(vCount / 8 + 1);
-    capacityRefVertices_.reserve(vCount / 8 + 1);
     const auto& keyToVertex = thermalNetwork.getKeyToVertex();
     for (auto v : thermalGraph.vertices()) {
         const auto& nd = thermalGraph[v];
-        if (nd.getTypeCode() == VertexProperties::TypeCode::Capacity && !nd.ref_node.empty()) {
-            auto it = keyToVertex.find(nd.ref_node);
-            if (it != keyToVertex.end()) {
-                capacityVertices_.push_back(v);
-                capacityRefVertices_.push_back(it->second);
-            }
-        }
+        if (nd.getTypeCode() != VertexProperties::TypeCode::Capacity || nd.ref_node.empty()) continue;
+        if (auto it = keyToVertex.find(nd.ref_node); it != keyToVertex.end())
+            capacities_.push_back({v, it->second});
     }
 }
 
@@ -165,23 +142,22 @@ void TimestepStateUpdater::applyTimestepInputs(VentilationNetwork& ventNetwork,
     ventNetwork.updatePropertiesForTimestep(timestepIndex);
     thermalNetwork.updatePropertiesForTimestep(timestepIndex);
 
-    if (temperatureCalc_ && havePrevTemps_ && !capacityVertices_.empty()) {
-        auto& thermalGraph = thermalNetwork.getGraph();
-        for (size_t i = 0; i < capacityVertices_.size(); ++i) {
-            thermalGraph[capacityVertices_[i]].current_t =
-                prevTempByVertex_[static_cast<size_t>(capacityRefVertices_[i])];
-        }
+    if (havePrevTemps_) {
+        auto& graph = thermalNetwork.getGraph();
+        for (const auto& h : capacities_) graph[h.node].current_t = h.temperature;
         // 容量ノードは固定ノードなので、温度更新は右辺だけを変える。
         thermalNetwork.notifyChanged(ThermalChange::RhsOnly);
         if (verbose) {
-            writeLog(logs, "熱容量ノード温度を更新しました: " + std::to_string(capacityVertices_.size()) + "個");
+            writeLog(logs, "熱容量ノード温度を更新しました: " + std::to_string(capacities_.size()) + "個");
         }
     }
 }
 
 void TimestepStateUpdater::retainTemperatures(const ThermalNetwork& thermalNetwork) {
-    if (!temperatureCalc_) return;
-    detail::capturePrevTempsByVertex(thermalNetwork.getGraph(), prevTempByVertex_);
+    if (capacities_.empty()) return;
+    data_profile::Timer timer(data_profile::Phase::StateCapture);
+    const auto& graph = thermalNetwork.getGraph();
+    for (auto& h : capacities_) h.temperature = graph[h.reference].current_t;
     havePrevTemps_ = true;
 }
 
@@ -235,7 +211,7 @@ void advanceTimestep(TimestepStateUpdater& state,
         Context ctx{ventNetwork, thermalNetwork, humidityNetwork, contaminantNetwork,
                     airconController, constants, logs, timings, stepMeta, &stepMetrics, timestepIndex};
         const people::StepScope sources(thermalNetwork.getGraph(), timestepIndex);
-        const auto selection = selectAutomaticTrial(ctx, state.selector);
+        const auto selection = selectAutomaticTrial(ctx);
         try {
             detail::solveIntoScratch(ctx, state.resultScratch);
         } catch (...) {
@@ -245,7 +221,7 @@ void advanceTimestep(TimestepStateUpdater& state,
         appendTimestepDiagnostics(runMetrics, stepMetrics, timestepIndex);
         if (constants.temperatureCalc && !airconController.getAirconKeys().empty())
             runMetrics.hvacFinal.record(stepMetrics.lastCoupled);
-        if (selection) selection->finish(state.selector, ctx.automatic, stepMetrics.lastCoupled, runMetrics);
+        if (selection) recordAutomaticTrial(selection, ctx.automatic, stepMetrics.lastCoupled, runMetrics);
         accumulateTimestepMetrics(runMetrics, stepMetrics, static_cast<std::size_t>(timestepIndex + 1));
     }
     airconController.endOnOffDurationTimestep(thermalNetwork);

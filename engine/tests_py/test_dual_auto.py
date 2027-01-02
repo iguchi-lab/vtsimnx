@@ -97,15 +97,22 @@ def test_direct_auto_keeps_newton_available(ambient, target, mode, tmp_path, mon
         np.testing.assert_allclose(actual[field], explicit[field], atol=1e-3, rtol=1e-5)
 
 
-def test_legacy_single_setpoint_auto():
+@pytest.mark.parametrize("moist", [False, True])
+@pytest.mark.parametrize("ambient, modes", [
+    ([22.] * 8, [1] * 8),
+    ([26.] * 8, [2] * 8),
+    ([22., 26.] * 4, [1, 2] * 4),
+])
+def test_legacy_single_setpoint_auto(moist, ambient, modes):
     raw = dual_case()
     ac = raw["aircon"][0]
     del ac["heating_setpoint"], ac["cooling_setpoint"]
     ac["pre_temp"] = 24.
-    raw["nodes"][0]["t"] = [22.] * 8
+    raw["nodes"][0]["t"] = ambient
+    raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = moist
     series = run(raw)
     np.testing.assert_allclose(series("thermal_temperature", "room"), 24., atol=.01)
-    np.testing.assert_array_equal(series("aircon_operating_mode", "AC"), np.ones(8))
+    np.testing.assert_array_equal(series("aircon_operating_mode", "AC"), modes)
 
 
 @pytest.mark.parametrize("changes", [
@@ -180,27 +187,29 @@ def test_dual_auto_partial_restart(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("moist", [False, True])
-@pytest.mark.parametrize("solver", [None, "sequential_hvac"])
+@pytest.mark.parametrize("solver", [None, "newton_hvac"])
 def test_final_transport_after_auto_retries(moist, solver, tmp_path, monkeypatch):
     """Boundary candidates do not contribute extra completed timesteps."""
     raw = dual_case()
     raw["simulation"]["coupling"]["moist_enthalpy_enabled"] = moist
+    if solver and moist:
+        solver = "newton_moist_coupled"
     out, _ = _run(raw, solver, tmp_path, monkeypatch)
     metrics = out["metrics"]
     final = metrics["hvac_final"]
     assert metrics["auto_band"]["attempts"] > final["steps"]
     assert final["steps"] == metrics["solve_timesteps"] == 8
-    assert final["final_coupled"] == 0 and final["final_sequential"] == 8
+    assert final["final_coupled"] == 8 and final["final_sequential"] == 0
     # The fixture has no pressure network, so dry AUTO selection is ineligible.
     assert "auto_hvac" not in metrics
 
 
-@pytest.mark.parametrize("solver, coupled", [(None, 8), ("sequential_hvac", 0)])
-def test_moist_final_transport_without_auto_selection(solver, coupled, tmp_path, monkeypatch):
+@pytest.mark.parametrize("solver", [None, "newton_moist_coupled"])
+def test_moist_final_transport_without_auto_selection(solver, tmp_path, monkeypatch):
     raw = case("temperature_priority", count=8, outside_t=34., x=.005, moist=True)
     _configure_room(raw, 3600, True, 27., .005, 50., .2, 27., [2] * 8, "rh95")
     out, _ = _run(raw, solver, tmp_path, monkeypatch)
     assert "auto_hvac" not in out["metrics"]
     assert out["metrics"]["hvac_final"] == {
-        "steps": 8, "final_coupled": coupled, "final_sequential": 8 - coupled
+        "steps": 8, "final_coupled": 8, "final_sequential": 0
     }

@@ -157,11 +157,11 @@ void readNodeModes(const json& nodeJson,
             for (const auto& v : mj) {
                 node.mode.push_back(parseAirconRequestedModeJson(v, nodePrefix + ".mode"));
             }
-            const size_t ts = timestep < 0 ? 0u : static_cast<size_t>(timestep);
-            node.current_mode = parser_utils::valueOrLast(node.mode, ts, node.current_mode);
         } else {
-            node.current_mode = parseAirconRequestedModeJson(mj, nodePrefix + ".mode");
+            node.mode = {parseAirconRequestedModeJson(mj, nodePrefix + ".mode")};
         }
+        const size_t ts = timestep < 0 ? 0u : static_cast<size_t>(timestep);
+        node.current_mode = parser_utils::valueOrLast(node.mode, ts, node.current_mode);
     }
 
     if (nodeJson.contains("control_mode")) {
@@ -276,8 +276,9 @@ void readNodeBoundaries(const json& nodeJson,
                 throw std::runtime_error(nodePrefix + ": require finite heating_setpoint < cooling_setpoint");
             const auto valid = [](Mode m) { return m == Mode::Auto || m == Mode::Off; };
             if (node.control_mode != AirconControlMode::TemperaturePriority ||
-                (node.mode.empty() ? node.current_mode != Mode::Auto
-                                   : !std::all_of(node.mode.begin(), node.mode.end(), valid)))
+                (node.mode.empty() || !nodeJson.at("mode").is_array()
+                    ? node.current_mode != Mode::Auto
+                    : !std::all_of(node.mode.begin(), node.mode.end(), valid)))
                 throw std::runtime_error(nodePrefix + ": dual setpoints require temperature_priority and AUTO/OFF");
             node.auto_setpoints.emplace(heat, cool);
         } else if (!nodeJson.contains("pre_temp")) {

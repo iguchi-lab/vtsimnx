@@ -130,7 +130,7 @@ def test_reduced_ptx_multi_duct(dt,balance,fleet,units,solver_workdir,monkeypatc
         assert_artifact_no_nan_inf(art,out)
         s=lambda f,k:np.asarray(read_series(art,out,f,k),dtype=float)
         return s,read_solver_log(art,out)
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "newton_moist_coupled")
     ref,_=run("multi_duct_reference")
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     s,log=run("multi_duct_reduced")

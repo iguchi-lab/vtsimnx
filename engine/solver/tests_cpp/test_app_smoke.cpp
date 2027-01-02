@@ -8,7 +8,6 @@
 #include <nlohmann/json.hpp>
 
 #include "app/vtsimnx_app.h"
-#include "core/auto_hvac.h"
 #include "core/trial_mode.h"
 
 namespace {
@@ -301,47 +300,20 @@ int main() {
     }
 
     {
-        using Selector = coupled_solver::AutoHvac;
-        using State = Selector::State;
-        Selector selector;
-        expectTrue(!selector.choose(State::Duct), "active duct uses ordinary flow trials");
-        selector.observe(State::Single, true, false);
-        expectTrue(selector.choose(State::Single), "isolated miss permits the next trial");
-        selector.observe(State::Single, true, false);
-        for (int delay : {4, 8, 16, 32, 32}) {
-            for (int i = 0; i < delay; ++i) {
-                expectTrue(!selector.choose(State::Single), "state-local cooldown");
-                expectTrue(selector.choose(State::Idle) && selector.choose(State::Multiple),
-                           "other states retain Newton");
-                selector.observe(State::Idle, true, true);
-                selector.observe(State::Single, false, false);
-            }
-            expectTrue(selector.choose(State::Single), "bounded retry");
-            selector.observe(State::Single, true, false);
-        }
-        for (int i = 0; i < 32; ++i) selector.observe(State::Single, false, false);
-        selector.observe(State::Single, true, true);
-        selector.observe(State::Single, true, false);
-        expectTrue(selector.choose(State::Single), "success clears failure history");
-    }
-
-    {
         using coupled_solver::Method;
         using coupled_solver::TrialMode;
         for (auto name : {"auto_hvac", "newton_hvac"}) {
             const TrialMode mode(name);
-            expectTrue(mode.usesHvacLoads() && mode.coupledHvac() && mode.method() == Method::CoupledNewton,
+            expectTrue(mode.coupledHvac() && mode.method() == Method::CoupledNewton,
                        "HVAC comparison uses equipment loads and coupled Newton");
         }
-        const TrialMode sequential("sequential_hvac"), moist("newton_moist_coupled");
-        expectTrue(sequential.usesHvacLoads() && !sequential.coupledHvac() && !sequential.method(),
-                   "sequential comparison retains only equipment loads");
-        expectTrue(!moist.usesHvacLoads() && !moist.coupledHvac() && moist.method() == Method::CoupledNewton,
+        const TrialMode moist("newton_moist_coupled");
+        expectTrue(!moist.coupledHvac() && moist.method() == Method::CoupledNewton,
                    "moist PTX does not request the HVAC comparison controls");
-        expectTrue(TrialMode("newton").method() == Method::Newton &&
-                   TrialMode("newton_direct").method() == Method::DirectNewton, "PT methods");
-        for (auto name : {"", "0", "unknown"})
-            expectTrue(!TrialMode(name).usesHvacLoads() && !TrialMode(name).method(), "no Newton trial");
+        expectTrue(TrialMode("newton").coupled() && TrialMode("newton").method() == Method::DirectNewton &&
+                   TrialMode("newton_direct").method() == Method::DirectNewton, "one complete PT method");
+        for (auto name : {"", "0", "unknown", "sequential_hvac", "moist_sequential"})
+            expectTrue(!TrialMode(name).coupledHvac() && !TrialMode(name).method(), "no Newton trial");
     }
 
     // Exercise the real zero-based outer loop; a direct call to predict() cannot
@@ -376,42 +348,39 @@ int main() {
             const auto log = readAll(base / result.at("artifact_dir").get<std::string>() / "solver.log");
             expectTrue(countOccurrences(log, "[beta-coupling] " + mode + " accepted=1") == 1,
                        mode + " must predict exactly once on the first outer pass");
-            if (mode != "newton_direct") {
-                expectTrue(countOccurrences(log, " method=newton ") == 1 &&
-                           countOccurrences(log, " direct=0") == 1,
-                           mode + " must use the common Newton warm start");
-            }
-            if (mode == "newton_direct") {
+            expectTrue(result.value("status","")=="ok", mode + " must complete the coupled step");
+            if (result.value("status","")=="ok") {
                 expectTrue(countOccurrences(log, " direct=1") == 1 &&
                            result.at("metrics").at("coupled_iterations") == 1,
-                           "direct Newton bypasses sequential solves");
+                           mode + " completes PT with no separate pressure prediction");
             }
         }
         model["simulation"]["index"]["length"] = 16;
         model["simulation"]["index"]["end"] = "2026-01-01 15:00:00";
         std::ofstream(input) << model.dump();
-        for (std::string mode : {"auto_hvac", "sequential_hvac"}) {
+        for (std::string mode : {"auto_hvac", "sequential_hvac", "moist_sequential"}) {
             const auto output = base / (mode + ".json");
             setenv("VTSIMNX_BETA_COUPLING",mode.c_str(),1);
             const auto status = runVtsimnxSolverApp(input.c_str(),output.c_str());
             unsetenv("VTSIMNX_BETA_COUPLING");
-            expectTrue(status == 0, mode + " CLI");
-            if (status != 0) continue;
             const auto result = json::parse(readAll(output));
+            if (mode != "auto_hvac") {
+                expectTrue(result.value("status","")=="error" &&
+                           result.value("error_code","")=="coupling_unavailable",
+                           "removed sequential mode must not silently accept a PT step");
+                continue;
+            }
+            expectTrue(status == 0 && result.value("status","")=="ok", mode + " CLI");
+            if (status != 0 || !result.contains("metrics")) continue;
             const auto log = readAll(base / result.at("artifact_dir").get<std::string>() / "solver.log");
             const auto& metrics = result.at("metrics");
-            if (mode == "auto_hvac") {
-                const auto& a = metrics.at("auto_hvac");
-                expectTrue(a.at("steps")==16 && a.at("sequential")==0 &&
-                           a.at("newton_selected")==16 && a.at("newton_attempted")==16 &&
-                           a.at("by_state").at("idle").at("accepted")==16 &&
-                           a.at("newton_accepted")==16 && a.at("fallback")==0 &&
-                           countOccurrences(log,"[beta-coupling] auto_hvac accepted=1")==16,
-                           "exactly one trial on selected steps only");
-            } else {
-                expectTrue(!metrics.contains("auto_hvac") && log.find("[beta-coupling]")==std::string::npos,
-                           "fixed sequential mode must not predict");
-            }
+            const auto& a = metrics.at("auto_hvac");
+            expectTrue(a.at("steps")==16 && a.at("sequential")==0 &&
+                       a.at("newton_selected")==16 && a.at("newton_attempted")==16 &&
+                       a.at("by_state").at("idle").at("accepted")==16 &&
+                       a.at("newton_accepted")==16 && a.at("fallback")==0 &&
+                       countOccurrences(log,"[beta-coupling] auto_hvac accepted=1")==16,
+                       "exactly one trial on selected steps only");
         }
 
         model["simulation"]["calc_flag"]["t"] = false;

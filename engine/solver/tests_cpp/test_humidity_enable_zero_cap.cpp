@@ -629,11 +629,10 @@ int main() {
                 const auto initial =
                     simulation::detail::captureTimestepInitialState(thermal, c.humidityCalc);
                 CoupledStepData step;
-                int totalIterations = 0;
                 simulation::detail::SeparatedHeatSources heatSources;
                 bool threw = false;
                 try {
-                    simulation::runInnerCoupling(ctx, true, 0, initial, step, totalIterations,
+                    simulation::runInnerCoupling(ctx, true, 0, initial, step,
                                                  heatSources, /*forceMinTwo=*/true);
                 } catch (const simulation::Error& e) {
                     threw = true;

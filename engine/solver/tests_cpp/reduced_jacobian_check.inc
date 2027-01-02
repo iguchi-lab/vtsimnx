@@ -69,12 +69,14 @@ static void checkState(VentilationNetwork& vent, ThermalNetwork& thermal,
     const bool wet = c.needsCoupledHumidity();
     CoupledSystem model(vent, thermal, wet);
     Result result;
-    require(!wet || model.prepareMoist(thermal,c), "Jacobian audit: moist model");
+    require(!wet || model.prepareMoist(thermal,c,duct ? FanCommand::Joint : FanCommand::Prescribed),
+            "Jacobian audit: moist model");
     const std::vector<double> prior(thermal.getGraph().vertexCount(),0.);
     require(!wet || model.prepareReducedHumidity(thermal,c,humidity,c.latentCouplingActive()?&prior:nullptr),
             "Jacobian audit: humidity model");
     require(model.build(thermal,result,true,nullptr), "Jacobian audit: model build");
-    require(!duct || model.bindDuct(false,c.humidityCalc), "Jacobian audit: duct model");
+    require(!duct || model.bindDuct(thermal,false,c.humidityCalc), "Jacobian audit: duct model");
+    if (!duct) model.bindCapacityConstraints(thermal,c.humidityCalc);
     Vec y(model.unknownCount());
     model.restoreNetwork(y);
     if (duct) {
@@ -259,5 +261,30 @@ void checkZeroFlowWaterJacobian(VentilationNetwork& vent, ThermalNetwork& therma
         throw std::runtime_error("zero-flow heat sensitivity analytic="+std::to_string(heat)+
                                  " numerical="+std::to_string(slope));
     std::cout<<"zero_flow_water_jacobian branch="<<kind<<" exhaust="<<exhaust<<" isolated="<<isolated<<" analytic="<<analytic<<" numerical="<<numerical<<"\n";
+}
+
+void checkTraceFlowMixing(VentilationNetwork& vent, ThermalNetwork& thermal,
+                           const SimulationConstants& c) {
+    ventilation::flow_curve::applySimulationTuning(c);
+    CoupledSystem model(vent,thermal,true);
+    Result result;
+    if (!model.prepareMoist(thermal,c) ||
+        !model.prepareReducedHumidity(thermal,c,nullptr,nullptr) ||
+        !model.build(thermal,result,true,nullptr))
+        throw std::runtime_error("trace mixing: assembly");
+    Vec y(model.unknownCount());
+    model.restoreNetwork(y);
+    Evaluation ev(y.size(),model.walls.conductance);
+    Mat dx;
+    if (!model.restoreReducedHumidity(y,ev,dx,result,INFINITY))
+        throw std::runtime_error("trace mixing: water solution");
+    const Vertex v=thermal.getKeyToVertex().at("M");
+    const Vertex inlet=thermal.getKeyToVertex().at("OA");
+    if (!model.water->mixing[v] ||
+        std::abs(ev.humidity[v]-thermal.getGraph()[inlet].current_x)>1e-12)
+        throw std::runtime_error("trace mixing: retain physical inlet humidity");
+    if (ev.residual.head(model.np).lpNorm<Eigen::Infinity>()<=0. ||
+        ev.residual.head(model.np).lpNorm<Eigen::Infinity>()>massTol)
+        throw std::runtime_error("trace mixing: nonzero sub-tolerance pressure defect");
 }
 }

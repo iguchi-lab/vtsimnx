@@ -21,14 +21,14 @@ class AirconController;
 
 namespace simulation {
 
-// One automatic selection per timestep. A new boundary can reuse the
-// selection, but a discarded timestep must not repeat a failed trial.
+// Record the first transport outcome of the current timestep attempt.
+// Discarded attempts cannot determine the next attempt's solver.
 struct AutomaticTrial {
-    enum class State { Disabled, Ready, Accepted, Rejected, SequentialRetry };
+    enum class State { Disabled, Ready, Accepted, Rejected };
     State state = State::Disabled;
     const char* rejection = nullptr;
 
-    bool enabled() const { return state != State::Disabled && state != State::SequentialRetry; }
+    bool enabled() const { return state != State::Disabled; }
     bool attempted() const { return state != State::Disabled && state != State::Ready; }
     bool accepted() const { return state == State::Accepted; }
     void record(bool solved, const char* reason = nullptr) {
@@ -42,9 +42,8 @@ struct AutomaticTrial {
         return rejection ? rejection : "unknown_rejection";
     }
     void retryStep() {
-        if (!attempted()) return;
-        state = State::SequentialRetry;
-        if (!rejection) rejection = "timestep_retry";
+        if (enabled()) state = State::Ready;
+        rejection = nullptr;
     }
 };
 
@@ -91,17 +90,10 @@ struct InnerCouplingContext {
 };
 
 struct AirconIterationContext {
-    AirconController& aircon;
-    ThermalNetwork& thermal;
-    VentilationNetwork& ventilation;
-    const SimulationConstants& constants;
-    std::ostream& logs;
-    TimingList& timings;
+    Context& run;
     std::string_view meta;
-    TimestepSolveMetrics* metrics = nullptr;
     aircon::airflow::HeatingFanSpeedSearch* fanSearch = nullptr;
     std::optional<double> heatingRestartBandK = std::nullopt;
-    long simulationTimestepIndex = 0;
     bool ductCapacityLimited = false;
     aircon::airflow::DuctOperatingPoint* ductPoint = nullptr;
 };
@@ -111,36 +103,6 @@ inline int toLogIndex1Based(std::size_t zeroBased) noexcept {
         return std::numeric_limits<int>::max();
     }
     return static_cast<int>(zeroBased + 1);
-}
-
-inline InnerCouplingContext makeInnerCouplingContext(Context& ctx) {
-    return InnerCouplingContext{
-        ctx.ventilation,
-        ctx.thermal,
-        ctx.humidity,
-        ctx.constants,
-        ctx.logs,
-        ctx.timings,
-        ctx.meta,
-        ctx.metrics,
-        &ctx.automatic,
-    };
-}
-
-inline AirconIterationContext makeAirconIterationContext(Context& ctx, std::string_view meta) {
-    return AirconIterationContext{
-        ctx.aircon,
-        ctx.thermal,
-        ctx.ventilation,
-        ctx.constants,
-        ctx.logs,
-        ctx.timings,
-        meta,
-        ctx.metrics,
-        nullptr,
-        std::nullopt,
-        ctx.simulationTimestepIndex,
-    };
 }
 
 } // namespace simulation

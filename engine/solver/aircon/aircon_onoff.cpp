@@ -17,18 +17,6 @@ constexpr std::uint32_t kBootstrapDurationSteps = std::numeric_limits<std::uint3
 
 } // namespace
 
-OnOffTimingLimits OnOffTimingLimits::fromSimulation(std::uint32_t minOn,
-                                                    std::uint32_t minOff,
-                                                    std::uint32_t controlInterval,
-                                                    long timestepIndex) {
-    OnOffTimingLimits limits;
-    limits.minOnTimesteps = minOn;
-    limits.minOffTimesteps = minOff;
-    limits.controlIntervalTimesteps = controlInterval;
-    limits.simulationTimestepIndex = timestepIndex;
-    return limits;
-}
-
 void beginTimestepDuration(OnOffDurationState& state) {
     if (!state.primed) {
         state.stepsInCurrentState = kBootstrapDurationSteps;
@@ -44,16 +32,6 @@ void endTimestepDuration(OnOffDurationState& state, bool beganOn, bool endedOn) 
         // Only accepted intervals count. The next step has not elapsed yet.
         ++state.stepsInCurrentState;
     }
-}
-
-std::uint32_t resolveMinOnTimesteps(std::optional<std::uint32_t> perNode,
-                                    std::uint32_t simulationDefault) {
-    return perNode.value_or(simulationDefault);
-}
-
-std::uint32_t resolveMinOffTimesteps(std::optional<std::uint32_t> perNode,
-                                     std::uint32_t simulationDefault) {
-    return perNode.value_or(simulationDefault);
 }
 
 bool shouldThrottleOnOffControl(const OnOffTimingLimits& limits) {
@@ -82,8 +60,6 @@ OnOffPolicy OnOffPolicy::make(bool idealRoomLoad,
     policy.restartBandFloorK = std::max(0.0, configuredRestartFloorK);
     // 信頼帯は再起動床と独立。入力で床を狭めても max(ε, 1 K) を維持する。
     policy.trustBandK = restartBandK(temperatureTolK, kQreqTrustBandK);
-    policy.trustUsesProcessFlow = !idealRoomLoad;
-    policy.allowMinProcess = !idealRoomLoad;
     return policy;
 }
 
@@ -134,18 +110,13 @@ RequiredHeatTrust buildRequiredHeatTrust(double controlledRoomTempC,
                                          double setpointBandK,
                                          bool capacityLimited,
                                          std::optional<double> processFlowM3s) {
+    const bool effective = std::isfinite(effectivePreTempC);
     RequiredHeatTrust trust;
-    trust.nearEffectiveSetpoint =
-        std::isfinite(effectivePreTempC) &&
-        std::abs(controlledRoomTempC - effectivePreTempC) <= setpointBandK;
+    trust.nearEffectiveSetpoint = effective && std::abs(controlledRoomTempC - effectivePreTempC) <= setpointBandK;
     trust.capacityLimited = capacityLimited;
-    trust.effectiveDetunedFromRequest =
-        std::isfinite(effectivePreTempC) && std::isfinite(requestedPreTempC) &&
+    trust.effectiveDetunedFromRequest = effective && std::isfinite(requestedPreTempC) &&
         std::abs(effectivePreTempC - requestedPreTempC) > setpointBandK;
-    if (processFlowM3s.has_value()) {
-        trust.processFlowTooLow =
-            !(*processFlowM3s > kMinMeaningfulProcessFlow);
-    }
+    trust.processFlowTooLow = processFlowM3s && !(*processFlowM3s > kMinMeaningfulProcessFlow);
     return trust;
 }
 
@@ -191,7 +162,7 @@ MinProcessPlan planMinProcess(const OnOffPolicy& policy,
                               double deadbandW) {
     MinProcessPlan plan;
     plan.modeKey = minCapacityModeKey(currentMode, requiredHeatW);
-    if (!policy.allowMinProcess) return plan;
+    if (policy.idealRoomLoad) return plan;
     plan.heatW = capacity::catalogueWatts(minProcessKW);
     plan.hold = inMinProcessHoldBand(plan.modeKey, requiredHeatW, plan.heatW, deadbandW,
                                      previouslyHeld);
@@ -208,27 +179,15 @@ MinProcessPlan planMinProcessForCoolingDemand(double coolingDemandW,
                           minProcessKW, previouslyHeld, deadbandW);
 }
 
-bool shouldOverwriteRequiredHeat(const OnOffPolicy& policy,
-                                 const MinProcessPlan& plan,
-                                 bool humidityControlEnabled,
-                                 bool isDuctCentral,
-                                 bool decidedOn) {
-    return policy.allowMinProcess && !humidityControlEnabled && !isDuctCentral && plan.hold &&
-           decidedOn;
-}
-
 namespace {
 
 Decision decideFromRequiredHeat(AirconRequestedMode mode,
                                 double requiredHeatW,
                                 double loadDeadbandW) {
-    const double qTol = std::max(0.0, loadDeadbandW);
-    Decision decision;
-    decision.shouldBeOn = capacity::hasSensibleDemand(directionalDemand(mode, requiredHeatW), qTol);
     std::ostringstream detail;
     detail << "Qreq=" << requiredHeatW << "W";
-    decision.detail = detail.str();
-    return decision;
+    return {capacity::hasSensibleDemand(directionalDemand(mode, requiredHeatW),
+                                        std::max(0.0, loadDeadbandW)), detail.str()};
 }
 
 Decision decideFromTemperature(AirconRequestedMode mode,
@@ -237,24 +196,16 @@ Decision decideFromTemperature(AirconRequestedMode mode,
                                double targetTemp,
                                double tolerance,
                                double restartBandFloorK) {
-    Decision decision;
-    if (!std::isfinite(currentTemp) || !std::isfinite(targetTemp)) {
-        // 不正温度では状態を変えず、チャタリングや AUTO 誤起動を避ける。
-        decision.shouldBeOn = currentlyOn;
-        decision.detail = "T=nan";
-        return decision;
-    }
+    // Invalid temperatures must not trigger an AUTO restart.
+    if (!std::isfinite(currentTemp) || !std::isfinite(targetTemp)) return {currentlyOn, "T=nan"};
     const double bandK = restartBandK(tolerance, restartBandFloorK);
     if (mode != AirconRequestedMode::Heating && mode != AirconRequestedMode::Cooling &&
         mode != AirconRequestedMode::Auto) {
         throw std::runtime_error(std::string("エアコンのモードが不正です: ") + toWireString(mode));
     }
-    decision.shouldBeOn = temperatureDemand(mode, currentTemp - targetTemp, bandK, currentlyOn);
-
     std::ostringstream detail;
     detail << "T=" << currentTemp << "°C";
-    decision.detail = detail.str();
-    return decision;
+    return {temperatureDemand(mode, currentTemp - targetTemp, bandK, currentlyOn), detail.str()};
 }
 
 } // namespace

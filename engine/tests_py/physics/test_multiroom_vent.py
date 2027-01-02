@@ -49,12 +49,12 @@ def _raw_two_room_opening_case() -> dict:
 
 @pytest.mark.physics
 @requires_solver
-@pytest.mark.parametrize("mode", ["default", "sequential"])
+@pytest.mark.parametrize("mode", ["default", "newton"])
 def test_multiroom_vent_coupling_temperatures_approach(solver_workdir, monkeypatch, mode):
     if mode == "default":
         monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     else:
-        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "0")
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
     out, art = run_from_raw(
         raw_config=_raw_two_room_opening_case(),
         run_id=f"multiroom_vent_{mode}",
@@ -90,10 +90,11 @@ def test_multiroom_vent_coupling_temperatures_approach(solver_workdir, monkeypat
     assert_energy_balance_residuals(art, out, nodes=["room_a", "room_b"])
     log = read_solver_log(art, out)
     # Direct Newton solves both balances without a separate thermal iteration.
-    accepted = log.count("[beta-coupling] newton_direct accepted=1")
-    assert accepted == (len(flow_rows) if mode == "default" else 0), log
+    method = "newton_direct" if mode == "default" else mode
+    accepted = log.count(f"[beta-coupling] {method} accepted=1")
+    assert accepted == len(flow_rows), log
     assert_convergence_from_log(
         log,
-        expect_thermal=mode == "sequential",
+        expect_thermal=False,
         expect_pressure=True,
     )

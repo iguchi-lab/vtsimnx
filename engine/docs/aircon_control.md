@@ -187,7 +187,7 @@ ON/OFF が室負荷 `required_heat_w` を使うのは、次がすべて揃った
 
 ### 4.2 最低能力（min_process）ホールド
 
-規範は[仕様 §2.4](../../docs/specification/11_equipment.md#24-最低能力の扱い)です。実装は `inMinProcessHoldBand`（`kMinProcessHoldRatio=1.2`）と `shouldOverwriteRequiredHeat`（DUCT_CENTRAL・湿度制御・ideal_room_load では偽）です。
+規範は[仕様 §2.4](../../docs/specification/11_equipment.md#24-最低能力の扱い)です。`inMinProcessHoldBand`（`kMinProcessHoldRatio=1.2`）で保持を判定し、`RequiredHeatPlan::apply` で運転確定後に反映します。DUCT_CENTRAL・湿度制御・ideal_room_load では要求負荷を上書きしません。
 
 ON/OFF 判定そのものではなく、要求負荷の置き換えと風量下限に使います。制御用の最低能力は `ac_spec.min_process.{heating,cooling}` [kW]、未指定時は `0.1×Q.rtd`（無ければ `0.1×Q.max`）です。
 

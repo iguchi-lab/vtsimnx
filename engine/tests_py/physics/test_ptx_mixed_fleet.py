@@ -10,5 +10,6 @@ pytestmark = [pytest.mark.physics, requires_solver]
 @pytest.mark.parametrize("balance", ["mass","volume"])
 @pytest.mark.parametrize("units", [2,4])
 @pytest.mark.parametrize("with_hrv", [False,True])
-def test_mixed_fleet(solver_workdir, monkeypatch, dt, balance, units, with_hrv):
-    check_fleet(solver_workdir, monkeypatch, dt, balance, units, with_hrv, mixed=True)
+@pytest.mark.parametrize("verification", ("physics", "comparison"))
+def test_mixed_fleet(verification, solver_workdir, monkeypatch, dt, balance, units, with_hrv):
+    check_fleet(verification, solver_workdir, monkeypatch, dt, balance, units, with_hrv, mixed=True)

@@ -113,9 +113,10 @@ def test_temperature_priority_rh_is_only_an_evaluation_threshold(method, moist):
 
 
 @pytest.mark.parametrize("method", ["coil_aoaf", "ideal_rh60"])
-@pytest.mark.parametrize("coupled", [False, True])
-def test_discharge_plenum_stays_unsaturated_with_small_flow_residual(method, coupled):
-    raw = _raw_coil_case(0.026, duct=True)
+@pytest.mark.parametrize("coupled,moist,limit", [(False, False, 20.), (True, False, 20.),
+                                                 (True, True, 20.), (True, False, 20.5)])
+def test_discharge_plenum_stays_unsaturated_with_small_flow_residual(method, coupled, moist, limit):
+    raw = _raw_coil_case(0.026, moist=moist, duct=True)
     raw["simulation"]["coupling"]["moisture_enabled"] = coupled
     raw["nodes"].extend([
         {"key": "return", "t": 30.0, "x": 0.026},
@@ -126,7 +127,7 @@ def test_discharge_plenum_stays_unsaturated_with_small_flow_residual(method, cou
     # Use fixed-flow RAC to isolate water balance from automatic fan control.
     # The pressure-driven cases above separately cover DUCT_CENTRAL.
     ac.update({"in": "return", "out": "supply", "model": "RAC"})
-    ac["ac_spec"]["Q"]["cooling"]["max"] = 20.0
+    ac["ac_spec"]["Q"]["cooling"]["max"] = limit
     ac["ac_spec"]["latent_method"] = "none" if method == "ideal_rh60" else method
     if method == "ideal_rh60":
         ac["pre_rh"] = 60.0
@@ -144,3 +145,15 @@ def test_discharge_plenum_stays_unsaturated_with_small_flow_residual(method, cou
     assert s("humidity_x", "supply")[0] == pytest.approx(
         s("humidity_x", "AC")[0] / (1 - 1e-5), abs=2e-9)
     assert s("aircon_latent_heat", "AC")[0] > 0
+
+    # Check the actual coil ports, before the deliberate plenum flow imbalance.
+    def h(key):
+        t = s("thermal_temperature", key)[0]
+        return 1006 * t + (2500800 + 1846 * t) * s("humidity_x", key)[0]
+
+    duty = 1.2 * 0.3 * (h("return") - h("AC"))
+    reported = s("aircon_sensible_heat", "AC")[0] + s("aircon_latent_heat", "AC")[0]
+    assert reported == pytest.approx(duty, abs=0.01)
+    assert duty <= limit * 1000 + 0.01
+    if coupled and limit == 20.:
+        assert duty == pytest.approx(20000., abs=0.01)

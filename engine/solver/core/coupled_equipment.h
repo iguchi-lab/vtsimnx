@@ -10,10 +10,10 @@ struct EquipmentTopology {
     const Graph& vg;
     const Graph& tg;
 
-    // A massless direct-return coil owns no separate storage
+    // A massless fixed-flow coil owns no separate storage
     // equation other than the common mixing row. Prove the actual topology
     // rather than inferring it from the equipment name alone.
-    bool fixedDirectCirculation(Vertex coil) const {
+    bool fixedCirculation(Vertex coil) const {
         const auto& ac = tg[coil];
         double inlet = 0., supply = 0.;
         unsigned inCount = 0, outCount = 0;
@@ -28,11 +28,11 @@ struct EquipmentTopology {
                 !(flow >= 0.)) return false;
             if (a == ac.in_node && b == ac.key) {
                 inlet += flow; ++inCount;
-            } else if (a == ac.key && b == ac.set_node) {
+            } else if (a == ac.key && b != ac.key) {
                 supply += flow; ++outCount;
             } else return false;
         }
-        return inCount == 1 && outCount == 1 && inlet == supply && (!ac.on || inlet > 0.);
+        return inCount == 1 && outCount > 0 && inlet == supply && (!ac.on || inlet > 0.);
     }
 
     bool sourceFreeCoil(Vertex coil, const std::vector<Edge>& incident) const {
@@ -55,18 +55,24 @@ struct EquipmentTopology {
             if (!branch.current_enabled || branch.current_humidity_generation!=0.) return false;
             if (a==ac.in_node && b==ac.key && branch.type=="fan" && branch.subtype=="aircon" &&
                 branch.q_max>0. && branch.p_max>0.) ++fans;
-            else if (a==ac.key && b!=ac.in_node && branch.type!="fan") ++outlets;
+            else if (a==ac.key && b!=ac.key && branch.type!="fan") ++outlets;
             else return false;
         }
         return fans==1 && outlets>0;
+    }
+
+    bool jointDuctTopology(Vertex coil, const std::vector<Edge>& incident) const {
+        const auto& ac=tg[coil];
+        return ac.v==0. && ac.moisture_capacity==0. &&
+               sourceFreeCoil(coil,incident) && fixedDuctSetting(coil);
     }
 
     bool moistAirconTopology(Vertex coil, const std::vector<Edge>& incident) const {
         if (!sourceFreeCoil(coil,incident)) return false;
         // Inactive coils have only transport rows, no controlled outlet.
         if (!tg[coil].on) return true;
-        return aircon::airflow::isDuctCentralModel(tg[coil])
-            ? fixedDuctSetting(coil) : fixedDirectCirculation(coil);
+        return fixedCirculation(coil) ||
+               (tg[coil].calc_p && aircon::airflow::isDuctCentralModel(tg[coil]) && fixedDuctSetting(coil));
     }
 };
 

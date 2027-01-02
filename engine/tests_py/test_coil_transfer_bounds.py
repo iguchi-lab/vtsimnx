@@ -20,8 +20,17 @@ def test_coil_surface_floor_applies_to_both_controls(method, control, tmp_path):
     xin = s("humidity_x", "room")
     xout = s("humidity_x", "AC")
     flow = np.abs(s("vent_flow_rate", "room->AC"))
-    np.testing.assert_allclose(s("aircon_sensible_heat", "AC"),
-                               1.2*1006*flow*(tin-tout), atol=.02, rtol=1e-5)
+    # The transfer correlation uses the dry sensible duty. Temperature control
+    # reports the equipment duty with the mean water-vapour heat capacity.
+    hs = 1.2*1006*flow*(tin-tout)
+    sensible = s("aircon_sensible_heat", "AC")
+    if control == "temperature_priority":
+        expected = hs * (1. + 1846.*(xin+xout)/(2.*1006))
+        total = 1.2*flow*(1006*(tin-tout)+(2500800+1846*tin)*xin-(2500800+1846*tout)*xout)
+        np.testing.assert_allclose(sensible+s("aircon_latent_heat", "AC"), total, atol=.02, rtol=1e-5)
+    else:
+        expected = hs
+    np.testing.assert_allclose(sensible, expected, atol=.02, rtol=1e-5)
     if method == "bf":
         bf = .8 ** (ac["ac_spec"]["V_inner"]["cooling"]["rtd"] / flow)
         coil = tin - (tin-tout) / (1-bf)
@@ -31,7 +40,6 @@ def test_coil_surface_floor_applies_to_both_controls(method, control, tmp_path):
     else:
         # Independent reconstruction of report steps 4-8 with the documented
         # dry-boundary cap. No BF/NTU identity is assumed for this model.
-        hs = s("aircon_sensible_heat", "AC")
         te = tin - hs / (1.2 * 1006 * flow)
         xe = np.minimum(xin, humidity_ratio_from_rh(te, 100))
         star = (xin + xe) / 2

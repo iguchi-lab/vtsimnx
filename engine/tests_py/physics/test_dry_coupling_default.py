@@ -14,13 +14,13 @@ pytestmark = [pytest.mark.physics, requires_solver]
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
 @pytest.mark.parametrize("balance", ["volume", "mass"])
-def test_dry_default_newton_vs_sequential(solver_workdir, monkeypatch, dt, balance):
+def test_dry_default_newton_conductance_symmetry(solver_workdir, monkeypatch, dt, balance):
     _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=False)
 
 
 @pytest.mark.parametrize("dt", [60, 3600])
 @pytest.mark.parametrize("balance", ["volume", "mass"])
-def test_newton_warm_start(solver_workdir, monkeypatch, dt, balance):
+def test_newton_alias_solves_full_system(solver_workdir, monkeypatch, dt, balance):
     _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=False,
                     seed_mode="newton")
 
@@ -34,7 +34,10 @@ def test_humidity_solver_selection(solver_workdir, monkeypatch, dt, balance, ent
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
 @pytest.mark.parametrize("balance", ["volume", "mass"])
-def test_moist_newton_vs_sequential(solver_workdir, monkeypatch, dt, balance):
+@pytest.mark.parametrize("constraints", ["0", "1"])
+def test_moist_newton_conductance_symmetry(solver_workdir, monkeypatch, dt, balance, constraints):
+    # Air-storage enthalpy is independent of the HVAC policy in this passive network.
+    monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", constraints)
     _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=True, enthalpy=True,
                     moist_trial="newton_moist_coupled")
 
@@ -133,7 +136,7 @@ def test_reduced_ptx_keeps_surface_drain(solver_workdir, monkeypatch, dt, balanc
 
     def solve(mode):
         if mode is None:
-            monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
+            monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "newton_moist_coupled")
         else:
             monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
         out, art = run_from_raw(raw_config=deepcopy(raw), run_id=f"moist_wall_{mode}",
@@ -275,10 +278,10 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
         raw["nodes"][2].update(moisture_capacity=buffer_capacity, moisture_capacity_unit="kg/(kg/kg)")
 
     def solve(mode):
-        if mode == "newton_moist_coupled":
+        if mode is None:
             monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
         else:
-            monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode or "moist_sequential")
+            monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
         if buffer_initial is None:
             out, art = run_from_raw(raw_config=deepcopy(raw), run_id=f"non_hvac_{humidity}_{mode}",
                                     tmp_base_dir=solver_workdir, add_surface=False,
@@ -315,11 +318,15 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
             x.append(series("humidity_x", material["key"]))
         return temps, flow, pressure, mass, x, read_solver_log(art, out)
 
-    ref = solve(None if moist_trial else "0")
-    # Exercise the existing Newton path that continues into the moisture solve.
-    mode = "newton_hvac" if humidity else None
+    # Swap the endpoints of the symmetric room-to-room conductance.
+    edge = raw["thermal_branches"][0]
+    assert edge["key"] == "room_a->room_b"
+    edge["key"] = "room_b->room_a"
+    ref = solve(None)
+    edge["key"] = "room_a->room_b"
+    mode = "newton_hvac" if humidity else "newton_direct"
     new = solve(moist_trial or seed_mode)
-    assert "[beta-coupling]" not in ref[-1]
+    assert "accepted=1" in ref[-1]
     if moist_trial:
         # Both the legacy name and the new name select the single reduced method.
         trials = [line for line in new[-1].splitlines() if "[beta-coupling] newton_moist_coupled " in line]
@@ -335,13 +342,12 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
     elif seed_mode:
         trials = [line for line in new[-1].splitlines() if f"[beta-coupling] {seed_mode} " in line]
         assert len(trials) == 6, trials
-        assert all("method=newton " in line and "direct=0" in line for line in trials)
+        assert all("method=newton " in line and "direct=1" in line and "accepted=1" in line for line in trials)
         assert any("accepted=1" in line for line in trials), trials
     elif enthalpy:
-        # The experimental Newton trial is never automatically selected.
-        assert "[beta-coupling]" not in new[-1]
+        assert "newton_moist_coupled accepted=1" in new[-1]
     else:
-        assert new[-1].count(f"[beta-coupling] {mode or 'newton_direct'} accepted=1") == 6, new[-1]
+        assert new[-1].count(f"[beta-coupling] {mode} accepted=1") == 6, new[-1]
     for derived, atol in ((0, 5e-5), (1, 2e-6), (2, 2e-4), (3, 2e-6), (4, 2e-8)):
         for candidate, reference in zip(new[derived], ref[derived]):
             assert candidate == pytest.approx(reference, rel=0, abs=atol)
@@ -436,7 +442,7 @@ def test_sensible_transport_with_generation(solver_workdir, monkeypatch, dt, ini
 
 
 @pytest.mark.parametrize("excluded", ["uncoupled", "relaxation", "condensation", "enthalpy", "humidity_relaxation"])
-def test_dry_default_only_applies_to_supported_inputs(solver_workdir, monkeypatch, excluded):
+def test_default_selects_coupled_equations(solver_workdir, monkeypatch, excluded):
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     raw = _raw_two_room_opening_case()
     if excluded != "relaxation":
@@ -459,15 +465,21 @@ def test_dry_default_only_applies_to_supported_inputs(solver_workdir, monkeypatc
                             tmp_base_dir=solver_workdir, add_surface=False,
                             add_capacity=True, add_moisture_capacity=False)
     log = read_solver_log(art, out)
-    if excluded == "enthalpy":
-        assert "[beta-coupling] newton_moist_coupled accepted=1" in log
-        assert all("newton_moist_coupled" in line for line in log.splitlines() if "[beta-coupling]" in line)
-    else:
-        assert "[beta-coupling]" not in log
+    expected = {
+        "uncoupled": "newton_direct",
+        "relaxation": "newton_direct",
+        "condensation": "newton_hvac",
+        "humidity_relaxation": "newton_hvac",
+        "enthalpy": "newton_moist_coupled",
+    }
+    trials = [line for line in log.splitlines() if "[beta-coupling]" in line and "accepted=" in line]
+    assert len(trials) >= out["metrics"]["solve_timesteps"] == 6
+    assert all(f"{expected[excluded]} accepted=1" in line and "direct=1" in line for line in trials)
 
 
 @pytest.mark.parametrize("case", ["moist_density_isolated", "relaxed", "disabled"])
-def test_moist_newton_stagnant_and_unsupported_rows(solver_workdir, monkeypatch, case):
+@pytest.mark.parametrize("verification", ("physics", "comparison"))
+def test_moist_newton_stagnant_and_unsupported_rows(verification, solver_workdir, monkeypatch, case):
     raw = _raw_two_room_opening_case()
     sim = raw["simulation"]
     sim["calc_flag"]["x"] = True
@@ -484,33 +496,46 @@ def test_moist_newton_stagnant_and_unsupported_rows(solver_workdir, monkeypatch,
     for node, x in zip(raw["nodes"], (.006, .003, .004, .005)):
         node.update(x=x, calc_x=node["key"].startswith("room_"))
 
-    def run(mode):
-        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
-        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"fallback_{mode}",
+    from .helpers import read_series_matrix
+
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
+
+    def run(label):
+        out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"conductance_{label}",
                                  tmp_base_dir=solver_workdir, add_surface=False,
                                  add_moisture_capacity=False)
+        for key in ("room_a", "room_b"):
+            x = read_series(path, out, "humidity_x", key)
+            assert len(x) == 6 and all(.003 - 1e-8 <= v <= .006 + 1e-8 for v in x)
+        rates = [read_series(path, out, "vent_flow_rate", branch["key"])
+                 for branch in raw["ventilation_branches"][:3]]
+        if case != "moist_density_isolated":
+            for flow in rates[1:]:
+                assert list(flow) == pytest.approx(list(rates[0]), rel=0, abs=2e-6)
         if case == "moist_density_isolated":
             x = read_series(path, out, "humidity_x", "isolated")
             assert len(x) == 6 and all(abs(value - .004) < 1e-9 for value in x)
-            return [read_series(path, out, "humidity_x", room) for room in ("room_a", "room_b")], read_solver_log(path, out)
-        data = {p.name: p.read_bytes() for p in path.glob("*.f32.bin")}
-        assert data
-        return data, read_solver_log(path, out)
+        keys, rows = read_series_matrix(path, out, "thermal_heat_rate_conduction")
+        heat = dict(zip(keys, zip(*rows)))
+        flux = heat.pop(raw["thermal_branches"][0]["key"])
+        assert len(flux) == 6 and any(flux)
+        files = {p.name: p.read_bytes() for p in path.glob("*.f32.bin")}
+        del files[out["result_files"]["thermal_heat_rate_conduction"]]
+        return flux, heat, files
 
-    ref, _ = run("0")
-    trial, log = run("newton_moist_coupled")
-    if case == "moist_density_isolated":
-        assert "[beta-coupling] newton_moist_coupled accepted=1" in log
-        for actual, expected in zip(trial, ref):
-            assert list(actual) == pytest.approx(list(expected), abs=1e-7)
-        return
-    assert "[beta-coupling] newton_moist_coupled accepted=0" in log
-    assert "[beta-coupling] newton_moist_coupled accepted=1" not in log
-    assert trial == ref
+    forward, heat, files = run("forward")
+    if verification == "comparison":
+        # Column order changes with branch keys. Only the reversed edge changes sign.
+        edge, = raw["thermal_branches"]
+        edge["key"] = "room_b->room_a"
+        reverse, other_heat, other_files = run("reverse")
+        assert reverse == tuple(-q for q in forward)
+        assert other_heat == heat and other_files == files
 
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
-def test_moist_newton_direct_return_fallback(solver_workdir, monkeypatch, dt):
+@pytest.mark.parametrize("verification", ("physics", "comparison"))
+def test_moist_newton_direct_return_with_idle_humidistat(verification, solver_workdir, monkeypatch, dt):
     """A passive trial must never bypass the RAC control and latent update."""
     from .test_hvac_onoff import _raw_hvac_onoff_case
     from .helpers import read_series_matrix, assert_artifact_no_nan_inf
@@ -528,8 +553,7 @@ def test_moist_newton_direct_return_fallback(solver_workdir, monkeypatch, dt):
     raw["aircon"] = _raw_hvac_onoff_case()["aircon"]
     raw["aircon"][0].update(set="room_a", outside="out_h", pre_temp=26.,
                             mode=["OFF"]*3 + ["COOLING"]*3)
-    # Temperature-priority fleets now use reduced PTX; humidity-priority
-    # equipment must still remain on the ordinary controller.
+    # An idle humidistat adds passive transport without an active coil row.
     idle = deepcopy(raw["aircon"][0])
     idle.update(key="AC2",set="room_b",mode=["OFF"]*6,control_mode="humidity_priority",pre_rh=60.)
     raw["aircon"].append(idle)
@@ -544,19 +568,23 @@ def test_moist_newton_direct_return_fallback(solver_workdir, monkeypatch, dt):
         assert_artifact_no_nan_inf(path, out)
         _, rows = read_series_matrix(path, out, "aircon_sensible_heat")
         assert len(rows) == 6
+        assert all(abs(row[1]) < 1e-3 for row in rows)
+        assert all(abs(q) < 1e-8 for q in read_series(path, out, "aircon_latent_heat", "AC2"))
         assert all(abs(row[0]) < 1e-3 for row in rows[:3])
         assert any(abs(row[0]) > 1. for row in rows[3:])
         data = {p.name: p.read_bytes() for p in path.glob("*.f32.bin")}
         assert "humidity.x.f32.bin" in data and "thermal.temperature.f32.bin" in data
         return data, read_solver_log(path, out)
 
-    ref, _ = run("0")
+    if verification == "comparison":
+        ref, _ = run("auto_hvac")
     for mode in (None, "newton_moist_coupled"):
         trial, log = run(mode)
-        assert "[beta-coupling] newton_moist_coupled accepted=0" in log
-        assert "rejection=moist_ineligible" in log
-        assert "[beta-coupling] newton_moist_coupled accepted=1" not in log
-        assert trial == ref
+        assert "[beta-coupling] newton_moist_coupled accepted=1" in log
+        assert "rejection=moist_ineligible" not in log
+        assert "[beta-coupling] newton_moist_coupled accepted=0" not in log
+        if verification == "comparison":
+            assert trial == ref
 
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
@@ -592,7 +620,7 @@ def test_reduced_ptx_direct_heating(solver_workdir, monkeypatch, dt, balance, mo
         assert_artifact_no_nan_inf(art,out)
         return lambda field,key: read_series(art,out,field,key), read_solver_log(art,out)
 
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "newton_moist_coupled")
     ref, _ = run("direct_heat_reference")
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     s, log = run("direct_heat_reduced_ptx")
@@ -669,7 +697,7 @@ def test_reduced_ptx_direct_heating_capacity_transition(solver_workdir, monkeypa
         assert_artifact_no_nan_inf(art,out)
         return lambda field,key: read_series(art,out,field,key),read_solver_log(art,out)
 
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "newton_moist_coupled")
     ref,_=run("heating_limit_reference")
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     s,log=run("heating_limit_reduced")
@@ -722,7 +750,7 @@ def test_reduced_ptx_direct_heating_fleet(solver_workdir, monkeypatch, dt, balan
         assert_artifact_no_nan_inf(art,out)
         return lambda field,key: read_series(art,out,field,key),read_solver_log(art,out)
 
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "newton_moist_coupled")
     ref,_=run("fleet_ref")
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     s,log=run("fleet_ptx")
@@ -773,7 +801,8 @@ def test_reduced_ptx_direct_heating_fleet(solver_workdir, monkeypatch, dt, balan
 @pytest.mark.parametrize("balance", ["mass","volume"])
 @pytest.mark.parametrize("units", [2,4])
 @pytest.mark.parametrize("with_hrv", [False,True])
-def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balance, units, with_hrv, mixed=False):
+@pytest.mark.parametrize("verification", ("physics", "comparison"))
+def test_reduced_ptx_direct_cooling_fleet(verification, solver_workdir, monkeypatch, dt, balance, units, with_hrv, mixed=False):
     """Wet interacting cooling coils and an OFF interval share one water reduction."""
     import numpy as np
     from .test_hvac_onoff import _raw_hvac_onoff_case
@@ -817,8 +846,10 @@ def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balan
         assert_artifact_no_nan_inf(art,out)
         return lambda field,key: read_series(art,out,field,key),read_solver_log(art,out)
 
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
-    ref,_=run("cool_fleet_ref")
+    if verification == "comparison":
+        monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+        ref,_=run("cool_fleet_ref")
+        raw["aircon"].reverse()
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     s,log=run("cool_fleet_ptx")
     accepted=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
@@ -872,6 +903,8 @@ def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balan
             assert abs(mi[k]-ms[k])<2e-8
             assert -.02<=q[k]+latent[k]<=5400.02 and latent[k]>=-.02
             if ms[k]>1e-6:
+                if q[k] > .02:
+                    assert sa <= 60. if heating else sa >= 5.
                 assert sx<=xi+1e-8
                 sign=-1. if heating else 1.
                 assert q[k]+latent[k]==pytest.approx(sign*ms[k]*(h(a,xi)-h(sa,sx)),abs=.03)
@@ -889,6 +922,8 @@ def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balan
             assert max(abs(v) for v in latent)<.02
         else:
             assert max(latent)>1.
+        if verification == "physics":
+            continue
         assert t[room]==pytest.approx(ref("thermal_temperature",room),rel=0,abs=.004)
         assert x[room]==pytest.approx(ref("humidity_x",room),rel=0,abs=6e-7)
         assert q==pytest.approx(ref("aircon_sensible_heat",ac),rel=0,abs=1.)
@@ -929,7 +964,7 @@ def test_reduced_ptx_direct_cooling(solver_workdir, monkeypatch, dt, balance, me
         assert_artifact_no_nan_inf(art,out)
         return lambda field,key: read_series(art,out,field,key),read_solver_log(art,out)
 
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "newton_moist_coupled")
     ref,_=run("direct_cooling_reference")
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     s,log=run("direct_cooling_ptx")
@@ -997,7 +1032,7 @@ def test_passive_moist_pt_duct_hrv_policy(solver_workdir, monkeypatch, operation
     raw["aircon"][0]["mode"] = [operation]*9 + ["OFF"]
     raw["heat_recovery_vent"] = [{"key":"HRV","outdoor":"outside","room":"room","vol":.015,
                                   "recovery":"total","eta_t":.8,"eta_x":.6}]
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "newton_moist_coupled")
 
     def run(label):
         out, path = run_from_raw(raw_config=deepcopy(raw), run_id=label, tmp_base_dir=solver_workdir,
@@ -1093,7 +1128,7 @@ def test_ptx_reverse_load_is_only_a_control_trial(solver_workdir, monkeypatch, o
         return (read_series(art, out, "thermal_temperature", "room_a"),
                 read_series(art, out, "aircon_sensible_heat", "AC1"), read_solver_log(art, out))
 
-    ref_t, ref_q, _ = solve("0")
+    ref_t, ref_q, _ = solve("auto_hvac")
     t, q, log = solve("newton_moist_coupled")
     assert "controlOnly=1" in log and "rejection=rac_opposite_load" not in log
     assert abs(q[2]) > 1. and max(map(abs, q[3:])) < .001
@@ -1126,7 +1161,7 @@ def test_auto_hvac_opposite_initial_room(solver_workdir, monkeypatch, operation,
         return out, read_series(art, out, "thermal_temperature", "room_a"), read_series(
             art, out, "aircon_sensible_heat", "AC1")
 
-    _, ref_t, ref_q = solve("0")
+    _, ref_t, ref_q = solve("newton_hvac")
     out, t, q = solve("auto_hvac")
     assert out["metrics"]["auto_hvac"]["newton_attempted"] == 6
     assert t == pytest.approx(ref_t, abs=5e-5, rel=0.)

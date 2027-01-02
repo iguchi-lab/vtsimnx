@@ -172,7 +172,15 @@ def test_cooling_humidistat_does_not_disable_heating_airflow_recovery(control):
     s = run(raw)
     assert s("thermal_temperature", "room")[-1] == pytest.approx(20.0, abs=1e-3)
     assert 20.0 < s("thermal_temperature", "AC")[-1] < 60.0
-    assert s("aircon_sensible_heat", "AC")[-1] == pytest.approx(7000.0, abs=2.0)
+    # The room balance uses fixed dry cp. With humidity enabled the duct
+    # reports the enthalpy rise at unchanged x, including water vapour.
+    room = s("thermal_temperature", "room")[-1]
+    supply = s("thermal_temperature", "AC")[-1]
+    mass = 1.2 * s("vent_flow_rate", "room->AC")[-1]
+    assert mass * 1006.0 * (supply - room) == pytest.approx(7000.0, abs=2.0)
+    coil = 7000.0 * (1.0 + 1846.0 * 0.005 / 1006.0)
+    assert s("aircon_sensible_heat", "AC")[-1] == pytest.approx(coil, abs=2.0)
+    assert s("aircon_latent_heat", "AC")[-1] == pytest.approx(0.0, abs=2.0)
 
 
 def _remote_return_humidity_case(temperatures, humidity):

@@ -38,7 +38,7 @@ def duct_pair(raw, material, monkeypatch, initial_pressures=None):
         assert_artifact_no_nan_inf(art,out)
         return lambda field,key:np.asarray(read_series(art,out,field,key),dtype=float),read_solver_log(art,out)
 
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "newton_moist_coupled")
     ref,_=run("duct_reference")
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING")
     s,log=run("duct_reduced")
@@ -54,7 +54,7 @@ def material_balance(s,ref,initial,t,x,to,dt):
     assert abs(g[0])>1e-7
     np.testing.assert_allclose(50./dt*(xm-np.r_[initial,xm[:-1]]),g,atol=5e-9,rtol=0)
     np.testing.assert_allclose(10.*(tm-to),phase,atol=.001,rtol=0)
-    # Independently audit the sequential state too. Both paths share
+    # Independently audit the explicit PTX state too. Both paths share
     # timestep history, so matching each other cannot detect double counting.
     tr,xr=ref("thermal_temperature","mat"),ref("humidity_x","mat")
     gr=.002*(ref("humidity_x","room")-xr)
@@ -90,7 +90,7 @@ def test_fixed_duct_unbalanced_initial_pressure(balance, solver_workdir, monkeyp
 
 
 def check_duct(dt, balance, recovery, material, monkeypatch, *, mode, method, initial_pressures=None):
-    """Compare against sequential calculation and reconstruct physical balances."""
+    """Check explicit and automatic PTX selection against physical balances."""
     from tests_py.test_humidistat_fan_network import fan_case
 
     raw=fan_case(method,control="temperature_priority")
@@ -231,7 +231,7 @@ def test_two_room_duct_seasonal_stop_keeps_water_balance(balance,newton,solver_w
     raw["thermal_branches"].append(dict(key="outside->R2",conductance=80.))
     raw["ventilation_branches"].extend([dict(key="supply->R2",alpha=.65,area=.05),
                                          dict(key="R2->return",alpha=.65,area=.05)])
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "newton_moist_coupled")
     if newton:
         monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     out,art=run_from_raw(raw_config=raw,run_id=f"seasonal-stop-{balance}-{newton}",tmp_base_dir=solver_workdir,

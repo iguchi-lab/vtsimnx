@@ -8,7 +8,7 @@ from typing import Any
 
 
 _RE_THERMAL = re.compile(
-    r"熱計算\(線形\):\s*(収束|未収束).*?RMSE=([0-9eE.+-]+).*?maxBalance=([0-9eE.+-]+)"
+    r"熱計算\((?:線形|採用状態)\):\s*(収束|未収束|合格|不合格|未達).*?RMSE=([0-9eE.+-]+).*?maxBalance=([0-9eE.+-]+)"
 )
 # 新語彙「物理収支合格」と旧「圧力計算収束」/ Fallback 残差行の両方を拾う
 _RE_PRESSURE = re.compile(
@@ -67,7 +67,7 @@ class SolverLogMetrics:
 def parse_solver_log(text: str) -> SolverLogMetrics:
     m = SolverLogMetrics()
     for match in _RE_THERMAL.finditer(text):
-        m.thermal_converged.append(match.group(1) == "収束")
+        m.thermal_converged.append(match.group(1) in ("収束", "合格"))
         m.thermal_rmse.append(float(match.group(2)))
         m.thermal_max_balance.append(float(match.group(3)))
     for match in _RE_PRESSURE.finditer(text):

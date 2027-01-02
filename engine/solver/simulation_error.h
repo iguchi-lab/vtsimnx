@@ -16,6 +16,7 @@ enum class ErrorCode {
     AirconMaxIterations,
     CapacityConstraintUnresolved,
     AirconPowerFailed,
+    CouplingUnavailable,
 };
 
 // API / manifest 向けの安定な snake_case 文字列。
@@ -23,6 +24,8 @@ inline std::string_view toErrorCodeString(ErrorCode code) noexcept {
     switch (code) {
     case ErrorCode::PressureNotConverged:
         return "pressure_not_converged";
+    case ErrorCode::CouplingUnavailable:
+        return "coupling_unavailable";
     case ErrorCode::CouplingMaxIterations:
         return "coupling_max_iterations";
     case ErrorCode::ThermalNotConverged:

@@ -24,8 +24,13 @@ struct Evaluation {
     std::vector<Flow> flows;
     double mass = 0., heat = 0.;
     const char* assemblyFailure = nullptr;
+    bool checkAssembly(bool success, const char* reason) {
+        if (!success) assemblyFailure = reason;
+        return success;
+    }
     double coilHeat = 0.;
     bool coolingFeasible = true;
+    bool provisionalTemperature = false;
     aircon::latent::LatentProcessResult coolingLoads{};
     std::vector<double> humidity; // local, never committed during line search
     std::vector<bool> wetRecovery; // phase set local to this candidate
@@ -35,10 +40,10 @@ struct Evaluation {
     }
 
     double norm() const { return std::max(mass / massTol, heat / heatTol); }
-    bool converged(bool direct, const SimulationConstants& constants) const {
-        return norm() <= 1. && (!direct ||
-            (mass <= constants.ventilationTolerance * archenv::DENSITY_DRY_AIR &&
-             heat <= effectiveThermalBalanceToleranceW(constants)));
+    bool converged(const SimulationConstants& constants) const {
+        return norm() <= 1. &&
+            mass <= constants.ventilationTolerance * archenv::DENSITY_DRY_AIR &&
+            heat <= effectiveThermalBalanceToleranceW(constants);
     }
 };
 
@@ -70,9 +75,9 @@ struct ReducedHumidity {
     }
     // For a pressure-unknown row, adding/subtracting X_i times the
     // air balance leaves the converged water equation unchanged.
-    // Choose the inflow diagonal only if it is larger outside the
-    // pressure tolerance; never reduce the existing diagonal. Preserve
-    // the special zero-outflow massless mixing row even at tiny flow.
+    // Pure mixing rows always use their physical positive inflow, even
+    // at trace flow. For storage and source rows only select a larger
+    // diagonal beyond the pressure tolerance.
     void prepareMixingRows(const Graph& vg, const Graph& tg, const Assembly& plan) {
         mixing.assign(tg.vertexCount(),false);
         for (auto v : vg.vertices()) {
@@ -81,10 +86,12 @@ struct ReducedHumidity {
             if (terms.inflow[i].empty() || terms.boundaryMix.count(i)) continue;
             double incoming=0.;
             for (const auto& link : terms.inflow[i]) incoming+=link.second;
-            const bool inletOnly=terms.outSum[i]==0. &&
-                !(tg[i].effectiveMoistureCapacity()>0.) &&
+            const bool pureMixing=!(tg[i].effectiveMoistureCapacity()>0.) &&
                 terms.moistureLinks[i].empty() && !terms.genByVertex.count(i);
-            if (!inletOnly && incoming<=terms.outSum[i]+massTol) continue;
+            // A storage-free mixing row is exact in the inflow basis even
+            // with a small pressure defect. This also keeps trace-flow
+            // humidity bounded between its physical inlet values.
+            if (!pureMixing && incoming<=terms.outSum[i]+massTol) continue;
             mixing[i]=true;
             terms.outSum[i]=incoming;
         }
@@ -97,17 +104,23 @@ struct ReducedHumidity {
 };
 
 using MassTerms = std::vector<std::pair<std::size_t,double>>;
-MassTerms massTerms(const Graph& vg, const std::string& from, const std::string& to) {
+MassTerms massTerms(const Graph& vg, const std::string& from, const std::string& to, bool netFlow=true) {
     MassTerms terms;
     std::size_t k = 0;
     for (auto e : vg.edges()) {
         const auto& a = vg[vg.source(e)].key;
         const auto& b = vg[vg.target(e)].key;
         if (a == from && b == to) terms.emplace_back(k,1.);
-        else if (a == to && b == from) terms.emplace_back(k,-1.);
+        else if (netFlow && a == to && b == from) terms.emplace_back(k,-1.);
         ++k;
     }
     return terms;
+}
+
+// A direct return and supply share both endpoints. Only the intake
+// contributes to the coil mass, while recovery uses signed net flow.
+MassTerms coilIntake(const Graph& vg, const std::string& from, const std::string& to) {
+    return massTerms(vg,from,to,false);
 }
 
 static double mass(const MassTerms& terms, const Evaluation& ev) {
@@ -124,6 +137,7 @@ struct PressureRows {
     int np, nt;
     const Edge* fan;
     const ReducedHumidity* water;
+    const std::vector<std::pair<int,double>>& gauges;
     int unknownCount() const { return np+nt+(fan ? 2 : 0); }
 
     void addFlowColumns(Mat& jac, int row, std::size_t k, double factor,
@@ -217,6 +231,22 @@ struct PressureRows {
         return true;
     }
 
+    // Each unanchored component has one arbitrary pressure datum. Keep
+    // the original mass residual in the merit function and acceptance
+    // check, even when its redundant equation is replaced by the datum.
+    double constrainGauges(const Vec& y, Evaluation& out) const {
+        const auto physical = out.residual.head(np);
+        if (!physical.allFinite()) return INFINITY;
+        double norm = np ? physical.lpNorm<Eigen::Infinity>() : 0.;
+        for (const auto& [row,reference] : gauges) {
+            out.residual[row]=y[row]-reference;
+            out.jac.row(row).setZero();
+            out.jac(row,row)=1.;
+            norm=std::max(norm,std::abs(out.residual[row]));
+        }
+        return norm;
+    }
+
     // The pressure-only initializer fixes T and X at the current trial.
     // It shares both the flow equations and pressure partials with PTX.
     Evaluation pressureSeed(const Vec& y, const std::vector<double>& humidity, Result& result) const {
@@ -229,7 +259,7 @@ struct PressureRows {
             const auto [a,b]=plan.ventilationLinks[k];
             airBalanceRows(a,b,[&](int row,double sign) { addPressureColumns(out.jac,row,k,sign,out); });
         }
-        out.mass=out.residual.lpNorm<Eigen::Infinity>();
+        out.mass=constrainGauges(y,out);
         if (!out.jac.allFinite() || !out.residual.allFinite()) out.mass=INFINITY;
         return out;
     }

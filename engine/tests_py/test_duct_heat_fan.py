@@ -8,7 +8,7 @@ from tests_py.test_humidistat_fan_network import fan_case
 
 
 @pytest.mark.parametrize("solver,joint,reference,cooling", [
-    ("sequential_hvac", False, False, False),
+    ("newton_hvac", False, True, False),
     ("auto_hvac", False, False, False),
     ("newton_hvac", False, False, False),
     ("auto_hvac", True, True, False),
@@ -51,14 +51,13 @@ def test_heat_driven_fan(solver, joint, reference, cooling, tmp_path, monkeypatc
 
     if solver == "auto_hvac":
         counts = out["metrics"]["auto_hvac"]["by_state"]["duct"]
-        if not joint:
-            assert counts["duct_sequential"] == 9
-        elif reference:
-            assert counts["accepted"] >= 7
-        else:
-            # Without a reference, a common pressure shift is a null mode.
-            assert counts.get("accepted", 0) == 0
-            assert counts.get("newton_step", 0) > 0
+        # Prescribed fan speed and floating pressure both retain a coupled
+        # transport solve. All nine operating steps must be accepted.
+        assert counts["accepted"] == 9
+        assert counts.get("newton_step", 0) == 0
+        final = out["metrics"]["hvac_final"]
+        assert final["final_coupled"] == final["steps"] == 10
+        assert final["final_sequential"] == 0
 
     def series(name, key):
         return np.asarray(read_series(art, out, name, key))

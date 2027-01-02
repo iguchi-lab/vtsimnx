@@ -23,6 +23,9 @@ int main() {
         auto nodes = parseNodes(cfg, logs, 0);
         expect(nodes.size() == 1, "nodes size should be 1");
         expect(nodes[0].current_mode == AirconRequestedMode::Heating, "mode 1 should map to HEATING");
+        nodes[0].current_mode = AirconRequestedMode::Off;
+        nodes[0].updateForTimestep(5);
+        expect(nodes[0].current_mode == AirconRequestedMode::Heating, "scalar command must persist");
     }
     {
         // numeric array
@@ -46,6 +49,9 @@ int main() {
         std::ostringstream logs;
         auto nodes = parseNodes(cfg, logs, 1);
         expect(nodes[0].current_mode == AirconRequestedMode::Auto, "mixed mode should parse");
+        nodes[0].current_mode = AirconRequestedMode::Heating;
+        nodes[0].updateForTimestep(2);
+        expect(nodes[0].current_mode == AirconRequestedMode::Auto, "short schedule must hold its last command");
     }
     {
         // invalid code

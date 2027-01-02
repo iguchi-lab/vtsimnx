@@ -32,20 +32,20 @@ void expectTrue(bool cond, const std::string& msg) {
     if (!cond) fail(msg);
 }
 
-std::optional<simulation::AirconIterationAction> alwaysRecomputeForCapacity(simulation::AirconIterationContext&) {
-    return simulation::AirconIterationAction::RecomputeForCapacity;
+std::optional<AirconRecomputeReason> alwaysRecomputeForCapacity(simulation::AirconIterationContext&) {
+    return AirconRecomputeReason::CapacitySetpointChanged;
 }
 
-std::optional<simulation::AirconIterationAction> alwaysRecomputeHumidity(simulation::AirconIterationContext&) {
-    return simulation::AirconIterationAction::RecomputeForSupplyHumidity;
+std::optional<AirconRecomputeReason> alwaysRecomputeHumidity(simulation::AirconIterationContext&) {
+    return AirconRecomputeReason::SupplyHumidityChanged;
 }
 
 int candidateCall = 0;
-std::optional<simulation::AirconIterationAction> convergingCandidates(simulation::AirconIterationContext&) {
+std::optional<AirconRecomputeReason> convergingCandidates(simulation::AirconIterationContext&) {
     ++candidateCall;
-    if (candidateCall == 5) return simulation::AirconIterationAction::RecomputeForCapacity;
-    if (candidateCall == 10) return simulation::AirconIterationAction::Accept;
-    return simulation::AirconIterationAction::RecomputeForSupplyHumidity;
+    if (candidateCall == 5) return AirconRecomputeReason::CapacitySetpointChanged;
+    if (candidateCall == 10) return AirconRecomputeReason::None;
+    return AirconRecomputeReason::SupplyHumidityChanged;
 }
 
 std::vector<std::optional<double>> triedHeatingBands;
@@ -54,33 +54,33 @@ std::size_t rejectedHeatingAttempts = 0;
 std::vector<std::string> coldOutletModes;
 bool failColdOutletRetry = false;
 
-std::optional<simulation::AirconIterationAction> coldOutletTrial(simulation::AirconIterationContext& ctx) {
-    auto& unit = ctx.thermal.getNode("AC");
-    auto& room = ctx.thermal.getNode("ROOM");
+std::optional<AirconRecomputeReason> coldOutletTrial(simulation::AirconIterationContext& ctx) {
+    auto& unit = ctx.run.thermal.getNode("AC");
+    auto& room = ctx.run.thermal.getNode("ROOM");
     coldOutletModes.push_back(toWireString(unit.current_mode));
     expectTrue(room.current_t == 19.8 && room.current_x == 0.005 &&
-               ctx.ventilation.getNode("ROOM").current_p == 2.0,
+               ctx.run.ventilation.getNode("ROOM").current_p == 2.0,
                "cold outlet retry restores the initial coupled state");
     if (unit.current_mode != AirconRequestedMode::Off) {
         room.current_t = -92.0;
         room.current_x = 0.02;
-        ctx.ventilation.getNode("ROOM").current_p = 20.0;
+        ctx.run.ventilation.getNode("ROOM").current_p = 20.0;
         throw simulation::OppositeModeOutletTemperatureError(
             unit.current_mode == AirconRequestedMode::Heating ? "node=OUT, T_C=-92" : "node=OUT, T_C=121", unit.key);
     }
     expectTrue(!unit.on, "cold outlet retry disables the affected heater");
     if (failColdOutletRetry) throw simulation::ThermalDomainError("node=OUT, T_C=-83");
-    return simulation::AirconIterationAction::Accept;
+    return AirconRecomputeReason::None;
 }
-std::optional<simulation::AirconIterationAction> heatingRetryTrial(simulation::AirconIterationContext& ctx) {
+std::optional<AirconRecomputeReason> heatingRetryTrial(simulation::AirconIterationContext& ctx) {
     triedHeatingBands.push_back(ctx.heatingRestartBandK);
-    auto& room = ctx.thermal.getNode("ROOM");
-    auto& unit = ctx.thermal.getNode("AC");
-    auto& duct = ctx.ventilation.getGraph();
+    auto& room = ctx.run.thermal.getNode("ROOM");
+    auto& unit = ctx.run.thermal.getNode("AC");
+    auto& duct = ctx.run.ventilation.getGraph();
     auto& branch = duct[*duct.edges().begin()];
     expectTrue(room.current_t == 19.8 && room.current_x == 0.005 && room.current_w == 0.4,
                "heating retry restores the room state");
-    expectTrue(ctx.ventilation.getNode("ROOM").current_p == 2.0 &&
+    expectTrue(ctx.run.ventilation.getNode("ROOM").current_p == 2.0 &&
                branch.q_max == 0.3 && branch.current_vol == 0.0,
                "heating retry restores pressure and air-path settings");
     expectTrue(!unit.on, "heating retry restores the equipment state");
@@ -88,14 +88,14 @@ std::optional<simulation::AirconIterationAction> heatingRetryTrial(simulation::A
         room.current_t = 29.0;
         room.current_x = 0.02;
         room.current_w = 1.0;
-        ctx.ventilation.getNode("ROOM").current_p = 20.0;
+        ctx.run.ventilation.getNode("ROOM").current_p = 20.0;
         branch.q_max = 0.8;
         branch.current_vol = 0.05;
         unit.on = true;
         unit.required_heat_w = 900.0;
-        return simulation::AirconIterationAction::RecomputeForControl;
+        return AirconRecomputeReason::OnOffChanged;
     }
-    return simulation::AirconIterationAction::Accept;
+    return AirconRecomputeReason::None;
 }
 
 void testReverseDemand() {
@@ -132,7 +132,7 @@ void testReverseDemand() {
     expectTrue(!sample(1,true) && !sample(2,false) && !sample(3,true), "isolated reversal");
     expectTrue(!sample(2,true) && !sample(3,false), "real demand restored");
     sample(2,true);
-    trial.resetForAirflowRetry(false);
+    trial.resetForAirflowRetry();
     expectTrue(!sample(3,true), "airflow retry invalidates history");
     expectTrue(!sample(2,true) && sample(3,true), "consecutive reversal at limit");
 }
@@ -140,9 +140,9 @@ void testReverseDemand() {
 enum class FreeResponse { Inside, Restart, Failed };
 FreeResponse response;
 int trials;
-std::optional<simulation::AirconIterationAction> reverseTrial(simulation::AirconIterationContext& ctx) {
-    auto& room = ctx.thermal.getNode("ROOM");
-    auto& unit = ctx.thermal.getNode("AC");
+std::optional<AirconRecomputeReason> reverseTrial(simulation::AirconIterationContext& ctx) {
+    auto& room = ctx.run.thermal.getNode("ROOM");
+    auto& unit = ctx.run.thermal.getNode("AC");
     ++trials;
     if (unit.current_mode != AirconRequestedMode::Off) {
         room.current_x = .04;
@@ -153,7 +153,7 @@ std::optional<simulation::AirconIterationAction> reverseTrial(simulation::Aircon
     if (response == FreeResponse::Failed)
         throw simulation::ThermalDomainError("failed free response");
     room.current_t = response == FreeResponse::Restart ? 30. : 23.;
-    return simulation::AirconIterationAction::Accept;
+    return AirconRecomputeReason::None;
 }
 
 void testRetryStateRoundTrip() {
@@ -339,6 +339,20 @@ void testHeatingRestartRetry(SimulationConstants constants) {
     aircon.initializeModels(thermal, logs, 0);
     constants.airconRestartBandExplicit = true;
     simulation::test_hooks::ScopedAirconIterationOverride coldHook(coldOutletTrial);
+    // A reverse trial cannot justify shutdown while the free room
+    // still needs heat. Then check the same retry at zero demand.
+    ductUnit.current_requested_pre_temp = ductUnit.current_pre_temp = 21.;
+    coldOutletModes.clear();
+    threw = false;
+    try {
+        run();
+    } catch (const simulation::OppositeModeOutletTemperatureError&) {
+        threw = true;
+    }
+    expectTrue(threw && metrics.offOutletRetryRejected == 1 &&
+               coldOutletModes == std::vector<std::string>{"HEATING", "OFF"},
+               "free room demand rejects a provisional shutdown");
+    ductUnit.current_requested_pre_temp = ductUnit.current_pre_temp = 19.8;
     coldOutletModes.clear();
     run();
     expectTrue(coldOutletModes == std::vector<std::string>{"HEATING", "OFF"} &&
@@ -404,8 +418,8 @@ void testHeatingRestartRetry(SimulationConstants constants) {
     }
 }
 
-std::optional<simulation::AirconIterationAction> acceptImmediately(simulation::AirconIterationContext&) {
-    return simulation::AirconIterationAction::Accept;
+std::optional<AirconRecomputeReason> acceptImmediately(simulation::AirconIterationContext&) {
+    return AirconRecomputeReason::None;
 }
 
 std::size_t countOccurrences(const std::string& text, const std::string& needle) {

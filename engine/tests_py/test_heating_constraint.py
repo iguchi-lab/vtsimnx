@@ -11,18 +11,23 @@ from vtsimnx.models.room_ac import make_room_ac_spec
 
 
 @pytest.mark.parametrize("size, flow, rating", [(6, 0.1, 3900.), (14, 0.2, 7300.)])
-@pytest.mark.parametrize("solver", ["sequential_hvac", "auto_hvac", None])
+@pytest.mark.parametrize("solver", ["mass", "auto_hvac", None])
 @pytest.mark.parametrize("pressure", [False, True])
 def test_heating_constraint(size, flow, rating, solver, pressure, tmp_path, monkeypatch):
     if solver is None:
         monkeypatch.delenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", raising=False)
         monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+    elif solver == "mass":
+        monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
     else:
         monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
         monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
     raw = case("temperature_priority", count=10)
     raw["simulation"]["index"].update(length=600, timestep=60, end="2000-01-01T09:59:00")
     raw["simulation"]["calc_flag"]["p"] = pressure
+    if solver == "mass":
+        raw["simulation"]["ventilation_balance"] = "mass"
     outside = np.repeat([5, 0, -2, 2, 8, 11, 5, 0, -3, 2], 60)
     raw["nodes"][0].update(t=outside.tolist(), x=[0.003] * 600)
     raw["nodes"][1].update(calc_p=pressure, p=0., t=18., x=0.005, thermal_mass=240000.)
@@ -36,6 +41,14 @@ def test_heating_constraint(size, flow, rating, solver, pressure, tmp_path, monk
     out, art = run_from_raw(raw_config=raw, run_id=solver or "default", tmp_base_dir=tmp_path,
                             add_aircon=True, add_capacity=True, add_surface=False,
                             add_moisture_capacity=False)
+    # Check the actual trajectory independently of the reference root.
+    actual_t = np.asarray(read_series(art, out, "thermal_temperature", "room"), dtype=float)
+    actual_x = np.asarray(read_series(art, out, "humidity_x", "room"), dtype=float)
+    actual_q = np.asarray(read_series(art, out, "aircon_sensible_heat", "AC"), dtype=float)
+    assert np.all((actual_q >= 0.) & (actual_q <= rating + .03))
+    np.testing.assert_allclose(actual_q[np.asarray(modes) == "OFF"], 0., rtol=0, atol=1e-8)
+    np.testing.assert_allclose(4000.*np.diff(actual_t, prepend=18.) + (150.+.06*1006.)*(actual_t-outside),
+                               actual_q/(1.+1846.*actual_x/1006.), rtol=0, atol=.03)
     # Balance with fixed outdoor ventilation, including the two off periods.
     storage = 240000. / 60
     loss = 150. + 1.2 * 0.05 * 1006.
@@ -48,7 +61,7 @@ def test_heating_constraint(size, flow, rating, solver, pressure, tmp_path, monk
         # for the room and limit the unit by the actual enthalpy lift.
         humidity = (48./60 * humidity + .06 * .003) / (48./60 + .06)
         ratio = 1. + 1846. * humidity / 1006.
-        q = min((rating - .01) / ratio, max(0., demand)) if mode == "HEATING" else 0.
+        q = min((rating - .0005) / ratio, max(0., demand)) if mode == "HEATING" else 0.
         room = (storage * room + loss * ambient + q) / (storage + loss)
         expected.append((room, q * ratio, humidity))
     temperature, heat, humidity = np.array(expected).T
@@ -72,13 +85,16 @@ def test_heating_constraint(size, flow, rating, solver, pressure, tmp_path, monk
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
 @pytest.mark.parametrize("flow", [0.05, 0.1])
 @pytest.mark.parametrize("pressure", [False, True])
-@pytest.mark.parametrize("solver", ["sequential_hvac", "auto_hvac", None])
+@pytest.mark.parametrize("solver", ["mass", "auto_hvac", None])
 def test_moist_heating_capacity_preserves_balances(dt, flow, pressure, solver,
                                                    tmp_path, monkeypatch):
     """Capacity-limited CRIEPI startup: independent moist enthalpy and BE balance."""
     if solver is None:
         monkeypatch.delenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", raising=False)
         monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+    elif solver == "mass":
+        monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
     else:
         monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
         monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
@@ -91,6 +107,8 @@ def test_moist_heating_capacity_preserves_balances(dt, flow, pressure, solver,
         timestep=dt, length=length,
         end=(start + timedelta(seconds=dt * (length - 1))).isoformat())
     raw["simulation"]["calc_flag"]["p"] = pressure
+    if solver == "mass":
+        raw["simulation"]["ventilation_balance"] = "mass"
     raw["nodes"][1].update(t=initial, x=x, thermal_mass=240000.)
     if pressure:
         raw["nodes"][1].update(calc_p=True, p=0.)
@@ -122,7 +140,8 @@ def test_moist_heating_capacity_preserves_balances(dt, flow, pressure, solver,
     np.testing.assert_allclose(xs[active], xr[active], atol=1e-8, rtol=0)
     np.testing.assert_allclose(latent, 0., atol=1e-8, rtol=0)
     assert np.all(heat <= rating + 0.02)
-    np.testing.assert_allclose(heat[active], rating, atol=0.03, rtol=0)
+    np.testing.assert_allclose(mass_flow[active], 1.2*flow, atol=1e-8, rtol=0)
+    assert np.all(supply[active] <= 60.)
     np.testing.assert_allclose(heat[~active], 0., atol=1e-8, rtol=0)
     np.testing.assert_allclose(heat, independent_heat, atol=0.02, rtol=0)
     assert np.all(room[active] < 21.)
@@ -133,10 +152,19 @@ def test_moist_heating_capacity_preserves_balances(dt, flow, pressure, solver,
     loss = 500. + 0.06 * (1006. + 1846. * x)
     temperature = initial
     expected = []
+    expected_heat = []
+    coil = 1.2 * flow * (1006. + 1846. * x)
     for on in active:
-        q = rating if on else 0.
-        temperature = (storage/dt*temperature + loss*ambient + q) / (storage/dt + loss)
+        # Solve the room balance with Q = min(rating, coil*(60 - T_room)).
+        rhs = storage/dt*temperature + loss*ambient
+        diagonal = storage/dt + loss
+        at_guard = (rhs + coil*60.) / (diagonal + coil)
+        ceiling = min(rating, coil*(60. - at_guard))
+        q = ceiling if on else 0.
+        temperature = (rhs + q) / diagonal
         expected.append(temperature)
+        expected_heat.append(q)
+    np.testing.assert_allclose(heat, expected_heat, atol=0.03, rtol=0)
     np.testing.assert_allclose(room, expected, atol=1e-4, rtol=0)
     residual = storage/dt*np.diff(room, prepend=initial) + loss*(room-ambient) - independent_heat
     np.testing.assert_allclose(residual, 0., atol=0.03, rtol=0)

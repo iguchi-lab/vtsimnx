@@ -17,10 +17,13 @@ OperationMode fanMode(const VertexProperties& node);
 struct SupplyOutlet {
     Vertex vertex;
     std::optional<double> supplyXUpperBound;
+    double massRatio=1.;
 };
 
 std::vector<SupplyOutlet> supplyOutlets(
     const ThermalNetwork& thermalNetwork, const VertexProperties& airconNode);
+
+double supplyHumidityLimit(const ThermalNetwork& network, const VertexProperties& ac);
 
 double getFlowRate(const FlowRateMap& flowRates,
                    const std::string& source,

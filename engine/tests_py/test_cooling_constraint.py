@@ -11,7 +11,7 @@ from vtsimnx.models.room_ac import make_room_ac_spec
 @pytest.mark.parametrize("model, control, method, moist, mass, dt, solver", [
     *(("CRIEPI", "temperature_priority", "rh95", moist, True, dt, solver)
       for moist in (False, True) for dt in (60, 300, 600, 3600)
-      for solver in ("sequential_hvac", "auto_hvac")),
+      for solver in ("newton_moist_coupled" if moist else "newton_hvac", "auto_hvac")),
     *(("CRIEPI", "temperature_priority", "rh95", False, True, dt, None)
       for dt in (60, 300, 600, 3600)),
     *(("RAC", "humidity_priority", method, False, True, 60, solver)

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "core/coupled_balance.h"
+#include "core/coupled_equipment.h"
+#include "network/thermal_network.h"
 #include "core/humidity/reduced_coil_water.h"
 #include "core/thermal/moist_transport_jacobian.h"
 #include "aircon/aircon_airflow.h"
@@ -28,8 +30,8 @@ struct Duct {
     bool humidHeating = false;
     bool limited = false;
 
-    bool useLimitStartup() const {
-        return capacityEnabled && (sign > 0. || limited);
+    double runningSpeed(double speed) const {
+        return std::clamp(speed, minimum/rated, 1.);
     }
 
     AirconControlState duty(double load, double heat, double unmet) const {
@@ -38,7 +40,7 @@ struct Duct {
     }
 
     double limitSpeed() const {
-        return aircon::airflow::projectRunningFan(maximum, minimum, rated).load / rated;
+        return runningSpeed(maximum/rated);
     }
     // Signed outlet-minus-inlet duty. PT eliminates supply X at frozen
     // return X. With PTX the reduced water response already contains this
@@ -78,9 +80,12 @@ struct Duct {
 };
 
 // Select the intake and rating without mutating the network or setpoint.
-inline std::optional<Duct> selectDuct(const Graph& vg, const Graph& tg, const Assembly& plan,
+inline std::optional<Duct> selectDuct(const Graph& vg, ThermalNetwork& net, const Assembly& plan,
                                       int coil, bool refresh, bool humidity) {
-    const auto& ac = tg[plan.vertexAtRow[coil]];
+    const auto& tg=net.getGraph();
+    const auto vertex=plan.vertexAtRow[coil];
+    if (!EquipmentTopology{vg,tg}.jointDuctTopology(vertex,net.incidentEdges(vertex))) return {};
+    const auto& ac=tg[vertex];
     const bool heating = ac.current_mode == AirconRequestedMode::Heating;
     if (!heating && ac.current_mode != AirconRequestedMode::Cooling) return {};
     const auto mode = operationModeFromRequested(ac.current_mode);
@@ -93,9 +98,6 @@ inline std::optional<Duct> selectDuct(const Graph& vg, const Graph& tg, const As
     const double design = aircon::airflow::designFlowM3s(ac, mode).value_or(0.);
     if (!ratings.validRange() || !(maximum > 0 && design > 0) ||
         !std::isfinite(rated + maximum + design)) return {};
-    // Remote setpoint only. Direct connections use a different load definition.
-    const Vertex unit = plan.vertexAtRow[coil], room = plan.vertexAtRow[plan.full.colIndices[coil].front()];
-    if (tg.findEdge(unit, room) || tg.findEdge(room, unit)) return {};
     const auto intake = aircon::airflow::ratedIntakeIndex(vg, ac);
     if (!intake) return {};
     const auto fan = vg.edges()[*intake];
@@ -103,8 +105,9 @@ inline std::optional<Duct> selectDuct(const Graph& vg, const Graph& tg, const As
     if (plan.ti[vg.source(fan)] < 0 || plan.ti[v] != coil) return {};
     const auto& supply = vg.outEdges(v);
     if (supply.size() != 1 || vg[supply.front()].type == "fan" ||
-        vg[vg.target(supply.front())].key == ac.in_node) return {};
-    Duct duct{fan, *intake, heating ? 1. : -1., rated, minimum, maximum};
+        vg.target(supply.front()) == v) return {};
+    Duct duct{fan, *intake, heating ? 1. : -1., rated, minimum,
+              aircon::capacity::coupledCapacityTargetW(maximum)};
     duct.humidHeating = heating && humidity && capacityEnabled;
     duct.capacityEnabled = capacityEnabled && maximum > aircon::onoff::kLoadDeadbandW;
     return duct;

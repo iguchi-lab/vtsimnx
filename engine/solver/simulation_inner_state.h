@@ -16,11 +16,7 @@ namespace simulation::detail {
 // describes convergence at the previous airflow, not the trial or its budget.
 struct InnerCouplingState {
     struct AirflowHistory {
-        double prevRawTemperatureChange = std::numeric_limits<double>::infinity();
         CouplingChangePredictor changePredictor;
-        TemperatureOscillation oscillation;
-        LargeTemperatureOscillation largeOscillation;
-        aircon::airflow::HeatingOutletDrift outletDrift;
         bool previousReverseLoad = false;
 
         // Sample only the final pair. Replacing the airflow history also
@@ -33,48 +29,24 @@ struct InnerCouplingState {
             return false;
         }
 
-        bool humidityPending = false;
-        bool dampMoistureCycle = false;
         bool reuseTransportState = false;
     } history;
 
     CouplingSnapshot snap;
     core::humidity::HumiditySolveStats lastHumiditySolveStats{};
-    double lastLatentAppliedW = 0.0;
     std::size_t coupledIter = 0;
     aircon::airflow::HeatSpeedTrial heatSpeed;
     bool refinePressure = false;
-    double passTemperatureAlpha = 1.0;
-    enum class NewtonTrial { Idle, WaitingForAirflow, Ready };
-    NewtonTrial newton = NewtonTrial::Idle;
-
-    bool takeNewtonTrial() {
-        if (newton != NewtonTrial::Ready) return false;
-        newton = NewtonTrial::Idle;
-        return true;
-    }
-    void airflowSettled() {
-        if (newton == NewtonTrial::WaitingForAirflow) newton = NewtonTrial::Ready;
-    }
     bool solveDuct = false;
 
-    // A new boundary can reuse the selected solver, never its old solution.
-    // Keep sequential recovery after rejection or pressure refinement.
-    bool canRetryNewton(bool solved) const { return solved && !refinePressure; }
+    // Reuse only a verified transport state at the same boundary.
+    bool needsTransportSolve() const { return refinePressure || !history.reuseTransportState; }
 
-    // Only an exact moist trial may skip transport during a mandatory
-    // repeat. Automatic PT can reuse the downstream water solve's decision.
-    void scheduleNextTrial(coupled_solver::TrialMode mode, bool solved, bool exactRepeat) {
-        if (!canRetryNewton(solved)) return;
-        if (mode.moist() && exactRepeat) history.reuseTransportState = true;
-        else if (mode.moist() || (mode.automatic() && !history.reuseTransportState))
-            newton = NewtonTrial::Ready;
+    void reuseExactTrial(bool solved, bool exactRepeat) {
+        if (solved && exactRepeat && !refinePressure) history.reuseTransportState = true;
     }
 
-    void resetForAirflowRetry(bool solved) {
-        history = {};
-        if (canRetryNewton(solved)) newton = NewtonTrial::Ready;
-    }
+    void resetForAirflowRetry() { history = {}; }
 };
 
 } // namespace simulation::detail

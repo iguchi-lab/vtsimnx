@@ -18,7 +18,8 @@ from .helpers import read_series_matrix
 @pytest.mark.physics
 @requires_solver
 @pytest.mark.parametrize("rooms", [(), ("LD",), AC_SET_ROOMS])
-def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, rooms):
+@pytest.mark.parametrize("verification", ("physics", "comparison"))
+def test_annual_ac4_modes(verification, monkeypatch, solver_workdir, capsys, rooms):
     pressure = bool(rooms)
     raw = load_standard_house_source()
     if pressure:
@@ -100,8 +101,9 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, rooms):
                 # Idle acceptances alone do not exercise HVAC selection.
                 for state in ("single", "multiple"):
                     assert stats["by_state"][state]["accepted"] > 0
-                if constraints:
-                    assert stats["by_state"]["single"].get("heating_capacity", 0) > 0
+                assert stats["final_sequential"] == 0
+                assert np.any(q[heat] > 1.) and np.any(q[cool] > 1.)
+                assert np.all(power[(abs(q) + latent) > 1.] > 0.)
             keys, rows = read_series_matrix(art, out, "vent_flow_rate")
             wind_flow = np.asarray(rows)[:, keys.index("windA->LD")]
             assert -.03 < wind_flow.min() < 0. < wind_flow.max() < .03
@@ -128,11 +130,21 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, rooms):
             report(case=name, flow_range_m3s=[wind_flow.min(), wind_flow.max()])
         return np.stack([q, latent, power, unmet])
 
+    if verification == "physics":
+        for limits in (False, True):
+            q, latent, power, unmet = run(f"physics_{limits}", "auto_hvac", limits)
+            assert np.all(latent >= -1e-6)
+            assert np.all(power[(abs(q) + latent) > 1.] > 0.)
+        return
     baseline = run("default")
-    sequential = run("sequential", "sequential_hvac")
     automatic = run("auto", "auto_hvac")
     limited = run("limited", "auto_hvac", True)
-    sequential_limited = run("sequential_limited", "sequential_hvac", True)
+    # Device declaration order cannot change the room loads.
+    raw["aircon"].reverse()
+    config = build_config(deepcopy(raw), output_path=None)
+    config["simulation"].setdefault("log", {})["verbosity"] = 0
+    reordered = run("reordered", "auto_hvac")
+    reordered_limited = run("reordered_limited", "auto_hvac", True)
 
     def compare(ref, candidate, comparison):
         gap = abs(candidate - ref)
@@ -145,10 +157,10 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, rooms):
             np.testing.assert_array_equal(candidate, ref)
 
     # CRIEPI with no new constraints has the same load definition here.
-    compare(baseline, sequential, "default-vs-sequential")
-    compare(sequential, automatic, "solver")
-    compare(sequential_limited, limited, "solver-with-limits")
-    np.testing.assert_array_equal(abs(limited[3]) > .1, abs(sequential_limited[3]) > .1)
+    compare(baseline, reordered, "default-vs-reordered")
+    compare(reordered, automatic, "solver")
+    compare(reordered_limited, limited, "solver-with-limits")
+    np.testing.assert_array_equal(abs(limited[3]) > .1, abs(reordered_limited[3]) > .1)
     changed = np.argwhere((abs(baseline[3]) > .1) != (abs(limited[3]) > .1))
     for hour, unit in changed[:10]:
         report(hour=int(hour)+1, unit=list(units)[unit], pressure_rooms=rooms,

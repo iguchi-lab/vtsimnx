@@ -53,14 +53,7 @@ public:
     }
 };
 
-inline bool moistSequentialReference() {
-    const char* mode = RunSettings::get(COUPLING);
-    return mode && std::string_view(mode) == "moist_sequential";
-}
-// The moist reference changes only the numerical selection, not equipment controls.
-inline const char* requestedMode() {
-    return moistSequentialReference() ? nullptr : RunSettings::get(COUPLING);
-}
+inline const char* requestedMode() { return RunSettings::get(COUPLING); }
 inline Switch constraints() { return Switch(HVAC_CONSTRAINTS); }
 inline Switch condensation() { return Switch(ROOM_CONDENSATION); }
 inline bool minimumSpeed(bool moist) {

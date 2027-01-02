@@ -16,8 +16,9 @@ void testAirflowTrialState() {
     search.capacityFlowBoost = {"a", "b"};
     search.boundaryIterations["a"] = {};
     search.humidityAirflowSearch["a"].tried = {1.};
-    aircon::AirconTrialState saved;
-    search.captureTrial(saved);
+    search.onOffHold["a"] = {};
+    Graph thermal, vent;
+    search.saveCandidate("a", 1., thermal, vent);
     search.beginAirflowTrial("a", {0., 27., false}, {"a", "b"});
     expectTrue(search.humidityFloorBlocked.count("a") && !search.humidityFanTrialDone.count("a"),
                "off trial blocks floor and clears fan status");
@@ -26,13 +27,15 @@ void testAirflowTrialState() {
                "local resets preserve other units");
     expectTrue(search.humiditySearchRebase.size() == 2, "all coupled intervals invalidated");
     search.humidityAirflowSearch["a"].tried.push_back(.2);
-    search.restoreTrial(saved);
+    expectTrue(search.onOffHold.empty(), "new airflow clears local switch history");
+    search.candidate->restore(thermal, vent, search);
+    expectTrue(search.onOffHold.count("a"), "rejection restores switch history");
     expectTrue(search.humidityAirflowSearch.at("a").tried.size() == 2 &&
                search.humiditySearchRebase.empty() && search.humidityFanTrialDone.count("a") &&
                search.boundaryIterations.count("a") && search.humidityFloorBlocked.empty(),
                "rollback retains tried speeds only");
     search.clearTimestep();
-    expectTrue(search.humidityAirflowSearch.empty() && search.capacityFlowBoost.empty(),
+    expectTrue(!search.candidate && search.humidityAirflowSearch.empty() && search.capacityFlowBoost.empty(),
                "new step has no previous trials");
 }
 
@@ -99,7 +102,8 @@ void testDuctTrialEntry() {
     expectTrue(eligibleDuctTrial(ac, true, true) && !eligibleDuctTrial(ac, true, false),
                "refresh only an active capacity constraint");
     ac.set_node = ac.in_node;
-    expectTrue(!eligibleDuctTrial(ac, true, true), "direct return is not a remote duct");
+    expectTrue(eligibleDuctTrial(ac, true, true) && !aircon::airflow::remoteDuctTemperatureControl(ac),
+               "direct and remote returns share the capacity refresh; topology distinguishes them");
 }
 
 void testDuctSwitches() {
@@ -176,7 +180,7 @@ void testDuctSwitches() {
     setenv(keys[2], "both", 1);
     check(true, true, true, true, true, "compact both");
     setenv(keys[0], "sequential_hvac", 1);
-    check(true, true, true, false, false, "compact sequential excludes limits");
+    check(false, false, false, false, false, "retired mode cannot enable fan control or limits");
     setenv(keys[0], "auto_hvac", 1);
     setenv(keys[2], "0", 1);
     check(true, true, false, false, false, "fan coupling without Newton excludes limits");
@@ -955,8 +959,12 @@ int main() {
         expectTrue(correctFan(0.1009), "default refines the low-speed curve");
         expectNear(vg[edge].p_max, 80 * 0.10045 * 0.10045, 1e-12, "default pressure affinity");
         vg[edge] = fan;
-        for (const char* mode : {"sequential_hvac", "newton_hvac", "auto_hvac"}) {
-            setenv("VTSIMNX_BETA_COUPLING", mode, 1);
+        struct FanCase { const char* mode; bool explicitOff; };
+        for (const FanCase config : {FanCase{"auto_hvac", true}, FanCase{"newton_hvac", false},
+                                     FanCase{"auto_hvac", false}}) {
+            // Exercise explicit off as well as unset before enabling constraints.
+            setenv("VTSIMNX_BETA_COUPLING", config.mode, 1);
+            if (config.explicitOff) setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "0", 1);
             expectTrue(!correctFan(0.100005, aircon::airflow::kFanRatioTol),
                        "beta also accepts a residual within final tolerance");
             expectTrue(correctFan(0.10009, aircon::airflow::kFanRatioTol),

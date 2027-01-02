@@ -139,13 +139,12 @@ struct VertexProperties {
         f(self.c, self.current_c);
         f(self.beta, self.current_beta);
         f(self.pre_rh, self.current_pre_rh);
-        f(self.mode, self.current_mode);
     }
 
     // updateForTimestep が値を書き換えうる頂点か（時系列を持つ、または空調で毎ステップ
     // aircon_step を初期化する）。これ以外の頂点では updateForTimestep は何もしない。
     bool needsTimestepUpdate() const {
-        bool any = !pre_temp.empty() || getTypeCode() == TypeCode::Aircon;
+        bool any = !pre_temp.empty() || !mode.empty() || getTypeCode() == TypeCode::Aircon;
         forEachSeries(*this, [&](const auto& series, const auto&) { any = any || !series.empty(); });
         return any;
     }
@@ -156,7 +155,10 @@ struct VertexProperties {
         forEachSeries(*this, [step](const auto& series, auto& current) {
             if (step < series.size()) current = series[step];
         });
-        if (auto_setpoints && mode.empty()) current_mode = AirconRequestedMode::Auto;
+        // Restore the scheduled command, not the mode selected by the previous
+        // coupled trial. A scalar is a one-entry schedule; short schedules hold.
+        if (!mode.empty()) current_mode = step < mode.size() ? mode[step] : mode.back();
+        else if (auto_setpoints) current_mode = AirconRequestedMode::Auto;
         if (step < pre_temp.size()) {
             current_requested_pre_temp = pre_temp[step];
             // タイムステップ先頭で実効設定を要求値へ戻す（能力制限は当該 step 内で再適用）

@@ -32,6 +32,28 @@ struct AirconTrialState {
     std::unordered_map<std::string, airflow::FanSpeedFixedPoint> fanSpeedFixedPoint;
 };
 
+// A retry must restore the control state that produced the network values.
+// The state type decides which search histories survive rollback.
+template<class Control>
+struct TrialSnapshot {
+    simulation::detail::CoupledNetworkRuntimeState network;
+    Control control;
+
+    void capture(const Graph& thermal, const Graph& vent, const Control& state) {
+        network.capture(thermal, vent);
+        control = state;
+    }
+    void restore(Graph& thermal, Graph& vent, Control& state) const {
+        network.restore(thermal, vent);
+        state = control;
+    }
+};
+
+struct HumidityCandidateSnapshot : TrialSnapshot<AirconTrialState> {
+    std::string key;
+    double ratio = 0.0;
+};
+
 // 風量探索は候補をまたぐ。試した比率と未試行の候補を保存・復元の対象から外す。
 struct AirconTimestepSearches : AirconTrialState {
     std::unordered_map<std::string, operating_point::AirflowSearch> humidityAirflowSearch;
@@ -41,6 +63,7 @@ struct AirconTimestepSearches : AirconTrialState {
     void beginAirflowTrial(const std::string& key, const operating_point::AirflowPoint& next,
                            const std::vector<std::string>& keys) {
         capacityLimitBracket.clear();
+        onOffHold.erase(key);
         capacityFlowBoost.erase(key);
         capacityRecoveryAttempted.erase(key);
         boundaryIterations.erase(key);
@@ -51,26 +74,22 @@ struct AirconTimestepSearches : AirconTrialState {
         else humidityFanTrialDone.erase(key);
     }
 
+    std::optional<HumidityCandidateSnapshot> candidate;
+
+    void saveCandidate(const std::string& key, double ratio, const Graph& thermal, const Graph& vent) {
+        if (!candidate) candidate.emplace();
+        candidate->key = key;
+        candidate->ratio = ratio;
+        candidate->capture(thermal, vent, *this);
+    }
+
     void clearTimestep() { *this = {}; }
-    void captureTrial(AirconTrialState& out) const { out = *this; }
-    void restoreTrial(const AirconTrialState& in) { AirconTrialState::operator=(in); }
 };
 
-// 時間段階をまたいで残し、やり直しでは開始時点へ戻す。
+// 再試行で戻すのは、求解中に変化する起動判定と前回の署名のみ。
 struct AirconAttemptWarmState {
-    std::unordered_map<std::string, AirconRequestedMode> lastAppliedMode;
-    // スケジュール起動の時刻を OFF から解き始めた機器。一度 ON になるか時刻が進むと外す。
     std::unordered_set<std::string> startedOff;
-    std::unordered_map<std::string, onoff::OnOffDurationState> onOffDuration;
-    std::unordered_map<std::string, bool> onOffDurationBeganOn;
     std::optional<std::uint64_t> prevAirconStateSig;
-};
-
-struct HumidityCandidateSnapshot {
-    std::string key;
-    double ratio = 0.0;
-    simulation::detail::CoupledNetworkRuntimeState network;
-    AirconTrialState trial;
 };
 
 } // namespace aircon

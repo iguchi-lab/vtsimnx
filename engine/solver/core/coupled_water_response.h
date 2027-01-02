@@ -25,9 +25,9 @@ void addOccupantColumns(const RecoveryRows& recovery,const Vec& y,Mat& rhs) {
     // d(X generation)/dT, in the same row scaling as the transport system.
     for (const auto& source : people::sources()) {
         if (!source.n) continue;
-        const int row = water->transportRow(source.room);
-        if (row < 0) continue;
-        const int column = rows.np + plan.row[source.room];
+        const int row = water->transportRow(source.room), temperature = plan.row[source.room];
+        if (row < 0 || temperature < 0) continue;
+        const int column = rows.np + temperature;
         const double scale = core::humidity::waterRowScale(tg[source.room].effectiveMoistureCapacity(), water->dt);
         rhs(row, column) += people::waterDerivative(source, y[column]) * scale;
     }
@@ -47,7 +47,7 @@ bool waterResponse(const RecoveryRows& recovery, const Vec& y, const Evaluation&
     if (cooling) for (std::size_t k=0;k<cooling->units.size();++k) {
         const auto& unit=cooling->units[k];
         if (!unit.variableMass) continue;
-        const auto terms=massTerms(rows.vg, tg[unit.inlet].key,tg[unit.unit].key);
+        const auto terms=coilIntake(rows.vg, tg[unit.inlet].key,tg[unit.unit].key);
         if (std::abs(mass(terms,out)-unit.mass)>massTol) return false;
         rows.addMassColumns(massDerivative,static_cast<int>(k),terms,1.,out);
     }

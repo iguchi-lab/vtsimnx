@@ -126,6 +126,20 @@ void testRejectedPressureNotAppliedAndNoThermal(bool refine = false) {
     const double pRoomBefore = ventNet.getGraph()[ventNet.getKeyToVertex().at("ROOM")].current_p;
     const double tRoomBefore = thermal.getGraph()[thermal.getKeyToVertex().at("ROOM")].current_t;
 
+    // A joint trial cannot enter the single-physics solver, even on rejection.
+    bool jointRejected = false;
+    try {
+        (void)performCoupledStepCalculation(ventNet, thermal, constants, logs, timings, "joint", nullptr, refine);
+    } catch (const simulation::Error& e) {
+        jointRejected = e.code() == simulation::ErrorCode::CouplingUnavailable;
+    }
+    expectTrue(jointRejected, "joint pressure/temperature must require coupled solve");
+    expectNear(ventNet.getGraph()[ventNet.getKeyToVertex().at("ROOM")].current_p,
+               pRoomBefore, 0.0, "joint rejection leaves pressure unchanged");
+    expectNear(thermal.getGraph()[thermal.getKeyToVertex().at("ROOM")].current_t,
+               tRoomBefore, 0.0, "joint rejection leaves temperature unchanged");
+
+    constants.temperatureCalc = false;
     bool threw = false;
     try {
         (void)performCoupledStepCalculation(ventNet, thermal, constants, logs, timings, "rej", nullptr, refine);
@@ -170,16 +184,17 @@ void testCouplingRefinesAnAlreadyAcceptedWeakGapSolution() {
     expectTrue(std::abs(ordinary.pressures.at("ROOM") - 5.0) > 1e-4,
                "accepted weak flow can still have pressure error");
     simulation::TimestepSolveMetrics metrics;
-    const auto refined = performCoupledStepCalculation(ventNet, thermal, c, logs, timings,
+    performCoupledStepCalculation(ventNet, thermal, c, logs, timings,
                                                        "refine", &metrics, true);
     const auto counters = metrics.toJson();
     expectTrue(counters.at("pressure_solver") == "native" && !counters.contains("pressure_ceres_calls"),
                "pressure backend replaces the retired counters");
-    expectNear(refined.pressureMap.at("ROOM"), 5.0, 1e-7,
+    const double refinedPressure=ventNet.getNode("ROOM").current_p;
+    expectNear(refinedPressure, 5.0, 1e-7,
                "explicit coupling request reaches symmetric known pressure");
-    const auto repeat = performCoupledStepCalculation(ventNet, thermal, c, logs, timings,
+    performCoupledStepCalculation(ventNet, thermal, c, logs, timings,
                                                       "repeat", nullptr, true);
-    expectNear(repeat.pressureMap.at("ROOM"), refined.pressureMap.at("ROOM"), 1e-7,
+    expectNear(ventNet.getNode("ROOM").current_p, refinedPressure, 1e-7,
                "refined pressure is stationary on repeated solve");
     expectTrue(ventNet.getLastPressureConverged(), "refined solution remains physically accepted");
 }
@@ -253,8 +268,7 @@ void testAcceptedPressureAppliedInCoupledStep() {
     ventNet.buildFromData(nodes, vent, constants, logs);
     thermal.buildFromData(nodes, {}, vent, constants, logs);
 
-    auto step = performCoupledStepCalculation(ventNet, thermal, constants, logs, timings, "ok");
-    expectNear(step.pressureMap.at("ROOM"), 50.0, 1e-3, "coupled apply: room P");
+    performCoupledStepCalculation(ventNet, thermal, constants, logs, timings, "ok");
     expectNear(ventNet.getGraph()[ventNet.getKeyToVertex().at("ROOM")].current_p,
                50.0, 1e-3, "graph updated");
     expectTrue(ventNet.getLastPressureConverged(), "accepted flag");
@@ -274,9 +288,9 @@ void testOrdinaryAcceptedDoesNotUseWindContinuation() {
                            makeOpening("ROOM->OUT_L", "ROOM", "OUT_L")},
                           constants, logs);
     simulation::TimestepSolveMetrics metrics;
-    auto step = performCoupledStepCalculation(ventNet, thermal, constants, logs, timings,
-                                              "id", &metrics);
-    expectNear(step.pressureMap.at("ROOM"), 50.0, 1e-3, "identity room");
+    performCoupledStepCalculation(ventNet, thermal, constants, logs, timings,
+                                  "id", &metrics);
+    expectNear(ventNet.getNode("ROOM").current_p, 50.0, 1e-3, "identity room");
     expectTrue(metrics.pressureSolveCalls == 1, "identity: one pressure solve");
     expectTrue(metrics.pressureWindContinuationAttempts == 0, "identity: no continuation");
     expectTrue(logs.str().find("風圧継続: 開始") == std::string::npos, "identity: no log");
@@ -336,7 +350,7 @@ void testDeadEndTreeHydrostaticsAndFanRestart() {
     ThermalNetwork thermal;
     vent.buildFromData(nodes, edges, constants, logs);
     auto step = performCoupledStepCalculation(vent, thermal, constants, logs, timings, "tree");
-    expectNear(step.pressureMap.at("ROOM"), 50.0, 1e-6, "remaining network solution");
+    expectNear(vent.getNode("ROOM").current_p, 50.0, 1e-6, "remaining network solution");
     auto& graph = vent.getGraph();
     for (auto e : graph.edges()) {
         if (graph[e].key != first.key && graph[e].key != last.key) continue;
@@ -381,7 +395,7 @@ void testStoppedFanPassiveCycleAndRestart() {
     vent.buildFromData(nodes,edges,constants,logs);
     auto step=performCoupledStepCalculation(vent,thermal,constants,logs,timings,"stopped-cycle");
     for (auto key : {"R2","RETURN","SUPPLY"}) {
-        expectNear(step.pressureMap.at(key),8.,0.,"uniform pressure in head-free stopped loop");
+        expectNear(vent.getNode(key).current_p,8.,0.,"uniform pressure in head-free stopped loop");
         expectTrue(vent.getNode(key).calc_p,"pressure unknown restored");
     }
     auto& graph=vent.getGraph();
