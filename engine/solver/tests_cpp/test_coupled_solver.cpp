@@ -54,6 +54,11 @@ void testReducedNewton() {
     Eigen::MatrixXd scaled=Eigen::MatrixXd::Zero(2,2);
     scaled(0,0)=1e-18; scaled(1,1)=1e18;
     residual<<1e-18,1e18;
+    check(newton::fullRank(scaled) && !newton::fullRank(singular),
+          "rank gate is invariant to equation units but rejects missing rows");
+    const auto exactScaled=newton::direction(scaled,residual);
+    check(exactScaled.size()==2 && exactScaled.isApprox(Eigen::VectorXd::Constant(2,-1.)),
+          "scaled Newton solves both physical equations");
     const auto scaledStep=newton::recoveryDirection(scaled,residual);
     check(scaledStep.size()==2 && scaledStep.isApprox(Eigen::VectorXd::Constant(2,-1.)),
           "scaled equivalent system retains both directions");

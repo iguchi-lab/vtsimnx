@@ -1325,7 +1325,7 @@ struct TrialCandidate {
     bool verifyDirect(const SimulationConstants& constants) {
         // A zero residual alone does not identify an unanchored network.
         if (result.fullHeatResidual > effectiveThermalBalanceToleranceW(constants) ||
-            !ev.jac.fullPivLu().isInvertible()) return reject("full_jacobian");
+            !newton::fullRank(ev.jac)) return reject("full_jacobian");
         for (int i : model.outlets) {
             const auto& ac = model.tg[model.vertexAtRow[i]];
             if (!model.water && ac.calc_p && !aircon::capacity::directRoomUnit(ac)) continue;
@@ -1643,6 +1643,11 @@ static bool coolingNeedsWater(const TrialInputs& inputs) {
     });
 }
 
+static bool validTrialTolerance(const SimulationConstants& c) {
+    return c.ventilationTolerance>0. && effectiveThermalBalanceToleranceW(c)>0. &&
+           (!c.temperatureCalc || (c.temperatureRelaxation>0. && c.temperatureRelaxation<=1.));
+}
+
 static Result solveWithHumidityPolicy(const TrialInputs& inputs) {
     constexpr int maxIterations = 100;
     const auto& c = inputs.constants;
@@ -1651,8 +1656,7 @@ static Result solveWithHumidityPolicy(const TrialInputs& inputs) {
         rejected.rejection = "unsupported_mode";
         return rejected;
     }
-    if (!(c.ventilationTolerance > 0) || !(effectiveThermalBalanceToleranceW(c) > 0) ||
-        (c.temperatureCalc && !(c.temperatureRelaxation>0. && c.temperatureRelaxation<=1.))) {
+    if (!validTrialTolerance(c)) {
         rejected.rejection = "invalid_tolerance";
         return rejected;
     }

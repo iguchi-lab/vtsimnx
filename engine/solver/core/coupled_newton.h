@@ -6,6 +6,30 @@
 
 namespace coupled_solver::newton {
 
+// Use the same row/column equilibration for rank checks, Newton recovery
+// and least-squares directions. Nonzero diagonal scaling preserves rank.
+inline Eigen::VectorXd equilibrate(Eigen::MatrixXd& a, Eigen::VectorXd& rhs) {
+    for (Eigen::Index i=0;i<a.rows();++i) {
+        const double scale=a.row(i).cwiseAbs().maxCoeff();
+        if (scale>0.) { a.row(i)/=scale; rhs[i]/=scale; }
+    }
+    Eigen::VectorXd columns=Eigen::VectorXd::Ones(a.cols());
+    for (Eigen::Index j=0;j<a.cols();++j) {
+        const double scale=a.col(j).cwiseAbs().maxCoeff();
+        if (scale>0.) { columns[j]=scale; a.col(j)/=scale; }
+    }
+    return columns;
+}
+
+inline bool fullRank(const Eigen::MatrixXd& jac) {
+    if (!jac.rows() || jac.rows()!=jac.cols() || !jac.allFinite()) return false;
+    if (jac.fullPivLu().isInvertible()) return true;
+    Eigen::MatrixXd a=jac;
+    Eigen::VectorXd rhs=Eigen::VectorXd::Zero(a.rows());
+    equilibrate(a,rhs);
+    return a.fullPivLu().isInvertible();
+}
+
 // Solve J d = -r. The caller supplies the complete reduced system, which
 // can be smaller than the trial state during pressure initialization.
 inline Eigen::VectorXd direction(const Eigen::MatrixXd& jac, const Eigen::VectorXd& residual) {
@@ -18,8 +42,13 @@ inline Eigen::VectorXd direction(const Eigen::MatrixXd& jac, const Eigen::Vector
     }
     // Partial pivoting cannot establish rank. Check before declaring failure.
     const Eigen::FullPivLU<Eigen::MatrixXd> full(jac);
-    if (!full.isInvertible()) return {};
-    return full.solve(-residual);
+    if (full.isInvertible()) return full.solve(-residual);
+    Eigen::MatrixXd a=jac;
+    Eigen::VectorXd rhs=-residual;
+    const auto columns=equilibrate(a,rhs);
+    const auto scaled=a.fullPivLu();
+    if (!rhs.allFinite() || !scaled.isInvertible()) return {};
+    return scaled.solve(rhs).cwiseQuotient(columns);
 }
 
 // An intermediate flow switch can make the Newton Jacobian rank
@@ -31,15 +60,7 @@ inline Eigen::VectorXd recoveryDirection(const Eigen::MatrixXd& jac, const Eigen
     if (!jac.rows() || !jac.cols() || !jac.allFinite() || !residual.allFinite()) return {};
     Eigen::MatrixXd a=jac;
     Eigen::VectorXd rhs=-residual;
-    for (Eigen::Index i=0;i<a.rows();++i) {
-        const double scale=a.row(i).cwiseAbs().maxCoeff();
-        if (scale>0.) { a.row(i)/=scale; rhs[i]/=scale; }
-    }
-    Eigen::VectorXd columns=Eigen::VectorXd::Ones(a.cols());
-    for (Eigen::Index j=0;j<a.cols();++j) {
-        const double scale=a.col(j).cwiseAbs().maxCoeff();
-        if (scale>0.) { columns[j]=scale; a.col(j)/=scale; }
-    }
+    const auto columns=equilibrate(a,rhs);
     if (!rhs.allFinite()) return {};
     // In equilibrated coordinates minimize ||A d + r||² + 1e-4 ||d||²
     // with augmented QR, avoiding the squared conditioning of AᵀA.
