@@ -48,7 +48,10 @@ def test_two_room_heating_limits(mode, tmp_path, monkeypatch):
     initial = storage * (21. - 20.) + loss * (21. - ambient[0])
     initial *= ratio[:, 0]
     assert initial[0] > 3900. > initial[1]
-    np.testing.assert_allclose(heat[:, 0], 3899.99, atol=0.001, rtol=0)
+    # The comparison executable reserves 0.01 W. The coupled row binds at the rating.
+    limit = 3899.99 if mode == "sequential_hvac" else 3900.
+    np.testing.assert_allclose(heat[:, 0], limit, atol=0.001, rtol=0)
+    assert np.all(heat[:, 0] <= 3900.)
     assert heat[0, 3] == heat[1, 7] == 0.
     assert np.all(heat[:, 5] == 0.) and np.all(heat[:, 6] > 0.)
     assert np.all((heat >= 0.) & (heat <= 3900.001))

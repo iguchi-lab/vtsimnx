@@ -30,8 +30,8 @@ struct Duct {
     bool humidHeating = false;
     bool limited = false;
 
-    bool useLimitStartup() const {
-        return capacityEnabled && (sign > 0. || limited);
+    double runningSpeed(double speed) const {
+        return std::clamp(speed, minimum/rated, 1.);
     }
 
     AirconControlState duty(double load, double heat, double unmet) const {
@@ -40,7 +40,7 @@ struct Duct {
     }
 
     double limitSpeed() const {
-        return aircon::airflow::projectRunningFan(maximum, minimum, rated).load / rated;
+        return runningSpeed(maximum/rated);
     }
     // Signed outlet-minus-inlet duty. PT eliminates supply X at frozen
     // return X. With PTX the reduced water response already contains this

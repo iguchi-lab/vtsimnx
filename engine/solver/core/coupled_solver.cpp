@@ -938,23 +938,18 @@ struct CoupledSystem {
 
     // Capacity uses total heat. Below the limit, sensible demand sets fan
     // speed using actual volume (PT) or dry-air mass (PTX).
-    bool addCoilConstraint(const BranchState& state, const Vec& y, Evaluation& out,
-                           const Mat* sensitivity) const {
+    bool evaluateDuctFan(const Vec& y, Evaluation& out, const Mat* sensitivity) const {
+        if (!duct) return true;
+        duct->applyDuctSpeedRow(np+nt,y,out);
+        const auto [a,b]=plan.ventilationLinks[duct->branch];
+        const auto rows=pressureRows();
+        const BranchState state{a,b,rows.ventilationTemperature(y,a),rows.ventilationTemperature(y,b)};
         const auto& f=out.flows[duct->branch];
         const auto heat=duct->coilDuty(state,out,f.mass,plan,tg,water != nullptr);
         if (!heat || !std::isfinite(heat->residualW)) return false;
         out.coilHeat=duct->sign*heat->residualW;
         assembleDuty(state,y,out,*heat,sensitivity);
         return true;
-    }
-
-    bool evaluateDuctFan(const Vec& y, Evaluation& out, const Mat* sensitivity) const {
-        if (!duct) return true;
-        duct->applyDuctSpeedRow(np+nt,y,out);
-        const auto [a,b]=plan.ventilationLinks[duct->branch];
-        const auto rows = pressureRows();
-        return addCoilConstraint({a,b,rows.ventilationTemperature(y,a),rows.ventilationTemperature(y,b)},
-                                 y,out,sensitivity);
     }
 
     bool assembleTransport(const Vec& y, Evaluation& out, Result& result, double maxNorm) const {
@@ -1071,8 +1066,10 @@ template<class Evaluate, class Accept>
 bool tryDirection(const CoupledSystem& model, Vec& y, Evaluation& ev, const Vec& d,
                   Evaluate evaluate, Accept accept, double initialScale = 1.) {
     return newton::backtrack(y,d,[&](Vec& candidate, double scale) {
-        if (model.duct && model.duct->useLimitStartup())
-            candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
+        if (model.duct) {
+            auto& speed=candidate[model.np+model.nt+1];
+            speed=model.duct->runningSpeed(speed);
+        }
         if (!valid(candidate, model.nt, model.duct.has_value())) return false;
         auto trial = evaluate(candidate);
         if (!accept(trial,scale)) return false;
@@ -1183,7 +1180,7 @@ struct DuctTrial {
         if (!model.duct) return;
         const auto& d = *model.duct;
         const auto& fan = model.vg[d.fan];
-        const double speed = std::clamp(fan.q_max/fan.q_max_rated, d.minimum/d.rated, 1.);
+        const double speed = d.runningSpeed(fan.q_max/fan.q_max_rated);
         y[q] = speed*d.rated;
         y[q+1] = speed;
     }

@@ -288,12 +288,9 @@ bool recoveryBoundarySettled(InnerCouplingContext& ctx,
                              detail::InnerCouplingState& state,
                              bool hasRecovery, bool humidityActive,
                              const std::string& loopMeta) {
-    // HRV is an internal boundary, including in a temperature- or
-    // humidity-only solve. Do not accept a state with lagged recovery.
-    const auto hrvError = hasRecovery
-        ? hrv::boundaryError(ctx.thermal,ctx.ventilation,ctx.constants.moistEnthalpyEnabled)
-        : hrv::BoundaryError{};
-    const bool pressureBoundarySettled = !hasRecovery || !ctx.constants.pressureCalc ||
+    if (!hasRecovery) return true;
+    const auto hrvError = hrv::boundaryError(ctx.thermal,ctx.ventilation,ctx.constants.moistEnthalpyEnabled);
+    const bool pressureBoundarySettled = !ctx.constants.pressureCalc ||
         ctx.constants.temperatureCalc || !ctx.constants.humidityCalc ||
         calculateTemperatureChangeByVertex(ctx.thermal.getGraph(), state.snap.temperature).maxChange <
             detail::couplingTemperatureTol(ctx.constants);
@@ -348,18 +345,17 @@ bool solveCoupledTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& st
         hrv::updateSupplyBoundaries(ctx.thermal,ctx.ventilation,false,ctx.logs,
                                     ctx.constants.logVerbosity,false,true);
     } else if (mode.coupled()) {
-        bool controlOnly = false;
-        solveTransport(ctx, state, mode, heatSources, controlOnly);
-        step = CoupledStepData{};
-        step.controlOnly = controlOnly;
+        step = {};
+        solveTransport(ctx, state, mode, heatSources, step.controlOnly);
     } else {
         ScopedTimer timer(ctx.timings, "performCoupledCalculation", loopMeta);
         step = performCoupledStepCalculation(ctx.ventilation, ctx.thermal, ctx.constants,
                                              ctx.logs, ctx.timings, loopMeta, metrics, state.refinePressure);
     }
-    if (metrics && fresh) metrics->lastCoupled = mode.coupled();
+    const bool solved = fresh && mode.coupled();
+    if (metrics && fresh) metrics->lastCoupled = solved;
     observer.finish(ctx.ventilation.getGraph(), state.refinePressure, state.coupledIter);
-    return fresh && mode.coupled();
+    return solved;
 }
 
 
@@ -648,9 +644,7 @@ void updateConvergencePredictors(InnerCouplingContext& ctx, detail::InnerCouplin
 void runDecoupledHumidityStep(InnerCouplingContext& ctx,
                               const detail::TimestepInitialState& initial,
                               std::size_t outerIteration) {
-    if (!(ctx.constants.humidityCalc && !ctx.constants.moistureCouplingEnabled)) {
-        return;
-    }
+    if (!ctx.constants.humidityCalc || ctx.constants.moistureCouplingEnabled) return;
     const std::string humMeta = appendLoopMeta(ctx.meta, toLogIndex1Based(outerIteration));
     const bool hasRecovery = hrv::hasRecovery(ctx.thermal);
     for (std::size_t pass = 0;; ++pass) {
