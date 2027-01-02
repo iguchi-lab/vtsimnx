@@ -43,6 +43,7 @@ def cases(group):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--solver", type=Path, required=True)
+    parser.add_argument("--before", type=Path, required=True)
     parser.add_argument("--group", required=True)
     parser.add_argument("--reports", type=Path, required=True)
     args = parser.parse_args()
@@ -51,11 +52,20 @@ def main():
     for name, model, kind in cases(args.group):
         data = p.dump(model)
         row = p.run(args.solver.resolve(strict=True), data, model, kind, "strict", name, args.reports)
+        previous = args.reports / "before"
+        previous.mkdir(exist_ok=True)
+        old = p.run(args.before.resolve(strict=True), data, model, kind, "strict", name, previous)
+        row["before_s"] = old.get("loop_s")
+        row["differences"] = [field for field in ("status", "series", "metrics", "audit", "legacy_calls")
+                              if old.get(field) != row.get(field)]
+        if row["differences"]:
+            (previous / (name + ".json")).write_text(json.dumps(old))
+        print("PAIR", name, row["differences"], row["before_s"], row.get("loop_s"), flush=True)
         reports.append(dict(case=name, input_sha256=hashlib.sha256(data).hexdigest(), **row))
         (args.reports / "strict.json").write_text(json.dumps(reports, indent=2, ensure_ascii=False))
         print(name, row.get("status"), row.get("legacy_calls"), row.get("first_legacy"), row.get("error"), row.get("audit"), flush=True)
     assert len(reports) == (1 if args.group=="rh95" else 2 if args.group.startswith("humidity-") else (2 if args.group.startswith("duct-") else 6 if args.group.startswith("tokyo-") else 4 if args.group == "reheat-60" else 2 if args.group.startswith("reheat-") else 3))
-    assert all(row["status"] == "ok" and row["legacy_calls"] == 0 and
+    assert all(not row["differences"] and row["status"] == "ok" and row["legacy_calls"] == 0 and
                row["metrics"]["hvac_final"]["final_sequential"] == 0 and
                row["audit"]["passed"] for row in reports), "Strict legacy-entry prohibition or physical audit failed"
 
