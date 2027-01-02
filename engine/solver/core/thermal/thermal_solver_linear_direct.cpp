@@ -634,8 +634,7 @@ void prepareMoistStorage(ThermalNetwork& network, const SimulationConstants& con
     auto& storage = ctx.topology.moist.dedicatedStorage;
     storage.clear();
     // Do not count a dedicated air-storage edge again in a parallel dry capacity.
-    if (!constants.moistEnthalpyEnabled || ctx.topology.dedicatedAirEdges.empty() ||
-        !aircon::capacity::directCapacityEnabled()) return;
+    if (!constants.moistEnthalpyEnabled || ctx.topology.dedicatedAirEdges.empty()) return;
     storage.assign(curV, false);
     for (const auto& [air, edge] : ctx.topology.dedicatedAirEdges)
         if (graph[edge].current_enabled) storage[air] = true;

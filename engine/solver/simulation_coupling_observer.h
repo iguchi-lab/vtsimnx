@@ -98,7 +98,7 @@ inline void traceCoupling(PressureObservation& observation, const VentilationNet
                    const CouplingSnapshot& snap, const InnerCouplingEval& eval,
                    int outer, size_t inner, const std::string& cause,
                    const std::string& temperatureKey, double signedTemperature,
-                   double alpha, bool refined) {
+                   bool refined) {
     auto& profile = observation.profile;
     simulation::CouplingProfile::Peak pressure, flow, atPressure, atTemperature;
     const auto& keys = vent.getPressureKeys();
@@ -122,7 +122,7 @@ inline void traceCoupling(PressureObservation& observation, const VentilationNet
             if (a == temperatureKey || b == temperatureKey) atTemperature.consider(edge.unique_id, change);
         }
     }
-    profile.record({outer, inner, cause, eval.blockers, refined, alpha,
+    profile.record({outer, inner, cause, eval.blockers, refined, 1.0,
                     pressure.key, pressure.delta, temperatureKey, signedTemperature,
                     comparable, flow.key, flow.delta, atPressure.key, atPressure.delta,
                     atTemperature.key, atTemperature.delta, eval.delta.pressureChange,
@@ -170,11 +170,11 @@ public:
 
     void trace(const VentilationNetwork& vent, const CouplingSnapshot& snap,
                const InnerCouplingEval& eval, int outer, size_t inner,
-               const Graph& thermal, Vertex dominant, double change, double alpha) {
+               const Graph& thermal, Vertex dominant, double change) {
         if (!tracing()) return;
         const std::string key = change == 0 ? std::string{} : thermal[dominant].key;
         traceCoupling(*observation, vent, snap, eval, outer, inner, cause, key,
-                      change, alpha, observation->wasRefined);
+                      change, observation->wasRefined);
     }
 };
 

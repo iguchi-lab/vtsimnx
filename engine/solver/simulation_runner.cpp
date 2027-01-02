@@ -62,12 +62,10 @@ static void initializeAttemptHeatSources(simulation::Context& ctx, SeparatedHeat
     // タイムステップ開始時の heat_source を scheduled として保持
     captureScheduledHeatSources(ctx.thermal.getGraph(), heatSources);
 
-    // 同一 ThermalNetwork に保持した前ステップ潜熱を latent(0) として引き継ぐ
+    // captureScheduledHeatSources already zero-initializes the new latent vector.
     if (ctx.constants.latentCouplingActive() &&
         ctx.thermal.carriedHumidityLatent().size() == heatSources.humidityLatent.size()) {
         heatSources.humidityLatent = ctx.thermal.carriedHumidityLatent();
-    } else {
-        std::fill(heatSources.humidityLatent.begin(), heatSources.humidityLatent.end(), 0.0);
     }
 }
 
@@ -334,36 +332,24 @@ struct AttemptControl {
         return ac.current_mode == AirconRequestedMode::Cooling && aircon::airflow::isDuctCentralModel(ac);
     }
 
-    bool needsCoolingBisection() const {
-        // Let ordinary predictor/corrector transients finish before switching methods.
+    void prepareFanSpeed(std::size_t iteration, bool cooling) {
+        // A prescribed fan command takes precedence over inner speed correction.
         constexpr std::size_t kSlowCoolingPasses = 48;
-        return !ctx.constants.moistEnthalpyEnabled && budget.control >= kSlowCoolingPasses &&
-            !ductPoint.ownsSpeed() && !ctx.aircon.hasCapacityFlowBoost() && coolingDuct() &&
+        const bool prescribed = ductPoint.ownsSpeed() || (count == 1 && ctx.aircon.hasCapacityFlowBoost());
+        const bool wet = ctx.constants.moistEnthalpyEnabled;
+        const bool bisect = cooling && !wet && !prescribed && budget.control >= kSlowCoolingPasses &&
             unit().control_mode == AirconControlMode::TemperaturePriority;
-    }
-
-    void prepareFanSpeed(std::size_t iteration, bool wetDuct) {
-        const bool lateCooling = needsCoolingBisection();
-        inner.outerFanOnly = lateCooling &&
-            ctx.aircon.beginCoolingFanBisection(ctx.aircon.getAirconKeys().front());
-        inner.holdFanSpeed = lateCooling || (wetDuct && iteration > 0) ||
-            ductPoint.ownsSpeed() ||
-            (count == 1 && ctx.aircon.hasCapacityFlowBoost());
+        inner.outerFanOnly = bisect && ctx.aircon.beginCoolingFanBisection(ctx.aircon.getAirconKeys().front());
+        inner.holdFanSpeed = prescribed || bisect || (cooling && wet && iteration > 0);
     }
 
     void prepareDuctTrial(std::size_t iteration) {
         if (tryRestart) ductPoint.seedRestart(ctx.ventilation, unit(), ctx.logs);
-
-        // Capacity-driven airflow and the operating-point search take
-        // precedence over the inner sensible-load speed correction.
-        // In a slow wet-coil solve, provisional fan corrections move the
-        // humidity root. Finish the boundary at fixed speed, then still
-        // require the outer fan curve and all acceptance checks to pass.
-        const bool wetDuct = ctx.constants.moistEnthalpyEnabled && coolingDuct();
+        const bool cooling = coolingDuct();
         // Resolve temperature noise below the speed-ratio tolerance for a 1 K lift.
-        if (wetDuct && budget.control > budget.maxControl / 2)
+        if (cooling && ctx.constants.moistEnthalpyEnabled && budget.control > budget.maxControl / 2)
             inner.refineMoistureBoundary(aircon::airflow::kFanRatioTol, true);
-        prepareFanSpeed(iteration, wetDuct);
+        prepareFanSpeed(iteration, cooling);
     }
 
     void requireNextCandidate() {

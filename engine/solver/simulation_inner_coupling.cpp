@@ -557,18 +557,6 @@ void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState
         duct->aircon_control_state==AirconControlState::CapacityLimited;
 }
 
-// The ordinary water step can use other rows than PTX (HRV outlets and coils
-// are boundaries there), so its matrix cache misses although X is the same.
-// Compare the states. 1e-10 kg/kg is the humidity change already treated as
-// settled here, and shifts a room heat balance by about the PTX tolerance.
-bool matchesCoupledTrialHumidity(const InnerCouplingContext& ctx) {
-    const auto& trial = ctx.humidity.humiditySolverContext().coupledTrialX;
-    const auto& graph = ctx.thermal.getGraph();
-    for (const auto& [v, x] : trial)
-        if (!(std::abs(graph[v].current_x - x) <= kHumidityReuseTolerance)) return false;
-    return !trial.empty();
-}
-
 // Fixed during one inner solve. A humidity change can invalidate both the
 // pressure/temperature solution and its capacity-limited duct operating point.
 struct MoistureCoupling {
@@ -594,12 +582,16 @@ struct MoistureCoupling {
 bool exactReducedMoistTrial(const InnerCouplingContext& ctx, const detail::InnerCouplingState& state,
                             bool accepted, const MoistureCoupling& moisture) {
     const auto& h = state.lastHumiditySolveStats;
-    return accepted && !ctx.humidity.humiditySolverContext().coupledTrialX.empty() &&
-           moisture.active && !moisture.latent && !state.refinePressure &&
-           h.updated && h.converged &&
-           ((h.solutionReuse == 1 && h.factorizes == 0 && h.rhsOnlySolves == 0) ||
-            matchesCoupledTrialHumidity(ctx)) &&
-           ctx.constants.humidityRelaxation == 1.;
+    if (!accepted || !moisture.active || moisture.latent || state.refinePressure ||
+        !h.updated || !h.converged || ctx.constants.humidityRelaxation != 1.) return false;
+    const auto& trial = ctx.humidity.humiditySolverContext().coupledTrialX;
+    if (trial.empty()) return false;
+    if (h.solutionReuse == 1 && h.factorizes == 0 && h.rhsOnlySolves == 0) return true;
+    // HRV and coil rows can differ between matrices even for an identical water state.
+    const auto& graph = ctx.thermal.getGraph();
+    for (const auto& [v, x] : trial)
+        if (!(std::abs(graph[v].current_x - x) <= kHumidityReuseTolerance)) return false;
+    return true;
 }
 
 // A converged downstream water solve cannot change a reusable dry PT
@@ -689,8 +681,6 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
     restartVapourStorage(ctx, initial);
 
-    // Only a supply humidity update can reopen our own active cooling
-    // constraint. Never override a controller bracket or a rejected state.
     const auto mode = selectInnerTrialMode(ctx);
     initializeNewtonTrial(ctx, state, mode);
 
@@ -751,7 +741,7 @@ void runInnerCoupling(InnerCouplingContext& ctx,
             ctx.ventilation.getLastPressureConverged());
 
         observer.trace(ctx.ventilation, snap, eval, outerLogIndex, coupledIter,
-                       ctx.thermal.getGraph(), trial->dominant, trial->signedChange, 1.0);
+                       ctx.thermal.getGraph(), trial->dominant, trial->signedChange);
         if (finishCouplingTrial(ctx, state, observer, eval, hrvSettled, latent.appliedAbsW,
                                 rawHumidityChange, minCouplingIters, logEnabled)) break;
         const bool exactRepeat = coupledIter < minCouplingIters && delta.firstPassExact &&
@@ -761,4 +751,3 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 }
 
 } // namespace simulation
-
