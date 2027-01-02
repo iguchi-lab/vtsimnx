@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: b274e239284d3658cff4c8dd35e366766f1e5c8a
+          ref: 6122edf1480d4cd879d7ab568db448451069aef6
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: b274e239284d3658cff4c8dd35e366766f1e5c8a
+          ref: 6122edf1480d4cd879d7ab568db448451069aef6
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -68,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [duct-4-enthalpy, duct-6-enthalpy, tx-0, tx-1]
+        group: [duct-4-sensible, duct-6-sensible, duct-4-enthalpy, duct-6-enthalpy, tx-0, tx-1]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -98,7 +98,7 @@ jobs:
           python -m pip install ".[dev,engine]"
           chmod +x binaries/strict/vtsimnx_solver
           mkdir -p reports
-          printf "%s\n" "Production candidate: b274e239284d3658cff4c8dd35e366766f1e5c8a; native rejection" > reports/candidate-sha.txt
+          printf "%s\n" "Production candidate: 6122edf1480d4cd879d7ab568db448451069aef6; native rejection" > reports/candidate-sha.txt
           python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --group "$GROUP" --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
@@ -121,7 +121,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: b274e239284d3658cff4c8dd35e366766f1e5c8a
+          ref: 6122edf1480d4cd879d7ab568db448451069aef6
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -218,6 +218,32 @@ jobs:
         with:
           name: duct-capacity-details
           path: /tmp/duct-detail/**/solver.log
+          if-no-files-found: warn
+          retention-days: 3
+
+
+      - if: always() && matrix.scenario == 'paired'
+        working-directory: engine
+        env:
+          PYTHONPATH: .:..
+          VTSIMNX_TEST_SOLVER: /tmp/candidate/vtsimnx_solver
+        run: |
+          rc=0
+          python -m pytest tests_py/test_dual_auto.py tests_py/test_convergence_acceptance.py -k 'legacy_single_setpoint_auto or closed_room_preserves_generated_water' -o addopts="" --basetemp=/tmp/auto-detail -q --tb=short || rc=$?
+          python - <<'PY'
+          import pathlib
+          for p in sorted(pathlib.Path('/tmp/auto-detail').rglob('solver.log')):
+              lines=p.read_text(errors='replace').splitlines()
+              if not any('[ERROR]' in s for s in lines): continue
+              print('AUTODETAIL',p)
+              for s in lines[-18:]: print(s[:1000])
+          PY
+          exit "$rc"
+      - if: always() && matrix.scenario == 'paired'
+        uses: actions/upload-artifact@v4
+        with:
+          name: auto-target-details
+          path: /tmp/auto-detail/**/solver.log
           if-no-files-found: warn
           retention-days: 3
 
