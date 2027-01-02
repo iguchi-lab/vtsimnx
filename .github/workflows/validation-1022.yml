@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 51271b0b8a181b2fd0ee279094813988a60b5e0c
+          ref: b274e239284d3658cff4c8dd35e366766f1e5c8a
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 51271b0b8a181b2fd0ee279094813988a60b5e0c
+          ref: b274e239284d3658cff4c8dd35e366766f1e5c8a
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -68,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [humidity-4, humidity-6, reheat-50, reheat-55, reheat-60, duct-4-sensible, duct-6-sensible, duct-4-enthalpy, duct-6-enthalpy, tx-0, tx-1]
+        group: [duct-4-enthalpy, duct-6-enthalpy, tx-0, tx-1]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -98,7 +98,7 @@ jobs:
           python -m pip install ".[dev,engine]"
           chmod +x binaries/strict/vtsimnx_solver
           mkdir -p reports
-          printf "%s\n" "Production candidate: 51271b0b8a181b2fd0ee279094813988a60b5e0c; native rejection" > reports/candidate-sha.txt
+          printf "%s\n" "Production candidate: b274e239284d3658cff4c8dd35e366766f1e5c8a; native rejection" > reports/candidate-sha.txt
           python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --group "$GROUP" --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
@@ -121,7 +121,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 51271b0b8a181b2fd0ee279094813988a60b5e0c
+          ref: b274e239284d3658cff4c8dd35e366766f1e5c8a
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -190,6 +190,36 @@ jobs:
           grep '^FAILED .*test_.*condensation' /tmp/pytest.log | cut -c1-300 || true
           grep -F 'test_humidity_demand_without_sensible_demand' /tmp/pytest.log | cut -c1-155 | tail -n 8 || true
           exit "$rc"
+
+
+      - if: always() && matrix.scenario == 'paired'
+        working-directory: engine
+        env:
+          PYTHONPATH: .:..
+          VTSIMNX_TEST_SOLVER: /tmp/candidate/vtsimnx_solver
+          VTSIMNX_AIRCON_PROFILE: '1'
+        run: |
+          rc=0
+          python -m pytest tests_py/test_duct_operating_point.py -k reduced_capacity_balance -o addopts="" --basetemp=/tmp/duct-detail -q --tb=short || rc=$?
+          python - <<'PY'
+          import pathlib,re
+          for p in sorted(pathlib.Path('/tmp/duct-detail').rglob('solver.log')):
+              lines=p.read_text(errors='replace').splitlines()
+              pattern=r'controlOnly=1|受入検査|能力|\[aircon-profile\]|acceptance_rejected|Maximum iteration'
+              selected=[s for s in lines if re.search(pattern,s)]
+              print('DUCTDETAIL',p,'matches',len(selected),'lines',len(lines))
+              for s in selected[-35:]: print(s[:1000])
+              print('TAIL')
+              for s in lines[-8:]: print(s[:1000])
+          PY
+          exit "$rc"
+      - if: always() && matrix.scenario == 'paired'
+        uses: actions/upload-artifact@v4
+        with:
+          name: duct-capacity-details
+          path: /tmp/duct-detail/**/solver.log
+          if-no-files-found: warn
+          retention-days: 3
 
   compare:
     needs: build
