@@ -141,16 +141,16 @@ private:
         ThermalNetwork& network, const SimulationConstants& constants,
         const FlowRateMap& flows, std::size_t& runningUnits) const;
 
+    static void recordChange(std::vector<AirconStateProposal>* proposals, const std::string& key,
+                             const VertexProperties& unit, AirconRecomputeReason reasons) {
+        if (proposals) proposals->emplace_back(key, unit, reasons);
+    }
+
     // controlAllAircons の decide 後処理（ON/OFF 反映・湿度パススルー・proposal）。
     // set_node.calc_t は変更しない（fixed-row 条件を壊さないため）。
-    void applyOnOffControlResult(ThermalNetwork& thermalNetwork,
-                                 const std::string& airconKey,
-                                 VertexProperties& nodeProps,
-                                 const AirconControlResult& result,
-                                 double humidityAbsTol,
-                                 bool& allControlled,
-                                 bool* supplyHumidityChanged,
-                                 std::vector<AirconStateProposal>* outProposals);
+    AirconRecomputeReason applyOnOffControlResult(
+        ThermalNetwork& network, const std::string& key, VertexProperties& unit,
+        const AirconControlResult& result, double humidityAbsTol);
 
     // humidistat 有効時: 温度 ON/OFF 結果を冷却要求で上書きし、min_process フラグも更新する。
     void applyHumidistatOnOffOverride(ThermalNetwork& thermalNetwork,
@@ -190,7 +190,7 @@ private:
 
     // 物理的な機器上限とコイル下限から、判定幅を含めて収まる探索目標を求める。
     std::optional<double> capacitySearchTarget(
-        const VertexProperties& unit, const CapacityCandidate& candidate,
+        const CapacityCandidate& candidate,
         std::optional<double> rating, std::string* source) const;
 
     // 湿度優先の過冷却はさみ打ち。能力評価の前に呼ぶ。再求解が必要なら true。
@@ -200,8 +200,8 @@ private:
                                        std::ostream& logs,
                                        std::vector<AirconStateProposal>* outProposals);
 
-    enum class CapacityUnitOutcome { Unchanged, Adjusted, FlowBoosted };
-    enum class HumidityRecoveryOutcome { Unchanged, SettledToHumidistat, BracketMoved };
+    // Only a moved setpoint invalidates the other humidistats' search slopes.
+    enum class SearchOutcome { Unchanged, Retry, Rebase };
 
     struct CapacityPass {
         ThermalNetwork& thermalNetwork;
@@ -220,16 +220,13 @@ private:
 
     bool advanceFleet(const CapacityPass& pass, const std::vector<CapacityCandidate>& candidates);
 
-    CapacityUnitOutcome advanceCapacityLimitSearch(
+    SearchOutcome advanceCapacityLimitSearch(
         const CapacityPass& pass, const CapacityCandidate& candidate,
-        VertexProperties& nodeProps, std::optional<double>& pendingRecovery);
+        std::optional<double>& pendingRecovery);
 
     // 湿度機の余裕能力回復。最初の 1 台だけ。合格条件は現状維持。
-    HumidityRecoveryOutcome recoverHumiditySpareCapacity(
-        const CapacityCandidate& candidate, VertexProperties& nodeProps,
-        double maxHeatCapacity,
-        std::ostream& logs,
-        std::vector<AirconStateProposal>* outProposals);
+    SearchOutcome recoverHumiditySpareCapacity(
+        const CapacityPass& pass, const CapacityCandidate& candidate, double maxHeatCapacity);
 
 public:
     // === モデル管理 ===

@@ -40,6 +40,13 @@ inline bool roomUnit(const VertexProperties& ac) {
     return ac.model == "RAC" || ac.model == "CRIEPI";
 }
 
+// Restore the user's target only when the humidistat does not own it.
+inline void restoreSetpointControl(VertexProperties& unit) {
+    unit.aircon_control_state = AirconControlState::SetpointControlled;
+    if (!unit.aircon_step.humidity_overcool_hold)
+        unit.current_pre_temp = unit.current_requested_pre_temp;
+}
+
 // Direct equipment controls the same room from which it draws air.
 // Eligibility of the pressure and moisture equations is checked separately.
 inline bool directRoomUnit(const VertexProperties& ac) {
