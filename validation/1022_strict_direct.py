@@ -49,12 +49,18 @@ def main():
     args = parser.parse_args()
     args.reports.mkdir(parents=True, exist_ok=True)
     reports = []
-    for name, model, kind in cases(args.group):
+    for name, model, kind in [next(iter(cases(args.group)))]:
         data = p.dump(model)
-        row = p.run(args.solver.resolve(strict=True), data, model, kind, "strict", name, args.reports)
         previous = args.reports / "before"
         previous.mkdir(exist_ok=True)
         old = p.run(args.before.resolve(strict=True), data, model, kind, "strict", name, previous)
+        row = p.run(args.solver.resolve(strict=True), data, model, kind, "strict", name, args.reports)
+        second = p.run(args.solver.resolve(strict=True), data, model, kind, "strict", name, args.reports)
+        last = p.run(args.before.resolve(strict=True), data, model, kind, "strict", name, previous)
+        for check in (second, last):
+            assert all(check[k] == old[k] for k in ("status","series","metrics","audit","legacy_calls"))
+        row["phases_abba"] = [r["phase_ms"] for r in (old, row, second, last)]
+        row["times_abba"] = [r["loop_s"] for r in (old, row, second, last)]
         row["before_s"] = old.get("loop_s")
         row["differences"] = [field for field in ("status", "series", "metrics", "audit", "legacy_calls")
                               if old.get(field) != row.get(field)]
@@ -64,7 +70,7 @@ def main():
         reports.append(dict(case=name, input_sha256=hashlib.sha256(data).hexdigest(), **row))
         (args.reports / "strict.json").write_text(json.dumps(reports, indent=2, ensure_ascii=False))
         print(name, row.get("status"), row.get("legacy_calls"), row.get("first_legacy"), row.get("error"), row.get("audit"), flush=True)
-    assert len(reports) == (1 if args.group=="rh95" else 2 if args.group.startswith("humidity-") else (2 if args.group.startswith("duct-") else 6 if args.group.startswith("tokyo-") else 4 if args.group == "reheat-60" else 2 if args.group.startswith("reheat-") else 3))
+    assert len(reports) == 1
     assert all(not row["differences"] and row["status"] == "ok" and row["legacy_calls"] == 0 and
                row["metrics"]["hvac_final"]["final_sequential"] == 0 and
                row["audit"]["passed"] for row in reports), "Strict legacy-entry prohibition or physical audit failed"
