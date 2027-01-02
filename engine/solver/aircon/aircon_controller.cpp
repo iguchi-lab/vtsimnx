@@ -363,9 +363,9 @@ bool reverseTemperatureSensibleDuty(const ThermalNetwork& thermal, const VertexP
                               const FlowRateMap* flows) {
     // Humidistat settings do not change the physical heating direction.
     const bool heatingDuct=unit.current_mode==AirconRequestedMode::Heating &&
-        unit.in_node!=unit.set_node && aircon::airflow::isDuctCentralModel(unit);
+        aircon::airflow::isDuctCentralModel(unit);
     if (!flows || unit.current_mode == AirconRequestedMode::Off ||
-        (!heatingDuct && !aircon::airflow::remoteDuctTemperatureControl(unit) &&
+        (!heatingDuct && !aircon::airflow::ductTemperatureControl(unit) &&
          !aircon::capacity::directRoomUnit(unit))) return false;
     double inlet;
     return aircon::network_utils::tryGetTempFromThermalNetwork(thermal, unit.in_node, inlet) &&

@@ -93,9 +93,6 @@ inline std::optional<Duct> selectDuct(const Graph& vg, const Graph& tg, const As
     const double design = aircon::airflow::designFlowM3s(ac, mode).value_or(0.);
     if (!ratings.validRange() || !(maximum > 0 && design > 0) ||
         !std::isfinite(rated + maximum + design)) return {};
-    // Remote setpoint only. Direct connections use a different load definition.
-    const Vertex unit = plan.vertexAtRow[coil], room = plan.vertexAtRow[plan.full.colIndices[coil].front()];
-    if (tg.findEdge(unit, room) || tg.findEdge(room, unit)) return {};
     const auto intake = aircon::airflow::ratedIntakeIndex(vg, ac);
     if (!intake) return {};
     const auto fan = vg.edges()[*intake];
@@ -103,7 +100,7 @@ inline std::optional<Duct> selectDuct(const Graph& vg, const Graph& tg, const As
     if (plan.ti[vg.source(fan)] < 0 || plan.ti[v] != coil) return {};
     const auto& supply = vg.outEdges(v);
     if (supply.size() != 1 || vg[supply.front()].type == "fan" ||
-        vg[vg.target(supply.front())].key == ac.in_node) return {};
+        vg.target(supply.front()) == v) return {};
     Duct duct{fan, *intake, heating ? 1. : -1., rated, minimum,
               aircon::capacity::coupledCapacityTargetW(maximum)};
     duct.humidHeating = heating && humidity && capacityEnabled;

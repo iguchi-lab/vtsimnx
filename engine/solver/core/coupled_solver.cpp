@@ -183,7 +183,7 @@ struct CoupledSystem {
         // outer airflow controller select it; never approximate its duty
         // by an effective temperature guessed from a loose bracket.
         const bool fixedTemperatureCommand = ac.control_mode==AirconControlMode::TemperaturePriority &&
-            (!ac.calc_p || (aircon::airflow::remoteDuctTemperatureControl(ac) &&
+            (!ac.calc_p || (aircon::airflow::ductTemperatureControl(ac) &&
                            ac.aircon_control_state==AirconControlState::CapacityLimited));
         if ((!fixedTemperatureCommand && !reheat) ||
             !rating || !(aircon::capacity::coupledCapacityTargetW(*rating)>0.) || !std::isfinite(ac.current_requested_pre_temp) ||
@@ -243,10 +243,15 @@ struct CoupledSystem {
             y[np+i] = tg[vertexAtRow[i]].current_t;
     }
 
-    bool bindDuct(bool refresh, bool humidity) {
+    bool bindDuct(ThermalNetwork& net, bool refresh, bool humidity) {
         if (outlets.size() != 1 || std::any_of(unconstrainedRows.begin(),unconstrainedRows.end(),
             [&](const auto& row) { return tg[vertexAtRow[row.first]].type=="aircon"; })) return false;
         const int coil = outlets.front();
+        const auto vertex=vertexAtRow[coil];
+        const EquipmentTopology topology{vg,tg};
+        if (tg[vertex].v!=0. || tg[vertex].moisture_capacity!=0. ||
+            !topology.sourceFreeCoil(vertex,net.incidentEdges(vertex)) ||
+            !topology.fixedDuctSetting(vertex)) return false;
         duct = selectDuct(vg,tg,plan,coil,refresh,humidity);
         if (!duct) return false;
         // Only fixed-command trials need provisional zero-flow rows.
@@ -1364,7 +1369,7 @@ struct TrialCandidate {
             // The scalar outer duct command is owned only for one active
             // coil, and only when rated duty (not an outlet floor) binds.
             if (limited && model.outlets.size()==1 && ac.calc_p &&
-                aircon::airflow::remoteDuctTemperatureControl(ac) &&
+                aircon::airflow::ductTemperatureControl(ac) &&
                 std::abs(cap.rating-cap.sign*model.capacityDuty(cap,y,ev).residualW)<=heatTol) {
                 result.ductHeatingLimited=cap.sign>0.;
                 result.ductCoolingLimited=cap.sign<0.;
@@ -1535,7 +1540,7 @@ static const char* prepareTrial(const TrialInputs& in, CoupledSystem& model,
     if (!model.build(in.thermal, result, coupled, in.profile)) return "model_build";
     if (!in.solveDuct && coupled) model.bindCapacityConstraints(in.thermal,in.constants.humidityCalc);
     if (in.profile) in.profile->enter(NewtonProfile::Iteration);
-    if (in.solveDuct && (!coupled || !model.bindDuct(in.refresh, in.constants.humidityCalc)))
+    if (in.solveDuct && (!coupled || !model.bindDuct(in.thermal, in.refresh, in.constants.humidityCalc)))
         return "duct_ineligible";
     return nullptr;
 }

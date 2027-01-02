@@ -104,7 +104,7 @@ void startNeutralBracket(ThermalNetwork& thermalNetwork, const SimulationConstan
 bool usesDuctEnthalpy(const VertexProperties& unit) {
     // The coil heat is an air-side enthalpy balance, independent of the
     // solver and optional active capacity constraints.
-    return aircon::airflow::remoteDuctTemperatureControl(unit) &&
+    return aircon::airflow::ductTemperatureControl(unit) &&
         (unit.current_mode == AirconRequestedMode::Heating ||
          unit.current_mode == AirconRequestedMode::Cooling);
 }

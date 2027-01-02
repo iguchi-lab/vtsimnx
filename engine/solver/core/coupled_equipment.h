@@ -55,7 +55,7 @@ struct EquipmentTopology {
             if (!branch.current_enabled || branch.current_humidity_generation!=0.) return false;
             if (a==ac.in_node && b==ac.key && branch.type=="fan" && branch.subtype=="aircon" &&
                 branch.q_max>0. && branch.p_max>0.) ++fans;
-            else if (a==ac.key && b!=ac.in_node && branch.type!="fan") ++outlets;
+            else if (a==ac.key && b!=ac.key && branch.type!="fan") ++outlets;
             else return false;
         }
         return fans==1 && outlets>0;

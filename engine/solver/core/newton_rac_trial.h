@@ -33,7 +33,7 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
         ac.current_mode == AirconRequestedMode::Off) return reject("rac_invalid_state");
     const auto mode = resolveOperationModeForRuntime(ac.current_mode,inlet,outlet);
     const bool heating = mode == OperationMode::Heating;
-    const bool fanOwner=aircon::airflow::remoteDuctTemperatureControl(ac);
+    const bool fanOwner=aircon::airflow::ductTemperatureControl(ac);
     // Keep #286 as a separate numerical guard, not an equipment rating.
     if ((heating && outlet>60.) || (!heating && outlet<5.)) {
         // A temperature-priority individual unit retains its dedicated

@@ -35,11 +35,14 @@ double minimumProcessHeatW(const VertexProperties& node, OperationMode mode);
 void applyFanAffinity(EdgeProperties& edge, double speedRatio);
 bool isDuctCentralModel(const VertexProperties& nodeProps);
 
-// A remote-return temperature controller is common to Newton and outer
-// control. A given trial still checks the operating mode and fan topology.
+// Temperature-controlled duct equipment uses the same fan and coil
+// command whether the return is direct or remote. Topology is checked
+// by the trial, not by the location of the requested temperature.
+inline bool ductTemperatureControl(const VertexProperties& ac) {
+    return ac.control_mode == AirconControlMode::TemperaturePriority && isDuctCentralModel(ac);
+}
 inline bool remoteDuctTemperatureControl(const VertexProperties& ac) {
-    return ac.control_mode == AirconControlMode::TemperaturePriority &&
-           ac.in_node != ac.set_node && isDuctCentralModel(ac);
+    return ductTemperatureControl(ac) && ac.in_node!=ac.set_node;
 }
 
 // A Newton startup can use the requested setpoint before an ON state
@@ -53,7 +56,7 @@ inline bool atRequestedSetpoint(const VertexProperties& ac) {
 // requested temperature, even when applyPreset has just switched the unit on.
 inline bool eligibleDuctTrial(const VertexProperties& ac, bool refresh, bool capacityEnabled) {
     using State = AirconControlState;
-    if (!remoteDuctTemperatureControl(ac)) return false;
+    if (!ductTemperatureControl(ac)) return false;
     if (refresh) return capacityEnabled && ac.aircon_control_state == State::CapacityLimited;
     const bool starting = capacityEnabled && ac.on && ac.aircon_control_state == State::Off;
     return (starting || ac.aircon_control_state == State::SetpointControlled) && atRequestedSetpoint(ac);

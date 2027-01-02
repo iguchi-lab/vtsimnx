@@ -940,7 +940,7 @@ void moistWallReuse(SimulationConstants c) {
 // Real pressure, heat and reduced-water solver with the fan speed as
 // another unknown. Compare its accepted load/speed to the common outer
 // controller law and audit the room and coil balances independently.
-void moistDuctFan(SimulationConstants c) {
+void moistDuctFan(SimulationConstants c, bool direct=false) {
     const TrialMode pt("auto_hvac"), ptx("newton_moist_coupled");
     check(pt.coupled() && ptx.coupled() && pt.method()==ptx.method(),
           "automatic PT and explicit PTX always use the same coupled Newton solver");
@@ -950,6 +950,7 @@ void moistDuctFan(SimulationConstants c) {
     for (const std::string latent : {"rh95","bf","coil_aoaf","rh100","none","ideal_coil"})
         for (bool asymmetric : {false,true}) for (bool density : {false,true})
         for (bool heating : {true,false}) for (double x : {.004,heating?.010:.020,.015,.019}) {
+        if (direct && latent!="rh95") continue;
         // Probe intermediate humidity near the dry-to-wet transition.
         if ((x==.015 || x==.019) && (heating || !asymmetric || latent=="none")) continue;
         // Keep the exactly balanced fixture (with zero pressure at the
@@ -961,7 +962,9 @@ void moistDuctFan(SimulationConstants c) {
         c.ventilationMoistDensity=c.ventilationMassBalance=density;
         const double set=heating?20.:27., outside=heating?10.:32.;
         std::vector<VertexProperties> nodes;
+        const char* inlet=direct ? "R" : "RET";
         for(const std::string key : {"OA","R","RET","AC","S"}) {
+            if (direct && (key=="RET" || key=="S")) continue;
             VertexProperties v{};
             v.key=key;v.type=key=="AC"?"aircon":"normal";
             v.calc_p=v.calc_t=v.calc_x=key!="OA";
@@ -971,7 +974,7 @@ void moistDuctFan(SimulationConstants c) {
             if(key=="R") v.v=50.;
             if(key=="AC") {
                 v.model="DUCT_CENTRAL";v.on=true;
-                v.in_node="RET";v.set_node="R";v.outside_node="OA";
+                v.in_node=inlet;v.set_node="R";v.outside_node="OA";
                 v.current_mode=heating?AirconRequestedMode::Heating:AirconRequestedMode::Cooling;
                 v.current_pre_temp=v.current_requested_pre_temp=set;
                 v.aircon_control_state=AirconControlState::SetpointControlled;
@@ -995,13 +998,13 @@ void moistDuctFan(SimulationConstants c) {
             f.current_vol=asymmetric && std::string_view(p.first)=="R" ? .019 : .02;
         }
         add("gap","R","OA");
-        add("pressure_loss","R","RET");
-        auto& fan=add("fan","RET","AC");
+        if (!direct) add("pressure_loss","R","RET");
+        auto& fan=add("fan",inlet,"AC");
         fan.subtype="aircon";fan.fan_curve_rated=true;
         fan.q_max_rated=.30;fan.q1_rated=.15;fan.p_max_rated=100.;fan.p1_rated=50.;
         aircon::airflow::applyFanAffinity(fan,.6);
-        add("pressure_loss","AC","S");
-        add("pressure_loss","S","R");
+        add("pressure_loss","AC",direct ? "R" : "S");
+        if (!direct) add("pressure_loss","S","R");
         auto wall=edge("conductance","R","OA",0.);
         wall.conductance=100.;
         VentilationNetwork vent;ThermalNetwork thermal;HumidityNetwork humidity;
@@ -1030,7 +1033,7 @@ void moistDuctFan(SimulationConstants c) {
         // Start the supply plenum without a discharge pressure. With
         // variable density the coupled direction can fail its line search.
         // Fixed-T,X pressure recovery must then restore a valid PTX trial.
-        if (heating && (!density || !asymmetric)) {
+        if (!direct && heating && (!density || !asymmetric)) {
             const double p=vent.getNode("S").current_p;
             vent.getNode("S").current_p=density ? 0. : vent.getNode("R").current_p;
             const bool ok=tryPrediction(vent,thermal,c,logs,TrialMode("newton_moist_coupled"),
@@ -1065,7 +1068,7 @@ void moistDuctFan(SimulationConstants c) {
         const auto waterStats=core::humidity::solveHumidityImplicitStep(
             thermal.getGraph(),terms,c.timestep,c.humiditySolverTolerance,water);
         check(waterStats.converged,"moist duct ordinary water acceptance");
-        const auto coilv=thermal.getKeyToVertex().at("AC"), inv=thermal.getKeyToVertex().at("RET");
+        const auto coilv=thermal.getKeyToVertex().at("AC"), inv=thermal.getKeyToVertex().at(inlet);
         const double xo=water.xSolved[coilv], xi=water.xSolved[inv];
         double mass=0.,outMass=0.,speed=0.;
         for(auto e:vent.getGraph().edges()) {
@@ -1078,7 +1081,7 @@ void moistDuctFan(SimulationConstants c) {
                 outMass+=g[e].flow_rate*g[e].advection_density_ratio*archenv::DENSITY_DRY_AIR;
         }
         check(mass>0. && std::abs(mass-outMass)<1e-9,"moist fan independent mass balance");
-        const double ti=thermal.getNode("RET").current_t, to=ac.current_t;
+        const double ti=thermal.getNode(inlet).current_t, to=ac.current_t;
         const double sensible=(heating?1.:-1.)*mass*archenv::air_specific_heat(.5*(xi+xo))*(to-ti);
         check(sensible>0. && std::abs(ac.required_heat_w-(heating?sensible:-sensible))<1e-6,
               "moist fan independent signed sensible load");
@@ -1152,11 +1155,11 @@ void moistDuctFan(SimulationConstants c) {
             }
             const double fixedDuty=(heating?1.:-1.)*fixedMass*(
                 archenv::total_enthalpy_from_x(ac.current_t,finalX(coilv))-
-                archenv::total_enthalpy_from_x(thermal.getNode("RET").current_t,finalX(inv)));
+                archenv::total_enthalpy_from_x(thermal.getNode(inlet).current_t,finalX(inv)));
             check(std::abs(fanCommand()-prescribedSpeed)<1e-8 && fixedDuty<=rating && fixedDuty>=rating-.05,
                   "prescribed fan preserves command and closes the rated duty");
         }
-        std::cout<<"moist_duct_fan latent="<<latent<<" moist_density="<<density<<" heating="<<heating<<" x="<<x
+        std::cout<<"moist_duct_fan direct="<<direct<<" latent="<<latent<<" moist_density="<<density<<" heating="<<heating<<" x="<<x
                  <<" sensible_W="<<sensible<<" total_W="<<total<<" speed="<<speed
                  <<" condensate_kg_s="<<mass*(xi-xo)<<"\n";
     }
@@ -1797,7 +1800,7 @@ int main() {
                 directCoolingWater(c,latent,8.,25.);
             }
             moistDirect(c); moistWorkspaceReuse(c);
-            moistWallReuse(c); moistDuctFan(c);
+            moistWallReuse(c); moistDuctFan(c); moistDuctFan(c,true);
             for (const std::string kind : {"gap", "pressure_loss", "simple_opening"}) {
                 zeroFlowWater(c, kind, false, false);
                 zeroFlowWater(c, kind, true, false);

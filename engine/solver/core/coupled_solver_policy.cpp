@@ -38,7 +38,7 @@ bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bo
     // Prescribed flow needs no pressure row at the coil. The actual
     // connections and water balance are checked during assembly.
     if (fixedFlow) return !refresh;
-    return duct && node.in_node != node.set_node &&
+    return duct &&
            (!node.on || refresh || node.current_pre_temp == node.current_requested_pre_temp ||
             (fixedFan && (node.aircon_step.humidity_overcool_hold ||
                 node.aircon_control_state == AirconControlState::CapacityLimited)));
