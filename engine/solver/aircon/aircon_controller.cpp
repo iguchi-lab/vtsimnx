@@ -73,9 +73,9 @@ void AirconController::initializeModels(ThermalNetwork& thermalNetwork,
     airconKeysCacheInitialized_ = false;
     airconKeysOrdered_.clear();
     bindings_.clear();
-    warm_.lastAppliedMode.clear();
-    warm_.startedOff.clear();
-    clearCouplingWarmStart();
+    lastAppliedMode_.clear();
+    durations_.clear();
+    warm_ = {};
     resetTimestepControlSearches();
 
     // acmodel側のログ設定
@@ -383,15 +383,14 @@ aircon::onoff::HeldOnOff holdTemperatureControl(const ThermalNetwork& thermal,
 // Duration is measured from the accepted start of the timestep. Neither a
 // provisional fan trial nor an intermediate on/off change restarts the clock.
 void guardDuration(const VertexProperties& unit, const aircon::onoff::OnOffTimingLimits& timing,
-                   aircon::AirconAttemptWarmState& warm, AirconControlResult& result) {
+                   const aircon::onoff::OnOffDurationState& duration, AirconControlResult& result) {
     if (unit.current_mode == AirconRequestedMode::Off) return;
     const auto minOn = unit.min_on_timesteps.value_or(timing.minOnTimesteps);
     const auto minOff = unit.min_off_timesteps.value_or(timing.minOffTimesteps);
     if (!minOn && !minOff) return;
-    const auto previous = warm.onOffDurationBeganOn.find(unit.key);
-    const bool acceptedOn = previous == warm.onOffDurationBeganOn.end() ? unit.on : previous->second;
+    const bool acceptedOn = duration.beganOn.value_or(unit.on);
     const auto guard = aircon::onoff::applyMinOnOffDuration(
-        result.on, acceptedOn, warm.onOffDuration[unit.key], minOn, minOff);
+        result.on, acceptedOn, duration, minOn, minOff);
     if (!guard.held) return;
     result.on = guard.shouldBeOn;
     result.logMessage += " (min_onoff_duration)";
@@ -532,7 +531,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
                                              currentTemp, targetTemp, configuredFloorK, flowRates, overcool, minimum);
             }
             guardDirectCoolingDirection(nodeProps, currentTemp, moistEnthalpyEnabled_, result);
-            guardDuration(nodeProps, onOffTiming, warm_, result);
+            guardDuration(nodeProps, onOffTiming, durations_[airconKey], result);
         }
 
         const bool wasOn = nodeProps.on;
@@ -741,15 +740,16 @@ bool AirconController::shouldForceMinTwoCouplingIters(std::uint64_t currentSig) 
 
 void AirconController::beginOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) {
     forEachUnit(thermalNetwork, [&](const std::string& key, const VertexProperties& unit) {
-        warm_.onOffDurationBeganOn[key] = unit.on;
-        aircon::onoff::beginTimestepDuration(warm_.onOffDuration[key]);
+        auto& duration = durations_[key];
+        duration.beganOn = unit.on;
+        aircon::onoff::beginTimestepDuration(duration);
     });
 }
 
 void AirconController::endOnOffDurationTimestep(const ThermalNetwork& thermalNetwork) {
     forEachUnit(thermalNetwork, [&](const std::string& key, const VertexProperties& unit) {
-        const bool beganOn = warm_.onOffDurationBeganOn[key];
-        aircon::onoff::endTimestepDuration(warm_.onOffDuration[key], beganOn, unit.on);
+        auto& duration = durations_.at(key);
+        aircon::onoff::endTimestepDuration(duration, duration.beganOn.value(), unit.on);
     });
 }
 
@@ -768,18 +768,18 @@ void AirconController::applyPreset(ThermalNetwork& thermalNetwork,
         if (mode == AirconRequestedMode::Off) {
             nodeProps.on = false;
         } else {
-            const auto it = warm_.lastAppliedMode.find(airconKey);
+            const auto it = lastAppliedMode_.find(airconKey);
             // 初回・OFF→運転・暖房↔冷房切替は ON で開始。モード継続時は前ステップの ON/OFF を維持。
-            if (it == warm_.lastAppliedMode.end() || it->second != mode) {
+            if (it == lastAppliedMode_.end() || it->second != mode) {
                 const auto minimum = nodeProps.min_off_timesteps.value_or(minOffTimesteps);
-                const auto duration = warm_.onOffDuration.find(airconKey);
-                const bool lockedOff = !nodeProps.on && duration != warm_.onOffDuration.end() &&
+                const auto duration = durations_.find(airconKey);
+                const bool lockedOff = !nodeProps.on && duration != durations_.end() &&
                     duration->second.stepsInCurrentState < minimum;
                 nodeProps.on = !lockedOff;
             }
             // スケジュール起動（OFF→運転）で前時刻の室温がすでに設定を満たすなら、ON と仮定した
             // 計算はほぼ取り消される。OFF から解き始め、要否は controlAllAircons が判定する。
-            if (predictStart && it != warm_.lastAppliedMode.end() && it->second == AirconRequestedMode::Off &&
+            if (predictStart && it != lastAppliedMode_.end() && it->second == AirconRequestedMode::Off &&
                 startsSatisfied(thermalNetwork, nodeProps)) {
                 nodeProps.on = false;
                 warm_.startedOff.insert(airconKey);
@@ -789,7 +789,7 @@ void AirconController::applyPreset(ThermalNetwork& thermalNetwork,
         // trial must expose the same state to the thermal and retry solvers.
         nodeProps.aircon_control_state = nodeProps.on
             ? AirconControlState::SetpointControlled : AirconControlState::Off;
-        warm_.lastAppliedMode[airconKey] = mode;
+        lastAppliedMode_[airconKey] = mode;
         std::string target = nodeProps.set_node.empty() ? nodeProps.key : nodeProps.set_node;
         writeDomainLog(logs, "空調",
                  std::string("　エアコン設定（初期化）: ") + target +

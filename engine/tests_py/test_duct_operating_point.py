@@ -211,6 +211,24 @@ def test_wet_heating_restart_switches(verification, dt, end, tmp_path, monkeypat
     switch = "VTSIMNX_BETA_DUCT_MIN_SPEED"
     monkeypatch.delenv(switch, raising=False)
     baseline, _ = solve(raw, tmp_path / "default")
+    # At 25 C outside the room still loses heat. The 35 C buffer warms
+    # the return, so the coil duty alone does not equal heat delivered.
+    room = baseline("thermal_temperature", "room")
+    np.testing.assert_allclose(room[:5], 27., atol=1e-5, rtol=0)
+    conductance = 1.2 * (1006. + 1846. * .005)
+    delivered = conductance * baseline("vent_flow_rate", "return->AC") * (
+        baseline("thermal_temperature", "supply") - room)
+    loss = (500. + .02 * conductance) * (27. - np.array([13., 25., 25., 13., 25.]))
+    np.testing.assert_allclose(delivered[:5], loss, atol=.02, rtol=0)
+    assert np.all(baseline("aircon_sensible_heat")[:5] > 1.)
+    if dt == 3600:
+        # The lock starts only if OFF was actually accepted at interval 1.
+        raw["aircon"][0]["mode"][1] = "OFF"
+        stopped, _ = solve(raw, tmp_path / "forced_stop")
+        raw["aircon"][0]["mode"][1] = "HEATING"
+        assert not stopped("aircon_sensible_heat")[1:4].any()
+        assert stopped("thermal_temperature", "room")[3] < 15.
+        assert stopped("aircon_sensible_heat")[4] > 0.
     monkeypatch.setenv(switch, "1")
     disabled, _ = solve(raw, tmp_path / "off")
     monkeypatch.setenv(switch, "moist_restart")

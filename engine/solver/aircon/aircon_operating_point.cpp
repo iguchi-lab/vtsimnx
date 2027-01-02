@@ -23,31 +23,26 @@ double currentRatio(const VentilationNetwork& network, const VertexProperties& n
 }
 } // namespace
 
-void AirconController::captureAirflowCandidate(ThermalNetwork& thermal,
-        VentilationNetwork& ventilation, const std::string& key, double ratio) {
-    // Save the networks and trial state together. Search history stays outside.
-    if (!airflowCandidateSnapshot_) airflowCandidateSnapshot_.emplace();
-    auto& snap = *airflowCandidateSnapshot_;
-    snap.key=key; snap.ratio=ratio;
-    snap.network.capture(thermal.getGraph(), ventilation.getGraph());
-    timestep_.captureTrial(snap.trial);
+void AirconController::restoreAirflowCandidate(ThermalNetwork& thermal, VentilationNetwork& ventilation) {
+    const auto& snap = timestep_.candidate.value();
+    snap.network.restore(thermal.getGraph(), ventilation.getGraph());
+    timestep_.restoreTrial(snap.trial);
+    thermal.syncFlowRatesFromVentilationNetwork(ventilation);
 }
 
 bool AirconController::rejectHumidityAirflowCandidate(ThermalNetwork& thermal,
         VentilationNetwork& ventilation, std::ostream& logs, const std::string& detail) {
-    if (!airflowCandidateSnapshot_) return false;
+    if (!timestep_.candidate) return false;
     for (auto v:thermal.getGraph().vertices())
         if (!std::isfinite(thermal.getGraph()[v].current_t)) return false;
-    auto& snap=*airflowCandidateSnapshot_;
+    auto& snap=*timestep_.candidate;
     auto& search=timestep_.humidityAirflowSearch.at(snap.key);
     if (search.complete || search.restoring) return false;
     writeDomainLog(logs,"空調運転点",snap.key+" rejected speculative airflow ratio="+
         std::to_string(search.ratio)+": "+detail);
     search.tried.push_back(search.ratio);
-    snap.network.restore(thermal.getGraph(), ventilation.getGraph());
-    timestep_.restoreTrial(snap.trial);
-    thermal.syncFlowRatesFromVentilationNetwork(ventilation);
-    timestep_.humidityAirflowSearch.at(snap.key).ratio=snap.ratio;
+    restoreAirflowCandidate(thermal, ventilation);
+    search.ratio = snap.ratio;
     advanceHumidityAirflowSearch(thermal,ventilation,collectProcessFlows(thermal, ventilation),logs);
     return true; // Always solve/validate again before exporting any restored state.
 }
@@ -292,17 +287,13 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
             writeDomainLog(logs, "空調運転点", message.str());
         }
         // Compare simultaneous-control candidates from one common network state.
-        if (simultaneous && solvedAlternative && airflowCandidateSnapshot_ && airflowCandidateSnapshot_->key == key) {
-            auto& snap = *airflowCandidateSnapshot_;
-            snap.network.restore(thermal.getGraph(), ventilation.getGraph());
-            timestep_.restoreTrial(snap.trial);
-            thermal.syncFlowRatesFromVentilationNetwork(ventilation);
+        if (simultaneous && solvedAlternative && timestep_.candidate && timestep_.candidate->key == key) {
+            restoreAirflowCandidate(thermal, ventilation);
         } else {
-            captureAirflowCandidate(thermal, ventilation, key, search.ratio);
+            timestep_.saveCandidate(key, search.ratio).network.capture(thermal.getGraph(), ventilation.getGraph());
         }
         search.ratio = next->ratio;
         timestep_.beginAirflowTrial(key, *next, getAirconKeys());
-        timestep_.onOffHold.erase(key);
         applyAirflowPoint(ventilation, node, *next, design);
         return true;
     }

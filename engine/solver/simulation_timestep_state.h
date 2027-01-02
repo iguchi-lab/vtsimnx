@@ -102,12 +102,12 @@ inline void captureCouplingPrevState(CouplingSnapshot& snap,
                                      VentilationNetwork& ventNetwork,
                                      ThermalNetwork& thermalNetwork,
                                      const SimulationConstants& constants,
-                                     bool humidityActive) {
+                                     bool humidityActive, bool hasRecovery) {
     data_profile::Timer dataTimer(data_profile::Phase::StateCapture);
     if (constants.pressureCalc) {
         ventNetwork.capturePressureValues(snap.pressure);
     }
-    if (constants.temperatureCalc) {
+    if (constants.temperatureCalc || (hasRecovery && constants.pressureCalc && constants.humidityCalc)) {
         capturePrevTempsByVertex(thermalNetwork.getGraph(), snap.temperature);
     }
     if (humidityActive) {

@@ -105,18 +105,4 @@ inline int toLogIndex1Based(std::size_t zeroBased) noexcept {
     return static_cast<int>(zeroBased + 1);
 }
 
-inline InnerCouplingContext makeInnerCouplingContext(Context& ctx) {
-    return InnerCouplingContext{
-        ctx.ventilation,
-        ctx.thermal,
-        ctx.humidity,
-        ctx.constants,
-        ctx.logs,
-        ctx.timings,
-        ctx.meta,
-        ctx.metrics,
-        &ctx.automatic,
-    };
-}
-
 } // namespace simulation

@@ -29,7 +29,6 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
-#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -636,7 +635,6 @@ void runInnerCoupling(InnerCouplingContext& ctx,
     detail::InnerCouplingState state;
     auto& snap = state.snap;
     auto& coupledIter = state.coupledIter;
-    const std::string meta(ctx.meta);
     const int outerLogIndex = toLogIndex1Based(outerIteration);
     auto* metrics = ctx.metrics;
     const MoistureCoupling moisture{ctx.constants.humidityCouplingActive(), ctx.constants.latentCouplingActive(),
@@ -660,20 +658,14 @@ void runInnerCoupling(InnerCouplingContext& ctx,
 
         if (ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc)
             ctx.ventilation.syncTransportState(static_cast<const ThermalNetwork&>(ctx.thermal).nodeStateView());
-        detail::captureCouplingPrevState(snap, ctx.ventilation, ctx.thermal, ctx.constants, moisture.active);
-        if (hasRecovery && ctx.constants.pressureCalc && !ctx.constants.temperatureCalc && ctx.constants.humidityCalc)
-            detail::capturePrevTempsByVertex(ctx.thermal.getGraph(), snap.temperature);
-
-        std::unique_ptr<ScopedLogSection> iterScope;
-        if (logEnabled) {
-            iterScope = std::make_unique<ScopedLogSection>(
-                ctx.logs,
-                "空気-熱-湿気 連成反復 " + std::to_string(coupledIter) + ":");
-        }
+        detail::captureCouplingPrevState(snap, ctx.ventilation, ctx.thermal, ctx.constants, moisture.active, hasRecovery);
+        std::optional<ScopedLogSection> iterScope;
+        if (logEnabled)
+            iterScope.emplace(ctx.logs, "空気-熱-湿気 連成反復 " + std::to_string(coupledIter) + ":");
 
         observer.begin(ctx.ventilation.getGraph());
         const std::string loopMeta =
-            appendLoopMeta(meta, outerLogIndex, static_cast<int>(coupledIter));
+            appendLoopMeta(ctx.meta, outerLogIndex, static_cast<int>(coupledIter));
         const bool hvacSolved = solveCoupledTrial(ctx, state, observer, step, loopMeta,
                                                   mode, heatSources);
 

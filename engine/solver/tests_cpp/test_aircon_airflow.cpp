@@ -16,8 +16,8 @@ void testAirflowTrialState() {
     search.capacityFlowBoost = {"a", "b"};
     search.boundaryIterations["a"] = {};
     search.humidityAirflowSearch["a"].tried = {1.};
-    aircon::AirconTrialState saved;
-    search.captureTrial(saved);
+    search.onOffHold["a"] = {};
+    search.saveCandidate("a", 1.);
     search.beginAirflowTrial("a", {0., 27., false}, {"a", "b"});
     expectTrue(search.humidityFloorBlocked.count("a") && !search.humidityFanTrialDone.count("a"),
                "off trial blocks floor and clears fan status");
@@ -26,13 +26,15 @@ void testAirflowTrialState() {
                "local resets preserve other units");
     expectTrue(search.humiditySearchRebase.size() == 2, "all coupled intervals invalidated");
     search.humidityAirflowSearch["a"].tried.push_back(.2);
-    search.restoreTrial(saved);
+    expectTrue(search.onOffHold.empty(), "new airflow clears local switch history");
+    search.restoreTrial(search.candidate->trial);
+    expectTrue(search.onOffHold.count("a"), "rejection restores switch history");
     expectTrue(search.humidityAirflowSearch.at("a").tried.size() == 2 &&
                search.humiditySearchRebase.empty() && search.humidityFanTrialDone.count("a") &&
                search.boundaryIterations.count("a") && search.humidityFloorBlocked.empty(),
                "rollback retains tried speeds only");
     search.clearTimestep();
-    expectTrue(search.humidityAirflowSearch.empty() && search.capacityFlowBoost.empty(),
+    expectTrue(!search.candidate && search.humidityAirflowSearch.empty() && search.capacityFlowBoost.empty(),
                "new step has no previous trials");
 }
 

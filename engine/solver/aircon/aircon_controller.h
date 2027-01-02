@@ -98,11 +98,12 @@ private:
                                         const std::string& key) const;
 
     aircon::AirconTimestepSearches timestep_;
+    // Schedule and accepted duration are fixed throughout the retry loop.
+    std::unordered_map<std::string, AirconRequestedMode> lastAppliedMode_;
+    std::unordered_map<std::string, aircon::onoff::OnOffDurationState> durations_;
     aircon::AirconAttemptWarmState warm_;
     simulation::detail::CoupledNetworkRuntimeState attemptStateBuffer_;
-    std::optional<aircon::HumidityCandidateSnapshot> airflowCandidateSnapshot_;
-    void captureAirflowCandidate(ThermalNetwork& thermal, VentilationNetwork& ventilation,
-                                const std::string& key, double ratio);
+    void restoreAirflowCandidate(ThermalNetwork& thermal, VentilationNetwork& ventilation);
 
     aircon::operating_point::CoolingRequest coolingRequest(
         ThermalNetwork& thermal, const VertexProperties& node, bool temperatureDemand,
@@ -428,11 +429,10 @@ public:
     /** 能力超過時の二分探索 bracket をクリア（タイムステップ先頭で呼ぶ） */
     void resetTimestepControlSearches() {
         timestep_.clearTimestep();
-        airflowCandidateSnapshot_.reset();
     }
 
     void captureAttemptWarmState(aircon::AirconAttemptWarmState& out) const { out = warm_; }
-    void restoreAttemptWarmState(aircon::AirconAttemptWarmState state) { warm_ = std::move(state); }
+    void restoreAttemptWarmState(const aircon::AirconAttemptWarmState& state) { warm_ = state; }
 
     /** 空調署名ウォームスタート状態をクリア（モデル再初期化時） */
     void clearCouplingWarmStart();

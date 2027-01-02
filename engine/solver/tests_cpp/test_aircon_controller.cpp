@@ -1161,13 +1161,12 @@ int main() {
             unit.model = model;
             unit.current_pre_temp = unit.current_requested_pre_temp = 20.0;
             unit.min_off_timesteps = minOff;
-            if (defaultOff) {
-                aircon::AirconAttemptWarmState prior;
-                c.captureAttemptWarmState(prior);
-                prior.onOffDuration["AC"].stepsInCurrentState = 1;
-                c.restoreAttemptWarmState(prior);
-            }
+            // Start ON for the lockout case. An already stopped unit has completed its initial wait.
+            unit.on = defaultOff > 0;
+            c.beginOnOffDurationTimestep(net);
             c.applyPreset(net, logs, predict);
+            c.endOnOffDurationTimestep(net);
+            c.beginOnOffDurationTimestep(net);
             unit.current_mode = mode;
             c.applyPreset(net, logs, predict, defaultOff);
             const bool startedOn = unit.on;

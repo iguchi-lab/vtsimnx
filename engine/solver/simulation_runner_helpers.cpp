@@ -75,20 +75,11 @@ std::size_t effectiveMaxAirconControlIterations(const SimulationConstants& const
                                                     : constants.maxInnerIterations;
 }
 
-static void ensureHeatSourceVectors(SeparatedHeatSources& src, std::size_t nV) {
-    auto ensureSize = [nV](std::vector<double>& v) {
-        if (v.size() != nV) {
-            v.assign(nV, 0.0);
-        }
-    };
-    ensureSize(src.scheduled);
-    ensureSize(src.humidityLatent);
-}
-
 void captureScheduledHeatSources(const Graph& graph, SeparatedHeatSources& src) {
     simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::StateCapture);
     const size_t nV = static_cast<size_t>(graph.vertexCount());
-    ensureHeatSourceVectors(src, nV);
+    src.scheduled.resize(nV);
+    src.humidityLatent.assign(nV, 0.0);
     for (auto v : graph.vertices()) {
         src.scheduled[static_cast<size_t>(v)] = graph[v].heat_source;
     }
@@ -98,7 +89,6 @@ void captureScheduledHeatSources(const Graph& graph, SeparatedHeatSources& src) 
 void prepareTrialHeatSources(Graph& graph, SeparatedHeatSources& src, bool latentActive) {
     // Without latent feedback, aircon retries retain the captured schedule.
     if (!latentActive && !src.scheduleChanged) return;
-    ensureHeatSourceVectors(src, graph.vertexCount());
     composeHeatSourcesIntoGraph(graph, src);
     src.scheduleChanged = false;
 }

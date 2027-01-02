@@ -101,6 +101,7 @@ struct OnOffTimingLimits {
 struct OnOffDurationState {
     std::uint32_t stepsInCurrentState = 0;
     bool primed = false;
+    std::optional<bool> beganOn;  // 試行中は確定済みの開始状態を保持
 };
 
 // 時間ステップ開始時（内側反復の前）に 1 回呼ぶ。
