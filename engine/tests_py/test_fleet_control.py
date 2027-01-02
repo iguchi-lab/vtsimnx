@@ -8,10 +8,10 @@ from tests_py.test_room_humidity_control import connected_two_ac_case
 from vtsimnx.models.room_ac import make_room_ac_spec
 
 
-@pytest.mark.parametrize("mode", ["auto_hvac", "sequential_hvac", "newton_hvac"])
+@pytest.mark.parametrize("mode", ["auto_hvac", "mass", "newton_hvac"])
 def test_two_room_heating_limits(mode, tmp_path, monkeypatch):
     monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", mode)
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac" if mode == "mass" else mode)
     raw = connected_two_ac_case("temperature_priority", count=10)
     ambient = np.array([-1.3, -4., 5., 10., 18., 25., 2., -6., -2., 15.])
     raw["nodes"][0].update(t=ambient.tolist(), x=[0.003] * 10)
@@ -35,6 +35,8 @@ def test_two_room_heating_limits(mode, tmp_path, monkeypatch):
             ("thermal_temperature", ("room", "room2")), ("aircon_sensible_heat", ("AC", "AC2")),
             ("humidity_x", ("room", "room2")), ("aircon_power", ("AC", "AC2"))) for key in keys])
 
+    if mode == "mass":
+        raw["simulation"]["ventilation_balance"] = "mass"
     results = solve("forward")
     raw["aircon"].reverse()
     np.testing.assert_array_equal(solve("reversed"), results)
@@ -48,8 +50,7 @@ def test_two_room_heating_limits(mode, tmp_path, monkeypatch):
     initial = storage * (21. - 20.) + loss * (21. - ambient[0])
     initial *= ratio[:, 0]
     assert initial[0] > 3900. > initial[1]
-    # The comparison executable reserves 0.01 W. The coupled row binds at the rating.
-    limit = 3899.99 if mode == "sequential_hvac" else 3900.
+    limit = 3900.
     np.testing.assert_allclose(heat[:, 0], limit, atol=0.001, rtol=0)
     assert np.all(heat[:, 0] <= 3900.)
     assert heat[0, 3] == heat[1, 7] == 0.

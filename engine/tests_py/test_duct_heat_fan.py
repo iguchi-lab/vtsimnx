@@ -8,7 +8,7 @@ from tests_py.test_humidistat_fan_network import fan_case
 
 
 @pytest.mark.parametrize("solver,joint,reference,cooling", [
-    ("sequential_hvac", False, False, False),
+    ("newton_hvac", False, True, False),
     ("auto_hvac", False, False, False),
     ("newton_hvac", False, False, False),
     ("auto_hvac", True, True, False),

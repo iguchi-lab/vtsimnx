@@ -305,7 +305,7 @@ def test_ventilated_material_reduced_ptx(monkeypatch, dt, initial, density):
             first("vent_mass_flow_rate", key) for key in ("outside->room", "room->sink")
         ] + [first("vent_pressure", "room")], read_solver_log(art, out)
 
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "newton_moist_coupled")
     ref, _ = run()
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     trial, log = run()

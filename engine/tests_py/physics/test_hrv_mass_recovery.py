@@ -119,7 +119,7 @@ def test_hrv_moist_enthalpy_four_port_balance(summer, fixed, solver_workdir):
 
 
 def test_hrv_water_only_one_pass(solver_workdir, monkeypatch):
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "0")
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     raw = case(.02, heat=False, coupled=True, fixed=True)
     raw["simulation"]["iteration"] = {"max_coupling": 1}
     _, _, s = solve(raw, solver_workdir)
@@ -134,12 +134,12 @@ def test_hrv_iteration_limit_diagnostics(coupled, heat, solver_workdir, monkeypa
     from app.builder import build_config
     from app import solver_runner
 
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "0")
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     raw = case(.02, heat=heat, coupled=coupled, fixed=True)
     raw["simulation"]["iteration"] = {"max_coupling": 1}
-    if coupled and not heat:
-        # Full-step water now closes both HRV rows in one solve. Exercise
-        # the iterative fallback separately with a damped humidity update.
+    if coupled:
+        # Full-step water closes both HRV rows. Damping leaves a known
+        # water imbalance at the one-pass limit.
         raw["simulation"]["coupling"]["humidity_relaxation"] = 0.5
     cfg = build_config(raw, output_path=None, add_surface=False,
                        add_capacity=False, add_moisture_capacity=False)
@@ -159,7 +159,7 @@ def test_hrv_iteration_limit_diagnostics(coupled, heat, solver_workdir, monkeypa
 @pytest.mark.parametrize("fixed, qex", [(True, .02), (False, .01), (False, .04)])
 def test_recovery_transient_ledger(dt, coupled, fixed, qex, solver_workdir, monkeypatch):
     """Supply-limited, exhaust-limited and balanced HRV with changing boundaries."""
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "0")
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     raw = case(qex, fixed=fixed, coupled=coupled)
     to = np.array([5., 5., 18., 28., 28., 10., 2., 12.])
     xo = np.array([.003, .003, .008, .012, .012, .006, .002, .006])
@@ -244,7 +244,7 @@ def test_reduced_ptx_hrv_transient(qex, summer, dt, balance, recovery, solver_wo
             return a
         return out, series, read_solver_log(art,out)
 
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "newton_moist_coupled")
     _, ref, _ = run("hrv_reference")
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     out, s, log = run("hrv_reduced_ptx")
@@ -333,7 +333,7 @@ def test_reduced_ptx_hrv_direct_hvac(qex, dt, balance, recovery, mode, method, s
             return a
         return series,read_solver_log(art,out)
 
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "newton_moist_coupled")
     ref,_=run("hrv_hvac_reference")
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     s,log=run("hrv_hvac_ptx")
@@ -432,7 +432,7 @@ def test_reduced_ptx_hrv_wet_outlet(summer, recovery, balance, solver_workdir, m
             return a
         return s, read_solver_log(art,out)
 
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "newton_moist_coupled")
     ref, ref_log = run("hrv_wet_reference")
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     s, log = run("hrv_wet_ptx")
@@ -483,7 +483,7 @@ def test_reduced_ptx_hrv_wet_outlet(summer, recovery, balance, solver_workdir, m
 def test_hrv_liquid_equilibrium_four_port_ledger(summer, recovery, balance, fixed,
                                                 solver_workdir, monkeypatch):
     """Liquid drain, both recovery types, both directions of heat transfer."""
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "newton_moist_coupled")
     qex = .04 if summer else .01
     raw = case(qex, moist=True, summer=summer, fixed=fixed)
     n, dt = 8, 60

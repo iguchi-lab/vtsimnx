@@ -90,7 +90,7 @@ def test_tiny_relaxation_does_not_hide_large_defect(isolated_solver, field):
 def test_sub_tolerance_temperature_keeps_full_heat_solution(isolated_solver, monkeypatch):
     from tests_py.physics.helpers import read_series
 
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "0")
+    monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     # Without heat storage or generation the room equilibrates to the
     # common boundary temperature. A damped accepted state violates heat balance.
     out = run_case(source_temp=20.0005, temperature_alpha=0.25, enthalpy=False)
