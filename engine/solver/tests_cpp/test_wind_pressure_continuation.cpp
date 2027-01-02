@@ -407,9 +407,9 @@ void testCoupledOrdinaryIdentityAndJumpRestore() {
                         makeOpening("ROOM->OUT_L", "ROOM", "OUT_L")},
                        constants, logs);
     simulation::TimestepSolveMetrics metrics;
-    auto step = performCoupledStepCalculation(vent, thermal, constants, logs, timings,
+    performCoupledStepCalculation(vent, thermal, constants, logs, timings,
                                               "id", &metrics);
-    expectNear(step.pressureMap.at("ROOM"), 5.0, 1e-3, "ordinary identity");
+    expectNear(vent.getNode("ROOM").current_p, 5.0, 1e-3, "ordinary identity");
     expectTrue(metrics.pressureSolveCalls == 1, "no extra ordinary solves");
     expectTrue(metrics.pressureWindContinuationAttempts == 0, "no continuation");
 

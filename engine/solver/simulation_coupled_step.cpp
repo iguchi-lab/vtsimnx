@@ -70,9 +70,7 @@ CoupledStepData performCoupledStepCalculation(VentilationNetwork& ventNetwork,
                     (pressureResult.method.empty() ? "none" : pressureResult.method) + ")");
         }
         ventNetwork.applySolveResults(pressureResult);
-        step.pressureMap = std::move(pressureResult.pressures);
         step.flowRates = std::move(pressureResult.flows);
-        step.flowBalance = std::move(pressureResult.balances);
     }
 
     // 熱交換は確定流量から更新し、熱・湿気の回路に同じ境界を渡す。

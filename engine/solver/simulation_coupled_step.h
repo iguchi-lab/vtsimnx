@@ -12,9 +12,7 @@ class ThermalNetwork;
 
 // 連成計算（pressure/thermal）1回分の「確定データ」
 struct CoupledStepData {
-    PressureMap pressureMap;
     FlowRateMap flowRates;
-    FlowBalanceMap flowBalance;
     // An opposite load may inform ON/OFF, never finish a timestep.
     bool controlOnly = false;
 };
