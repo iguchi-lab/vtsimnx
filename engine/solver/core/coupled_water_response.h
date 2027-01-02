@@ -47,7 +47,7 @@ bool waterResponse(const RecoveryRows& recovery, const Vec& y, const Evaluation&
     if (cooling) for (std::size_t k=0;k<cooling->units.size();++k) {
         const auto& unit=cooling->units[k];
         if (!unit.variableMass) continue;
-        const auto terms=massTerms(rows.vg, tg[unit.inlet].key,tg[unit.unit].key);
+        const auto terms=coilIntake(rows.vg, tg[unit.inlet].key,tg[unit.unit].key);
         if (std::abs(mass(terms,out)-unit.mass)>massTol) return false;
         rows.addMassColumns(massDerivative,static_cast<int>(k),terms,1.,out);
     }

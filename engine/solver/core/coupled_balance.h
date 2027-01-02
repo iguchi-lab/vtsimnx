@@ -104,17 +104,23 @@ struct ReducedHumidity {
 };
 
 using MassTerms = std::vector<std::pair<std::size_t,double>>;
-MassTerms massTerms(const Graph& vg, const std::string& from, const std::string& to) {
+MassTerms massTerms(const Graph& vg, const std::string& from, const std::string& to, bool netFlow=true) {
     MassTerms terms;
     std::size_t k = 0;
     for (auto e : vg.edges()) {
         const auto& a = vg[vg.source(e)].key;
         const auto& b = vg[vg.target(e)].key;
         if (a == from && b == to) terms.emplace_back(k,1.);
-        else if (a == to && b == from) terms.emplace_back(k,-1.);
+        else if (netFlow && a == to && b == from) terms.emplace_back(k,-1.);
         ++k;
     }
     return terms;
+}
+
+// A direct return and supply share both endpoints. Only the intake
+// contributes to the coil mass, while recovery uses signed net flow.
+MassTerms coilIntake(const Graph& vg, const std::string& from, const std::string& to) {
+    return massTerms(vg,from,to,false);
 }
 
 static double mass(const MassTerms& terms, const Evaluation& ev) {

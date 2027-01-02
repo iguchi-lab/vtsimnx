@@ -198,11 +198,8 @@ struct CoupledSystem {
         const int room=full.colIndices[i].front();
         const auto inlet=airconInlet(i);
         if (!inlet) return;
-        auto intake=massTerms(vg,ac.in_node,ac.key);
-        intake.erase(std::remove_if(intake.begin(),intake.end(),
-            [](const auto& term){ return term.second<0.; }),intake.end());
         capacityRows.push_back({i,room,*inlet,aircon::capacity::coupledCapacityTargetW(*rating),
-            ac.current_requested_pre_temp,heating ? 1. : -1.,cooling,reheat,humidity,std::move(intake)});
+            ac.current_requested_pre_temp,heating ? 1. : -1.,cooling,reheat,humidity,coilIntake(vg,ac.in_node,ac.key)});
     }
 
     void bindCapacityConstraints(ThermalNetwork& net, bool humidity) {
@@ -1320,8 +1317,8 @@ struct TrialCandidate {
 
     bool verifyDirect(const SimulationConstants& constants) {
         // A zero residual alone does not identify an unanchored network.
-        if (result.fullHeatResidual > effectiveThermalBalanceToleranceW(constants) ||
-            !newton::fullRank(ev.jac)) return reject("full_jacobian");
+        if (result.fullHeatResidual > effectiveThermalBalanceToleranceW(constants)) return reject("full_heat");
+        if (!newton::fullRank(ev.jac)) return reject("full_jacobian");
         for (int i : model.outlets) {
             const auto& ac = model.tg[model.vertexAtRow[i]];
             if (!model.water && ac.calc_p && !aircon::capacity::directRoomUnit(ac)) continue;
