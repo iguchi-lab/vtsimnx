@@ -1,67 +1,25 @@
-name: Profile v2.9.0 and network refactor
+name: Compare duct airflow candidates 1032
 on:
   push:
     branches: [validation/1022-coupled-only]
-  workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
-  strict-direct:
+  previous:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        group: [humidity-4, reheat-55, tokyo-4-sensible, tokyo-6-enthalpy, duct-4-enthalpy, tx-1]
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: v2.8.3
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 53297365268
-          name: strict-direct-probe
-          path: binaries/strict
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 53293838273
-          name: strict-direct-probe
-          path: binaries/before
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 50784201444
-          name: pinned-tokyo-weather
-          path: .
-      - name: Independently prohibit every legacy step entry
-        env:
-          PYTHONPATH: .:engine
-          OPENBLAS_NUM_THREADS: '1'
-          OMP_NUM_THREADS: '1'
-          MKL_NUM_THREADS: '1'
-          GROUP: ${{ matrix.group }}
-        run: |
-          set -euo pipefail
-          python -m pip install ".[dev,engine]"
-          chmod +x binaries/strict/vtsimnx_solver binaries/before/vtsimnx_solver
-          echo "8ffd295e46603768d9df0b512125285144e5b282e7eebdd22d7581d0af331440  binaries/before/vtsimnx_solver" | sha256sum -c -
-
-          echo "96e302275810d075f9e0ede8455cf23880b251f4d7ef3772ca1f7d1a1f9c1846  binaries/strict/vtsimnx_solver" | sha256sum -c -
-          mkdir -p reports
-          printf "%s\n" "Production candidate: 21cf6f55f5235d38652debae41d26cb1b0ead9a4; native rejection" > reports/candidate-sha.txt
-          python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --before binaries/before/vtsimnx_solver --group "$GROUP" --reports reports
+      - run: |
+          git rev-parse HEAD
+          bash engine/scripts/install_solver_apt_deps.sh
+          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
+          cmake --build engine/build-solver -j"$(nproc)" --target vtsimnx_solver
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: strict-direct-${{ matrix.group }}
-          path: reports/
-          if-no-files-found: warn
+          name: previous-283
+          path: engine/build/vtsimnx_solver
           retention-days: 3
-
-
