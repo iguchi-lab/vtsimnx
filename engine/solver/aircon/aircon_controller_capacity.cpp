@@ -73,18 +73,26 @@ aircon::capacity::CapacityBracket humidityCapacityBracket(double setpoint, doubl
 
 // Without reheat, a humidistat first selects its own overcooling target.
 // Only after that search settles may capacity move it toward zero lift.
-bool roomCoilControl(const VertexProperties& unit) {
-    return aircon::capacity::roomUnit(unit) &&
-        (unit.control_mode == AirconControlMode::TemperaturePriority ||
+bool temperatureOrHumidityCooling(const VertexProperties& unit) {
+    return unit.control_mode == AirconControlMode::TemperaturePriority ||
          (unit.control_mode == AirconControlMode::HumidityPriority &&
-          unit.current_mode == AirconRequestedMode::Cooling));
+          unit.current_mode == AirconRequestedMode::Cooling);
+}
+
+bool usesRoomEnthalpy(const VertexProperties& unit, const SimulationConstants& constants, double flow) {
+    return constants.temperatureCalc && flow > aircon::tol::kHasFlowM3s &&
+        aircon::capacity::roomUnit(unit) && temperatureOrHumidityCooling(unit);
+}
+
+bool directCoolingOrTemperature(const VertexProperties& unit) {
+    return aircon::capacity::directRoomUnit(unit) && temperatureOrHumidityCooling(unit);
 }
 
 void startNeutralBracket(ThermalNetwork& thermalNetwork, const SimulationConstants& constants,
                          const std::string& airconKey, const VertexProperties& nodeProps,
                          OperationMode mode, double airconTemp,
                          aircon::capacity::CapacityBracketMap& brackets, std::ostream& logs) {
-    if (nodeProps.in_node != nodeProps.set_node || !roomCoilControl(nodeProps) || brackets.count(airconKey))
+    if (!directCoolingOrTemperature(nodeProps) || brackets.count(airconKey))
         return;
     const bool rac = nodeProps.model == "RAC";
     const bool heating = mode == OperationMode::Heating;
@@ -326,8 +334,7 @@ std::vector<AirconController::CapacityCandidate> AirconController::collectCapaci
         if (aircon::humidity_control::idealRoomLoad(nodeProps)) continue;
         auto context = prepareRuntimeContext(airconKey, thermalNetwork, nodeProps, flowRates);
         // Coil duty uses actual return air even when a remote room sets the target.
-        const bool roomCoil = constants.temperatureCalc && roomCoilControl(nodeProps) &&
-            context.airFlowRate > aircon::tol::kHasFlowM3s;
+        const bool roomCoil = usesRoomEnthalpy(nodeProps, constants, context.airFlowRate);
         nodeProps.aircon_step.rac_enthalpy_load =
             (constants.humidityCalc && (roomCoil || usesDuctEnthalpy(nodeProps) ||
                                         aircon::capacity::heatingConstraintEnabled(nodeProps))) ||
