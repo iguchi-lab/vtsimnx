@@ -99,7 +99,7 @@ void testDuctTrialEntry() {
     expectTrue(eligibleDuctTrial(ac, true, true) && !eligibleDuctTrial(ac, true, false),
                "refresh only an active capacity constraint");
     ac.set_node = ac.in_node;
-    expectTrue(eligibleDuctTrial(ac, true, true) && !remoteDuctTemperatureControl(ac),
+    expectTrue(eligibleDuctTrial(ac, true, true) && !aircon::airflow::remoteDuctTemperatureControl(ac),
                "direct and remote returns share the capacity refresh; topology distinguishes them");
 }
 
