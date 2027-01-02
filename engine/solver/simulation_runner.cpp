@@ -174,6 +174,12 @@ struct AutoBandControl {
     bool restart = false;
     bool canSelectEarly = false;
 
+    // A scheduled single target is the zero-width form of the same band.
+    static std::pair<double,double> targets(const VertexProperties& unit) {
+        const double target = unit.current_requested_pre_temp;
+        return unit.auto_setpoints.value_or(std::pair{target,target});
+    }
+
     explicit AutoBandControl(const simulation::Context& ctx) {
         if (!ctx.constants.temperatureCalc) return;
         const auto& keys = ctx.aircon.getAirconKeys();
@@ -181,9 +187,9 @@ struct AutoBandControl {
         bool hasInactive = false;
         for (const auto& key : keys) {
             const auto& unit = ctx.thermal.getNode(key);
-            if (!unit.auto_setpoints || unit.current_mode != Mode::Auto) continue;
+            if (unit.current_mode != Mode::Auto) continue;
             const double t = ctx.thermal.getNode(unit.set_node).current_t;
-            const auto [heat, cool] = *unit.auto_setpoints;
+            const auto [heat, cool] = targets(unit);
             // Warm-start the active boundary, including an exact setpoint.
             const double guessBand = std::min(effectiveAirconTemperatureToleranceK(ctx.constants),
                                               (cool - heat) / 3.);
@@ -203,7 +209,7 @@ struct AutoBandControl {
     void apply(simulation::Context& ctx) const {
         for (const auto& [key, mode] : choices) {
             auto& unit = ctx.thermal.getNode(key);
-            const auto [heat, cool] = *unit.auto_setpoints;
+            const auto [heat, cool] = targets(unit);
             unit.current_mode = mode;
             unit.current_pre_temp = unit.current_requested_pre_temp =
                 mode == Mode::Cooling ? cool : heat;
@@ -254,10 +260,14 @@ struct AutoBandControl {
         for (auto& [key, mode] : choices) {
             const auto& unit = ctx.thermal.getNode(key);
             const double t = ctx.thermal.getNode(unit.set_node).current_t;
-            const auto [heat, cool] = *unit.auto_setpoints;
-            // Keep a capacity-/timing-limited result on its own side. An
-            // inactive or opposite boundary must instead be activated.
-            const Mode next = t < heat ? Mode::Heating :
+            const auto [heat, cool] = targets(unit);
+            // The accepted active row already proves the selected target.
+            // Roundoff at coincident bounds must not reverse its mode.
+            // Free or capacity-limited responses still select violated bounds.
+            const bool activeTarget = unit.on && unit.current_mode==mode && mode!=Mode::Off &&
+                unit.aircon_control_state==AirconControlState::SetpointControlled &&
+                unit.current_pre_temp==(mode==Mode::Cooling ? cool : heat);
+            const Mode next = activeTarget ? mode : t < heat ? Mode::Heating :
                               t > cool ? Mode::Cooling : mode;
             // Activate the complete set or let the ordinary controller
             // resolve it. A partial restart changes the other room loads.
