@@ -11,6 +11,11 @@ from tests_py.test_room_humidity_control import case, connected_two_ac_case
 from vtsimnx.models.room_ac import make_room_ac_spec
 
 
+# Keep the physical contract executable without an old solver. The historical
+# comparison remains a separate, mandatory pytest item with its original tolerances.
+verification_cases = pytest.mark.parametrize("verification", ("physics", "legacy_comparison"))
+
+
 def _h(t, humidity):
     return 1006*t + (2500800 + 1846*t)*humidity
 
@@ -53,9 +58,10 @@ def _run(raw, solver, tmp_path, monkeypatch):
     ("COOLING", 0.05, 2800., 26., 34., 32., 0.003, 5.),
     ("COOLING", 0.15, 2800., 26., 34., 32., 0.003, 5.),
 ])
+@verification_cases
 def test_rac_enthalpy_capacity_independent_of_pressure(
         dt, pressure, mode, flow, rating, target, ambient, initial,
-        x, guard, tmp_path, monkeypatch):
+        x, guard, tmp_path, monkeypatch, verification):
     # Deliberately isolate the beta coupling load definition from the
     # direct cooling/heating active constraint. Use the dry heat network and
     # dry cooling coil; the equipment enthalpy still includes vapour cp.
@@ -72,6 +78,8 @@ def test_rac_enthalpy_capacity_independent_of_pressure(
         if solver == "auto_hvac" or (solver is None and pressure):
             stats = out["metrics"]["auto_hvac"]
             assert stats["steps"] == len(modes)
+            assert stats["final_coupled"] == len(modes)
+            assert stats["final_sequential"] == 0
             assert stats["sequential"] + stats["newton_selected"] == len(modes)
             assert stats["newton_attempted"] == stats["newton_accepted"] + stats["fallback"]
             if not pressure:
@@ -79,13 +87,16 @@ def test_rac_enthalpy_capacity_independent_of_pressure(
             elif partial:
                 assert stats["by_state"]["single"]["accepted"] > 0, stats
         return _check_room(out, art, modes, mode, x, flow, rating, target, ambient,
-                           initial, guard, dt, conductance, partial, solver != "0")
+                           initial, guard, dt, conductance, partial, solver != "0", solver == "auto_hvac")
 
-    # Both paths use the same equipment enthalpy definition. Mode 0 does not.
+    if verification == "physics":
+        with monkeypatch.context() as env:
+            env.delenv("VTSIMNX_BETA_HVAC_CONSTRAINTS")
+            solve(None)
+        solve("auto_hvac")
+        return
+
     legacy = solve("0")
-    with monkeypatch.context() as env:
-        env.delenv("VTSIMNX_BETA_HVAC_CONSTRAINTS")
-        solve(None)  # Independent equipment and room checks, including rating and guard.
     reference = solve("sequential_hvac")
     actual = solve("auto_hvac")
     # With a dry coil the only missing term is vapour sensible heat.
@@ -107,7 +118,7 @@ def test_rac_enthalpy_capacity_independent_of_pressure(
 
 
 def _check_room(out, art, modes, mode, x, flow, rating, target, ambient,
-                initial, guard, dt, conductance, partial, enthalpy):
+                initial, guard, dt, conductance, partial, enthalpy, coupled):
     def series(field, key="AC"):
         return np.asarray(read_series(art, out, field, key))
 
@@ -142,6 +153,8 @@ def _check_room(out, art, modes, mode, x, flow, rating, target, ambient,
     q_request = sign*(storage*(target-prev)+loss*(target-ambient))*ratio
     q_expected = np.maximum(0., np.minimum(rating, np.minimum(q_guard, q_request)))
     q_expected[~active] = 0.
+    if coupled:
+        np.testing.assert_allclose(q, q_expected, atol=.03, rtol=0)
     assert np.all(q <= q_expected + 0.03)
     # The existing capacity search full acceptance width is 1 W + 0.1% Qmax;
     # do not demand a new, tighter root solver as part of this correction.
@@ -173,7 +186,8 @@ def _check_room(out, art, modes, mode, x, flow, rating, target, ambient,
 @pytest.mark.parametrize("pressure", [False, True])
 @pytest.mark.parametrize("method", ["rh95", "coil_aoaf"])
 @pytest.mark.parametrize("ua", [125., 450.])
-def test_wet_rac_enthalpy(dt, pressure, method, ua, tmp_path, monkeypatch):
+@verification_cases
+def test_wet_rac_enthalpy(dt, pressure, method, ua, tmp_path, monkeypatch, verification):
     """Independent equipment, dry room and water ledgers across humidity changes."""
     monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "0")
     outside = np.array([.018, .018, .010, .008, .018, .018])
@@ -213,9 +227,15 @@ def test_wet_rac_enthalpy(dt, pressure, method, ua, tmp_path, monkeypatch):
             assert np.all(q[active] >= 2800. - 3.83)
         return t, ts, x, xs, q, power
 
-    with monkeypatch.context() as env:
-        env.delenv("VTSIMNX_BETA_HVAC_CONSTRAINTS")
-        solve(None)
+    if verification == "physics":
+        with monkeypatch.context() as env:
+            env.delenv("VTSIMNX_BETA_HVAC_CONSTRAINTS")
+            solve(None)
+        actual = solve("auto_hvac")
+        if ua == 450.:
+            np.testing.assert_allclose(actual[4][active], 2800., atol=.03, rtol=0)
+        return
+
     reference = solve("sequential_hvac")
     actual = solve("auto_hvac")
     for a, b, tol in zip(actual, reference, (1e-4, 1e-4, 1e-7, 1e-7, .03, .01)):
@@ -229,7 +249,8 @@ def test_wet_rac_enthalpy(dt, pressure, method, ua, tmp_path, monkeypatch):
     ("COOLING", 26., 34., .003, 2800.),
     ("COOLING", 26., 34., .016, 2800.),
 ])
-def test_two_rac_room_balances(dt, pressure, mode, target, ambient, x, cap, tmp_path, monkeypatch):
+@verification_cases
+def test_two_rac_room_balances(dt, pressure, mode, target, ambient, x, cap, tmp_path, monkeypatch, verification):
     """Two rooms, staggered stops and a 0.03 m3/s exchange in both directions."""
     monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "0")
     raw = connected_two_ac_case("temperature_priority")
@@ -284,9 +305,18 @@ def test_two_rac_room_balances(dt, pressure, mode, target, ambient, x, cap, tmp_
         np.testing.assert_allclose(water, 0., atol=1e-8, rtol=0)
         return t, ts, xr, xs, q, power
 
-    with monkeypatch.context() as env:
-        env.delenv("VTSIMNX_BETA_HVAC_CONSTRAINTS")
-        solve(None)
+    if verification == "physics":
+        with monkeypatch.context() as env:
+            env.delenv("VTSIMNX_BETA_HVAC_CONSTRAINTS")
+            solve(None)
+        actual = solve("auto_hvac")
+        reversed_units = solve("auto_hvac", reverse=True)
+        for forward, backward in zip(actual, reversed_units):
+            np.testing.assert_array_equal(forward, backward)
+        on = np.asarray(schedules[0]) == mode
+        np.testing.assert_allclose(actual[4][0, on], cap, atol=.03, rtol=0)
+        return
+
     reference = solve("sequential_hvac")
     for reverse in (False, True):
         actual = solve("auto_hvac", reverse)
