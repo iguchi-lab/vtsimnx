@@ -72,7 +72,6 @@ void AirconController::applyHumidistatOnOffOverride(
         if (!nodeProps.on && result.on) hold.flippedThisTimestep = true;
         if (nodeProps.on && hold.flippedThisTimestep) result.on = true;
     }
-    result.stateChanged = result.on != nodeProps.on;
     // A duct started by temperature demand can also satisfy that demand by
     // circulating colder return air. Resolve the same fan/coil trial before
     // deciding to stop; the overcooling floor and physical acceptance remain.
@@ -104,30 +103,6 @@ void AirconController::applyHumidistatOnOffOverride(
     }
 }
 
-void AirconController::finalizeOrdinaryMinProcess(
-    VertexProperties& nodeProps,
-    const aircon::onoff::OnOffPolicy& policy,
-    const aircon::onoff::MinProcessPlan& plan,
-    bool useRequiredHeat,
-    bool decidedOn) const {
-    if (!decidedOn) {
-        nodeProps.aircon_step.aircon_min_process_hold = false;
-        return;
-    }
-    if (useRequiredHeat) {
-        nodeProps.aircon_step.aircon_min_process_hold = plan.hold;
-    }
-    // DUCT の風量は生の設定維持負荷を参照する。最低能力は風量則側で下限として適用。
-    // ideal_room_load は理想 Qreq を報告するため上書きしない。
-    if (aircon::onoff::shouldOverwriteRequiredHeat(
-            policy, plan, false,
-            aircon::airflow::isDuctCentralModel(nodeProps), true) &&
-        std::isfinite(nodeProps.required_heat_w)) {
-        nodeProps.required_heat_w =
-            aircon::onoff::signedMinProcessHeatW(plan.modeKey, plan.heatW);
-    }
-}
-
 void AirconController::applyOnOffControlResult(
     ThermalNetwork& thermalNetwork,
     const std::string& airconKey,
@@ -138,7 +113,7 @@ void AirconController::applyOnOffControlResult(
     bool* supplyHumidityChanged,
     std::vector<AirconStateProposal>* outProposals) {
     AirconRecomputeReason unitReasons = AirconRecomputeReason::None;
-    if (result.stateChanged) {
+    if (result.stateChanged()) {
         allControlled = false;
         nodeProps.on = result.on;
         unitReasons |= AirconRecomputeReason::OnOffChanged;

@@ -17,18 +17,6 @@ constexpr std::uint32_t kBootstrapDurationSteps = std::numeric_limits<std::uint3
 
 } // namespace
 
-OnOffTimingLimits OnOffTimingLimits::fromSimulation(std::uint32_t minOn,
-                                                    std::uint32_t minOff,
-                                                    std::uint32_t controlInterval,
-                                                    long timestepIndex) {
-    OnOffTimingLimits limits;
-    limits.minOnTimesteps = minOn;
-    limits.minOffTimesteps = minOff;
-    limits.controlIntervalTimesteps = controlInterval;
-    limits.simulationTimestepIndex = timestepIndex;
-    return limits;
-}
-
 void beginTimestepDuration(OnOffDurationState& state) {
     if (!state.primed) {
         state.stepsInCurrentState = kBootstrapDurationSteps;
@@ -44,16 +32,6 @@ void endTimestepDuration(OnOffDurationState& state, bool beganOn, bool endedOn) 
         // Only accepted intervals count. The next step has not elapsed yet.
         ++state.stepsInCurrentState;
     }
-}
-
-std::uint32_t resolveMinOnTimesteps(std::optional<std::uint32_t> perNode,
-                                    std::uint32_t simulationDefault) {
-    return perNode.value_or(simulationDefault);
-}
-
-std::uint32_t resolveMinOffTimesteps(std::optional<std::uint32_t> perNode,
-                                     std::uint32_t simulationDefault) {
-    return perNode.value_or(simulationDefault);
 }
 
 bool shouldThrottleOnOffControl(const OnOffTimingLimits& limits) {
@@ -82,8 +60,6 @@ OnOffPolicy OnOffPolicy::make(bool idealRoomLoad,
     policy.restartBandFloorK = std::max(0.0, configuredRestartFloorK);
     // 信頼帯は再起動床と独立。入力で床を狭めても max(ε, 1 K) を維持する。
     policy.trustBandK = restartBandK(temperatureTolK, kQreqTrustBandK);
-    policy.trustUsesProcessFlow = !idealRoomLoad;
-    policy.allowMinProcess = !idealRoomLoad;
     return policy;
 }
 
@@ -191,7 +167,7 @@ MinProcessPlan planMinProcess(const OnOffPolicy& policy,
                               double deadbandW) {
     MinProcessPlan plan;
     plan.modeKey = minCapacityModeKey(currentMode, requiredHeatW);
-    if (!policy.allowMinProcess) return plan;
+    if (policy.idealRoomLoad) return plan;
     plan.heatW = capacity::catalogueWatts(minProcessKW);
     plan.hold = inMinProcessHoldBand(plan.modeKey, requiredHeatW, plan.heatW, deadbandW,
                                      previouslyHeld);
@@ -206,15 +182,6 @@ MinProcessPlan planMinProcessForCoolingDemand(double coolingDemandW,
     // rule uses a negative signed load for cooling.
     return planMinProcess(OnOffPolicy{}, AirconRequestedMode::Cooling, -coolingDemandW,
                           minProcessKW, previouslyHeld, deadbandW);
-}
-
-bool shouldOverwriteRequiredHeat(const OnOffPolicy& policy,
-                                 const MinProcessPlan& plan,
-                                 bool humidityControlEnabled,
-                                 bool isDuctCentral,
-                                 bool decidedOn) {
-    return policy.allowMinProcess && !humidityControlEnabled && !isDuctCentral && plan.hold &&
-           decidedOn;
 }
 
 namespace {

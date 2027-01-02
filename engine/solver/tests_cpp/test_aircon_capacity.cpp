@@ -574,7 +574,7 @@ int main() {
                             aircon::tol::kSupplyX, &proposals, true);
                     };
                     expectTrue(!check() && !refresh && !proposals.empty() &&
-                               proposals.back().hasMaxCapacity && unit.current_pre_temp == 22. &&
+                               proposals.back().maxCapacityW.has_value() && unit.current_pre_temp == 22. &&
                                settled.str().find("最大処理熱量=") == std::string::npos,
                                "settled duct row bypasses room search and retains diagnostics");
                     unit.current_t += 0.1;

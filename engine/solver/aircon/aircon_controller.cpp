@@ -349,7 +349,6 @@ void guardDirectCoolingDirection(const VertexProperties& unit, double roomT,
         aircon::capacity::directRoomTemperatureControl(unit) &&
         unit.current_t > roomT + aircon::tol::kTempBandK) {
         result.on = false;
-        result.stateChanged = true;
         result.logMessage += " (reverse sensible duty: trial OFF)";
     }
 }
@@ -386,8 +385,8 @@ aircon::onoff::HeldOnOff holdTemperatureControl(const ThermalNetwork& thermal,
 void guardDuration(const VertexProperties& unit, const aircon::onoff::OnOffTimingLimits& timing,
                    aircon::AirconAttemptWarmState& warm, AirconControlResult& result) {
     if (unit.current_mode == AirconRequestedMode::Off) return;
-    const auto minOn = aircon::onoff::resolveMinOnTimesteps(unit.min_on_timesteps, timing.minOnTimesteps);
-    const auto minOff = aircon::onoff::resolveMinOffTimesteps(unit.min_off_timesteps, timing.minOffTimesteps);
+    const auto minOn = unit.min_on_timesteps.value_or(timing.minOnTimesteps);
+    const auto minOff = unit.min_off_timesteps.value_or(timing.minOffTimesteps);
     if (!minOn && !minOff) return;
     const auto previous = warm.onOffDurationBeganOn.find(unit.key);
     const bool acceptedOn = previous == warm.onOffDurationBeganOn.end() ? unit.on : previous->second;
@@ -395,7 +394,6 @@ void guardDuration(const VertexProperties& unit, const aircon::onoff::OnOffTimin
         result.on, acceptedOn, warm.onOffDuration[unit.key], minOn, minOff);
     if (!guard.held) return;
     result.on = guard.shouldBeOn;
-    result.stateChanged = result.on != unit.on;
     result.logMessage += " (min_onoff_duration)";
 }
 
@@ -423,13 +421,23 @@ void compareFanOnlyTrial(VertexProperties& unit, bool restart, double error, std
 struct RequiredHeatPlan {
     bool useRequiredHeat;
     aircon::onoff::MinProcessPlan minimum;
+
+    void apply(VertexProperties& unit, bool on) const {
+        auto& hold = unit.aircon_step.aircon_min_process_hold;
+        if (!on) hold = false;
+        else if (useRequiredHeat) hold = minimum.hold;
+        // Duct airflow uses the raw load. Ideal loads never enter minimum hold.
+        if (on && minimum.hold && !aircon::airflow::isDuctCentralModel(unit) &&
+            std::isfinite(unit.required_heat_w))
+            unit.required_heat_w = aircon::onoff::signedMinProcessHeatW(minimum.modeKey, minimum.heatW);
+    }
 };
 
 RequiredHeatPlan requiredHeatPlan(ThermalNetwork& thermalNetwork, const VertexProperties& nodeProps,
                                   double currentTemp, const aircon::onoff::OnOffPolicy& policy,
                                   const FlowRateMap* flowRates) {
     std::optional<double> processFlow;
-    if (policy.trustUsesProcessFlow && flowRates && !nodeProps.in_node.empty()) {
+    if (!policy.idealRoomLoad && flowRates && !nodeProps.in_node.empty()) {
         processFlow = aircon::network_utils::processFlow(
             thermalNetwork, nodeProps.in_node, nodeProps.key, flowRates).volume;
     }
@@ -467,7 +475,6 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
         Vertex vertex;
         const std::string& key;
         AirconControlResult result;
-        aircon::onoff::OnOffPolicy policy;
         RequiredHeatPlan load;
         bool humidistat, overcool, minimum;
     };
@@ -481,7 +488,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
             unit.aircon_step.humidity_overcool_hold = d.overcool;
             unit.aircon_step.aircon_min_process_hold = d.minimum;
         } else {
-            finalizeOrdinaryMinProcess(unit, d.policy, d.load.minimum, d.load.useRequiredHeat, d.result.on);
+            d.load.apply(unit, d.result.on);
         }
         writeDomainLog(logFile, "空調", d.result.logMessage);
         applyOnOffControlResult(thermalNetwork, d.key, unit, d.result, humidityAbsTol,
@@ -510,7 +517,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
 
         const auto load = requiredHeatPlan(thermalNetwork, nodeProps, currentTemp, policy, flowRates);
 
-        AirconControlResult result{false, nodeProps.on, ""};
+        AirconControlResult result{nodeProps.on, nodeProps.on, ""};
         const bool humidityEnabled = aircon::humidity_control::enabled(nodeProps);
         bool overcool = nodeProps.aircon_step.humidity_overcool_hold;
         bool minimum = nodeProps.aircon_step.aircon_min_process_hold;
@@ -536,14 +543,13 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
             const auto held = holdTemperatureControl(thermalNetwork,nodeProps,flowRates,result,
                 timestep_.onOffHold[airconKey],provisionalSwitch);
             result.on = held.shouldBeOn;
-            result.stateChanged = result.on != wasOn;
             if (held.held) {
                 result.logMessage += " (onoff_hold)";
                 if (allowFanOnly && !held.shouldBeOn)
                     compareFanOnlyTrial(nodeProps, restart, currentTemp - targetTemp, result.logMessage);
             }
         }
-        Decision decision{vertex, airconKey, std::move(result), policy, load,
+        Decision decision{vertex, airconKey, std::move(result), load,
                           humidityEnabled, overcool, minimum};
         if (batch) pending.push_back(std::move(decision));
         else apply(decision);
@@ -558,7 +564,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
         timestep_.fanSpeedFixedPoint.clear();
         for (const auto& d : pending) {
             auto& unit = thermalNetwork.getGraph()[d.vertex];
-            if (d.humidistat && d.result.stateChanged) timestep_.humidityFanTrialDone.erase(d.key);
+            if (d.humidistat && d.result.stateChanged()) timestep_.humidityFanTrialDone.erase(d.key);
             if (unit.aircon_step.humidity_overcool_hold) {
                 unit.aircon_step.humidity_search = {};
                 timestep_.humiditySearchRebase.erase(d.key);
@@ -765,8 +771,7 @@ void AirconController::applyPreset(ThermalNetwork& thermalNetwork,
             const auto it = warm_.lastAppliedMode.find(airconKey);
             // 初回・OFF→運転・暖房↔冷房切替は ON で開始。モード継続時は前ステップの ON/OFF を維持。
             if (it == warm_.lastAppliedMode.end() || it->second != mode) {
-                const auto minimum = aircon::onoff::resolveMinOffTimesteps(
-                    nodeProps.min_off_timesteps, minOffTimesteps);
+                const auto minimum = nodeProps.min_off_timesteps.value_or(minOffTimesteps);
                 const auto duration = warm_.onOffDuration.find(airconKey);
                 const bool lockedOff = !nodeProps.on && duration != warm_.onOffDuration.end() &&
                     duration->second.stepsInCurrentState < minimum;

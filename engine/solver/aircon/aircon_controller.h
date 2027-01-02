@@ -35,9 +35,10 @@ namespace aircon::latent { struct LatentProcessResult; }
  * @brief エアコン制御の結果を表す構造体
  */
 struct AirconControlResult {
-    bool stateChanged;
+    bool wasOn;
     bool on;
     std::string logMessage;
+    bool stateChanged() const { return on != wasOn; }
 };
 
 /**
@@ -161,13 +162,6 @@ private:
                                       const FlowRateMap* flowRates,
                                       bool& overcool, bool& minimum);
 
-    // 通常機種: min_process フラグ更新と（非 DUCT の）required_heat_w 上書き。
-    void finalizeOrdinaryMinProcess(VertexProperties& nodeProps,
-                                    const aircon::onoff::OnOffPolicy& policy,
-                                    const aircon::onoff::MinProcessPlan& plan,
-                                    bool useRequiredHeat,
-                                    bool decidedOn) const;
-
     /** 1台分の電力[W]とCOPを推定する。logDetail が true のときのみ WARN と詳細1行を出力。失敗時は例外。 */
     std::pair<double, double> estimatePowerAndCOPForAircon(const std::string& airconKey,
                                                            ThermalNetwork& thermalNetwork,
@@ -280,13 +274,10 @@ public:
                                       double requiredHeatW = 0.0,
                                       double loadDeadbandW = 1.0,
                                       double restartBandFloorK = aircon::onoff::kRestartBandK) const {
-        AirconControlResult result{false, nodeProps.on, ""};
+        AirconControlResult result{nodeProps.on, nodeProps.on, ""};
         const std::string targetName = nodeProps.set_node.empty() ? nodeProps.key : nodeProps.set_node;
         if (nodeProps.current_mode == AirconRequestedMode::Off) {
-            if (nodeProps.on) {
-                result.stateChanged = true;
-                result.on = false;
-            }
+            result.on = false;
             std::ostringstream oss;
             oss << "　" << targetName << " エアコン: モードOFFのため制御対象外"
                 << " (現在 " << currentTemp << "°C, 目標 " << targetTemp << "°C)";
@@ -298,7 +289,6 @@ public:
             nodeProps.current_mode, nodeProps.on, currentTemp, targetTemp, tolerance,
             useRequiredHeat, requiredHeatW, loadDeadbandW, restartBandFloorK);
         result.on = decision.shouldBeOn;
-        result.stateChanged = decision.shouldBeOn != nodeProps.on;
         result.logMessage = aircon::onoff::formatLog(
             targetName, nodeProps.on, decision.shouldBeOn, targetTemp, decision.detail);
         return result;

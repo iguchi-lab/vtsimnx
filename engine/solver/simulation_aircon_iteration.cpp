@@ -112,9 +112,9 @@ AirconRecomputeReason runAirconIteration(AirconIterationContext& ctx,
     const bool provisional = tryProvisionalSwitch(ctx);
     // 1) ON/OFF（符号付き必要負荷）。OFF 変更があれば能力・風量より先に再計算へ戻る。
     const bool allAirconControlled = timed(0, "aircon_control", [&] {
-        const auto onOffTiming = aircon::onoff::OnOffTimingLimits::fromSimulation(
+        const aircon::onoff::OnOffTimingLimits onOffTiming{
             ctx.run.constants.airconMinOnTimesteps, ctx.run.constants.airconMinOffTimesteps,
-            ctx.run.constants.airconControlIntervalTimesteps, ctx.run.simulationTimestepIndex);
+            ctx.run.constants.airconControlIntervalTimesteps, ctx.run.simulationTimestepIndex};
         return ctx.run.aircon.controlAllAircons(
             ctx.run.thermal, effectiveAirconTemperatureToleranceK(ctx.run.constants), ctx.run.logs,
             &supplyHumidityChanged, humidityAbsTol, &proposals, &flowRates,
