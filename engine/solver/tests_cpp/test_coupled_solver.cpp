@@ -1016,6 +1016,8 @@ void moistDuctFan(SimulationConstants c, bool direct=false,
         wall.conductance=100.;
         VentilationNetwork vent;ThermalNetwork thermal;HumidityNetwork humidity;
         std::ostringstream logs;
+        logs<<"duct fixture direct="<<direct<<" control="<<control<<" latent="<<latent
+            <<" asymmetric="<<asymmetric<<" density="<<density<<" heating="<<heating<<" x="<<x<<"\n";
         vent.buildFromData(nodes,flows,c,logs);
         thermal.buildFromData(nodes,{wall},flows,c,logs);
         // The builder may leave equipment input state to updateForTimestep.

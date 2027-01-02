@@ -99,7 +99,8 @@ void testDuctTrialEntry() {
     expectTrue(eligibleDuctTrial(ac, true, true) && !eligibleDuctTrial(ac, true, false),
                "refresh only an active capacity constraint");
     ac.set_node = ac.in_node;
-    expectTrue(!eligibleDuctTrial(ac, true, true), "direct return is not a remote duct");
+    expectTrue(eligibleDuctTrial(ac, true, true) && !remoteDuctTemperatureControl(ac),
+               "direct and remote returns share the capacity refresh; topology distinguishes them");
 }
 
 void testDuctSwitches() {

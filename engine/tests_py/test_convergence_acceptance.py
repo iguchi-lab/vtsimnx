@@ -240,6 +240,8 @@ def test_phase_change_heat_is_balanced_before_acceptance(alpha):
     final_x_difference = 0.008 / (1 + 3600 * 0.002 * (1 / 50 + 1 / 120))
     latent_w = 2_500_000 * 0.002 * final_x_difference
     assert 10 * (mat_t - 20) == pytest.approx(latent_w, abs=0.04)
+    # Sensible energy does not include donor-vapour enthalpy in the room.
+    assert read_series(art, out, "thermal_temperature", "room")[0] == pytest.approx(20., abs=1e-3)
 
 
 @pytest.mark.parametrize("alpha", [1., .5])

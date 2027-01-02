@@ -107,7 +107,6 @@ const char* selectedMode(const VentilationNetwork&, const ThermalNetwork& therma
     // The reduced water solution is exact; the shared outer humidity
     // update applies the user-specified relaxation and checks the final
     // physical state. Relaxation does not change the equation set.
-    if (moist && constants.latentCouplingMode != 0) return nullptr;
     const auto& units = thermal.nodeGroups().aircons;
     // A prescribed P or T removes its balance rows, not the water system.
     // prepareMoist validates the equipment before assembly.

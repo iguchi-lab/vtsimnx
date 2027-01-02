@@ -302,12 +302,12 @@ struct CoupledSystem {
         const auto* history=net.moistEnthalpyHumidityXn();
         const size_t count=tg.vertexCount();
         if (!history || history->size()!=count) return false;
-        // Condensation rates and their energy terms are fixed within each
-        // outer phase trial; buildTerms includes the same scheduled drain
-        // used by the sequential solve. The ordinary outer phase checks
-        // still update the rates and reject a saturated candidate.
+        // The reduced enthalpy equations replace the previously applied
+        // material phase source by the current donor enthalpy. The sensible
+        // energy equation instead retains its material-only latent source,
+        // which the common outer residual updates and verifies.
         water=std::make_unique<ReducedHumidity>(net,constants,existing);
-        if (constants.latentCouplingActive()) {
+        if (constants.latentCouplingActive() && constants.moistEnthalpyEnabled) {
             if (!applied || applied->size()!=count) return false;
             water->appliedPhaseHeat=applied;
         }
