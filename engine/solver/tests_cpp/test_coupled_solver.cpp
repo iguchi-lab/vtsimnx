@@ -1101,19 +1101,57 @@ void moistDuctFan(SimulationConstants c) {
             if (heating) coupled_solver::test::checkReducedJacobian(vent,thermal,dry,true,true);
             ventilation::flow_curve::applySimulationTuning(c);
             // A previously binding constraint must be able to release when
-            // capacity is sufficient again. A fixed fan cannot own this row.
+            // capacity is sufficient again, with joint or prescribed fan.
             ac.aircon_control_state = AirconControlState::CapacityLimited;
             ac.current_pre_temp = set + (heating ? -1. : 1.);
             check(!eligibleMoistState(thermal,FanCommand::Joint) &&
                   eligibleMoistState(thermal,FanCommand::RefreshLimit) &&
                   eligibleMoistState(thermal,FanCommand::Prescribed),
-                  "joint fan must refresh its limit; prescribed fan solves the effective target");
+                  "joint fan must refresh its limit; prescribed fan retains the capacity equation");
             bool refresh = true;
             reason = nullptr;
             const bool released = tryPrediction(vent,thermal,c,logs,ptx,&reason,true,&refresh,&humidity);
             check(released && !refresh && ac.aircon_control_state == AirconControlState::SetpointControlled &&
                   ac.current_pre_temp == set && std::abs(room.current_t-set)<1e-8,
                   std::string("release wet duct limit: ")+(reason?reason:"wrong state"));
+            // Choose a rating below the verified demand so the same fixed
+            // fan must leave room demand unmet while conserving energy.
+            const double rating=.6*total;
+            ac.ac_spec["Q"][modeKey(mode)]["rtd"]=rating/1000.;
+            ac.ac_spec["Q"][modeKey(mode)]["max"]=rating/1000.;
+            ac.initializeAirconSpec();
+            ac.aircon_control_state=AirconControlState::CapacityLimited;
+            ac.current_pre_temp=set+(heating ? -1. : 1.);
+            const auto fanCommand=[&] {
+                for (auto e:vent.getGraph().edges()) {
+                    const auto& edge=vent.getGraph()[e];
+                    if (edge.type=="fan") return edge.q_max/edge.q_max_rated;
+                }
+                return 0.;
+            };
+            const double prescribedSpeed=fanCommand();
+            bool controlOnly=false;
+            const bool bounded=tryPrediction(vent,thermal,c,logs,ptx,&reason,false,&refresh,&humidity,nullptr,&controlOnly);
+            check(bounded && !controlOnly && refresh &&
+                  ac.aircon_control_state==AirconControlState::CapacityLimited &&
+                  (heating ? set-room.current_t : room.current_t-set)>1e-6,
+                  std::string("prescribed fan capacity equation: ")+(reason?reason:"wrong state"));
+            const auto finalX=[&](Vertex v) {
+                for (const auto& [row,value] : humidity.humiditySolverContext().coupledTrialX)
+                    if (row==v) return value;
+                return thermal.getGraph()[v].current_x;
+            };
+            double fixedMass=0.;
+            for (auto e:vent.getGraph().edges()) {
+                const auto& edge=vent.getGraph()[e];
+                if (edge.type=="fan")
+                    fixedMass=edge.flow_rate*edge.advection_density_ratio*archenv::DENSITY_DRY_AIR;
+            }
+            const double fixedDuty=(heating?1.:-1.)*fixedMass*(
+                archenv::total_enthalpy_from_x(ac.current_t,finalX(coilv))-
+                archenv::total_enthalpy_from_x(thermal.getNode("RET").current_t,finalX(inv)));
+            check(std::abs(fanCommand()-prescribedSpeed)<1e-8 && fixedDuty<=rating && fixedDuty>=rating-.05,
+                  "prescribed fan preserves command and closes the rated duty");
         }
         std::cout<<"moist_duct_fan latent="<<latent<<" moist_density="<<density<<" heating="<<heating<<" x="<<x
                  <<" sensible_W="<<sensible<<" total_W="<<total<<" speed="<<speed

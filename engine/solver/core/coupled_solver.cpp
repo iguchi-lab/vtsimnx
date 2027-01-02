@@ -178,9 +178,13 @@ struct CoupledSystem {
         const auto rating=aircon::capacity::resolveMaxHeatCapacity(ac,mode);
         const bool reheat=cooling && aircon::humidity_control::simultaneous(ac) &&
             aircon::airflow::isDuctCentralModel(ac);
-        const bool fixedTemperatureFlow = !ac.calc_p &&
-            ac.control_mode==AirconControlMode::TemperaturePriority;
-        if ((!fixedTemperatureFlow && !reheat) ||
+        // A prescribed fan may still have an active capacity row. Let the
+        // outer airflow controller select it; never approximate its duty
+        // by an effective temperature guessed from a loose bracket.
+        const bool fixedTemperatureCommand = ac.control_mode==AirconControlMode::TemperaturePriority &&
+            (!ac.calc_p || (aircon::airflow::remoteDuctTemperatureControl(ac) &&
+                           ac.aircon_control_state==AirconControlState::CapacityLimited));
+        if ((!fixedTemperatureCommand && !reheat) ||
             !rating || !(*rating>.01) || !std::isfinite(ac.current_requested_pre_temp) ||
             (ac.aircon_control_state!=AirconControlState::CapacityLimited &&
              ac.current_pre_temp!=ac.current_requested_pre_temp)) return;
@@ -779,6 +783,13 @@ struct CoupledSystem {
         addTransportHumidity(out,q,duct->branch,heat,factor,dx);
     }
 
+    auto capacityDuty(const CapacityRow& cap, const Vec& y, const Evaluation& ev) const {
+        const double xi=ev.humidityAt(tg,cap.inlet);
+        const double xo=water ? ev.humidityAt(tg,vertexAtRow[cap.outlet]) : xi;
+        return thermal_moist_air::linearizeTransport(temperatureAt(cap.inlet,y,np),xi,
+            y[np+cap.outlet],xo,mass(cap.intake,ev),cap.moistDuty);
+    }
+
     // Min formulation: unmet room temperature >= 0, all available
     // capacity margins >= 0, and at least one vanishes. Scale K to W
     // for the common residual test; reserve a feasible-side floor.
@@ -786,11 +797,8 @@ struct CoupledSystem {
         const int i=cap.outlet, j=temperatureColumn(cap.inlet,np), r=np+i;
         const auto& ac=tg[vertexAtRow[i]];
         const auto* loads=cap.cooling ? &ev.reducedCoolingLoads[*cap.cooling] : nullptr;
-        const double m=mass(cap.intake,ev);
         const double ti=temperatureAt(cap.inlet,y,np), to=y[np+i];
-        const double xi=ev.humidityAt(tg,cap.inlet);
-        const double xo=water ? ev.humidityAt(tg,vertexAtRow[i]) : xi;
-        const auto h=thermal_moist_air::linearizeTransport(ti,xi,to,xo,m,cap.moistDuty);
+        const auto h=capacityDuty(cap,y,ev);
         constexpr double scale=100.;
         constexpr double reserve=2.*heatTol/scale;
         const double outletBound=cap.reheat ? ac.min_coil_temperature : (cap.sign>0. ? 60. : 5.);
@@ -1349,6 +1357,14 @@ struct TrialCandidate {
             const bool limited=cap.sign*(cap.target-room)>aircon::tol::kSetpointK;
             ac.current_pre_temp=limited ? room : cap.target;
             ac.aircon_control_state=limited ? AirconControlState::CapacityLimited : AirconControlState::SetpointControlled;
+            // The scalar outer duct command is owned only for one active
+            // coil, and only when rated duty (not an outlet floor) binds.
+            if (limited && model.outlets.size()==1 && ac.calc_p &&
+                aircon::airflow::remoteDuctTemperatureControl(ac) &&
+                std::abs(cap.rating-cap.sign*model.capacityDuty(cap,y,ev).residualW)<=heatTol) {
+                result.ductHeatingLimited=cap.sign>0.;
+                result.ductCoolingLimited=cap.sign<0.;
+            }
         }
     }
 
@@ -1385,7 +1401,7 @@ struct TrialCandidate {
             ac.aircon_control_state = AirconControlState::CapacityLimited;
             result.ductHeatingLimited = model.duct->sign > 0.;
             result.ductCoolingLimited = model.duct->sign < 0.;
-        } else if (refresh) {
+        } else if (model.duct && refresh) {
             auto& ac = tg[model.vertexAtRow[model.outlets.front()]];
             ac.current_pre_temp = ac.current_requested_pre_temp;
             ac.aircon_control_state = AirconControlState::SetpointControlled;
@@ -1456,7 +1472,7 @@ struct TrialCandidate {
             aircon::latent::applySupplyHumidityToAirconNode(
                 thermal,ac.key,ev.reducedCoolingLoads[k],supplyTol,1.);
         }
-        if (result.ductCoolingLimited && !model.water && !constants.moistureCouplingEnabled) {
+        if (model.duct && result.ductCoolingLimited && !model.water && !constants.moistureCouplingEnabled) {
             // Feed the solved boundary into the upcoming moisture
             // solve. The controller checks it again at the new return x.
             const auto& ac = model.tg[model.vertexAtRow[model.outlets.front()]];

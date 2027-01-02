@@ -535,22 +535,25 @@ coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx) {
     return mode;
 }
 
-bool hasActiveDuctFan(const ThermalNetwork& thermal) {
+const VertexProperties* activeDuctFan(const ThermalNetwork& thermal) {
     const auto& graph = thermal.getGraph();
     for (auto v : thermal.nodeGroups().aircons)
         if (graph[v].on && graph[v].calc_p && aircon::airflow::isDuctCentralModel(graph[v]))
-            return true;
-    return false;
+            return &graph[v];
+    return nullptr;
 }
 
 void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                            coupled_solver::TrialMode mode) {
     // The outer search owns prescribed fan commands.
     const bool speedOwned = ctx.holdFanSpeed || (ctx.fanSearch && ctx.fanSearch->ownsSpeed());
+    const auto* duct = activeDuctFan(ctx.thermal);
     state.solveDuct = mode.coupled() && !speedOwned && aircon::DuctOptions{}.useNewton &&
-        (!mode.moist() || ctx.constants.moistEnthalpyEnabled) && hasActiveDuctFan(ctx.thermal) &&
+        (!mode.moist() || ctx.constants.moistEnthalpyEnabled) && duct &&
         !coupled_solver::fixedHumidityDuct(ctx.thermal);
-    if (!state.solveDuct) ctx.refreshDuctLimit = false;
+    // Refresh follows the actual active control state, not a prior trial.
+    ctx.refreshDuctLimit = state.solveDuct &&
+        duct->aircon_control_state==AirconControlState::CapacityLimited;
 }
 
 // The ordinary water step can use other rows than PTX (HRV outlets and coils
