@@ -1,6 +1,6 @@
 #pragma once
 
-#include "network/node_state_view.h"
+#include "network/output_order.h"
 #include "types/graph_types.h"
 
 #include <cstddef>
@@ -116,7 +116,7 @@ public:
     std::vector<double> collectOutputValues(ConstNodeStateView nodeState) const;
     const auto& outputVertices(ConstNodeStateView nodeState) const {
         (void)getOutputKeys(nodeState);
-        return outputVerticesOrdered;
+        return columns_.vertices;
     }
 
     // 5) Diagnostics / cache controls
@@ -132,7 +132,7 @@ public:
     core::humidity::HumiditySolverContext& humidistatSolverContext();
 
     const CondensationCandidates& condensationCandidates(ConstNodeStateView nodeState) const {
-        ensureNodeIndex(nodeState);
+        ensureTopology(nodeState);
         return condensationCandidates_;
     }
     MoistureEvaluationWorkspace& evaluationWorkspace() { return evaluationWorkspace_; }
@@ -144,9 +144,9 @@ public:
     }
 
 private:
-    void ensureNodeIndex(ConstNodeStateView nodeState) const;
-    void rebuildMoistureNodes(const Graph& nodes, const Graph& vent) const;
-    void collectGenerationAndRefreshNodes(const Graph& tGraph, const Graph& vGraph,
+    void ensureTopology(ConstNodeStateView nodeState) const;
+    void rebuildMoistureNodes(ConstNodeStateView state, const Graph& vent) const;
+    void collectGenerationAndRefreshNodes(ConstNodeStateView state, const Graph& vGraph,
                                           HumidityNetworkTerms& terms) const;
     void resetTransportTerms(HumidityNetworkTerms& terms, size_t nV) const;
     void assembleVentilationTerms(const Graph& vGraph, HumidityNetworkTerms& terms, size_t nV,
@@ -155,12 +155,7 @@ private:
     void selectHumidityRows(const Graph& tGraph, const Graph& vGraph, HumidityNetworkTerms& terms,
                             const std::vector<HumidityBranchFlow>* trialFlows) const;
 
-    mutable bool nodeIndexInitialized = false;
-    mutable const Graph* cachedGraphPtr_ = nullptr;
-    mutable size_t cachedNumVertices_ = 0;
-    mutable size_t cachedNumEdges_ = 0;
-    mutable std::uint64_t cachedTopologyRevision_ = 0;
-    mutable std::unordered_map<std::string, Vertex> nodeKeyToVertex;
+    mutable NodeTopology topology_;
     // moisture_conductance を持つ熱側の枝（登録順）。計算中に変わらないので一度だけ集める。
     mutable std::vector<Edge> moistureEdges_;
     mutable CondensationCandidates condensationCandidates_;
@@ -178,9 +173,7 @@ private:
     };
     mutable std::vector<VentEndpoints> ventEndpoints_;
     mutable std::vector<VentPairSlots> ventPairSlots_;
-    mutable bool outputCacheInitialized = false;
-    mutable std::vector<Vertex> outputVerticesOrdered;
-    mutable std::vector<std::string> outputKeysOrdered;
+    mutable output_order::NodeColumns columns_;
 
     std::unique_ptr<core::humidity::HumiditySolverContext> humiditySolverContext_;
     std::unique_ptr<core::humidity::HumiditySolverContext> humidistatSolverContext_;

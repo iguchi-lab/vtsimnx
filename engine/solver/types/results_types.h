@@ -96,10 +96,3 @@ struct TimestepResult {
         concentrationMap.clear();
     }
 };
-
-// シミュレーション結果の履歴を格納する構造体
-struct SimulationResults {
-    std::vector<TimestepResult> timestepHistory;
-};
-
-

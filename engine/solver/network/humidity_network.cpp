@@ -107,12 +107,12 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
                                  const VentilationNetwork& ventNetwork,
                                  HumidityNetworkTerms& terms,
                                  const std::vector<HumidityBranchFlow>* trialFlows) const {
-    ensureNodeIndex(nodeState);
+    ensureTopology(nodeState);
     const auto& tGraph = nodeState.graph;
     const auto& vGraph = ventNetwork.getGraph();
     if (trialFlows && trialFlows->size() != vGraph.edgeCount())
         throw std::invalid_argument("humidity trial flow count does not match ventilation graph");
-    collectGenerationAndRefreshNodes(tGraph, vGraph, terms);
+    collectGenerationAndRefreshNodes(nodeState, vGraph, terms);
     const size_t nV = tGraph.vertexCount();
     resetTransportTerms(terms, nV);
     // Apply the same drain to the implicit solve and the independent acceptance check.
@@ -127,7 +127,7 @@ void HumidityNetwork::buildTerms(ConstNodeStateView nodeState,
 void HumidityNetwork::buildStepTerms(ConstNodeStateView state, const VentilationNetwork& vent,
                                      HumidityNetworkTerms& terms, bool dryRecovery) const {
     buildTerms(state, vent, terms);
-    if (dryRecovery) hrv::addDryHumidityRows(state.graph, vent, nodeKeyToVertex, terms);
+    if (dryRecovery) hrv::addDryHumidityRows(state.graph, vent, state.keyToVertex, terms);
 }
 
 static void addOccupantWater(const Graph& tGraph,HumidityNetworkTerms& terms) {
@@ -137,9 +137,10 @@ static void addOccupantWater(const Graph& tGraph,HumidityNetworkTerms& terms) {
     }
 }
 
-void HumidityNetwork::collectGenerationAndRefreshNodes(const Graph& tGraph, const Graph& vGraph,
+void HumidityNetwork::collectGenerationAndRefreshNodes(ConstNodeStateView state, const Graph& vGraph,
                                                        HumidityNetworkTerms& terms) const {
-    const auto& tKeyToV = nodeKeyToVertex;
+    const auto& tGraph = state.graph;
+    const auto& tKeyToV = state.keyToVertex;
     const size_t nV = static_cast<size_t>(tGraph.vertexCount());
     // Validate the cached endpoints during the existing generation pass. Even
     // disabled branches participate: a same-size rebuild can change their endpoints.
@@ -163,7 +164,7 @@ void HumidityNetwork::collectGenerationAndRefreshNodes(const Graph& tGraph, cons
     }
 
     addOccupantWater(tGraph,terms);
-    if (rebuild) rebuildMoistureNodes(tGraph, vGraph);
+    if (rebuild) rebuildMoistureNodes(state, vGraph);
 }
 
 void HumidityNetwork::resetTransportTerms(HumidityNetworkTerms& terms, size_t nV) const {
@@ -273,25 +274,12 @@ void HumidityNetwork::selectHumidityRows(const Graph& tGraph, const Graph& vGrap
                  [&](Vertex v) { return humiditySolveNode(tGraph[v]); });
 }
 
-void HumidityNetwork::ensureNodeIndex(ConstNodeStateView nodeState) const {
-    const Graph* ptr = &nodeState.graph;
-    const size_t nV = static_cast<size_t>(nodeState.graph.vertexCount());
-    const size_t nE = static_cast<size_t>(nodeState.graph.edgeCount());
-    if (nodeIndexInitialized &&
-        cachedGraphPtr_ == ptr &&
-        cachedNumVertices_ == nV &&
-        cachedNumEdges_ == nE &&
-        cachedTopologyRevision_ == nodeState.topologyRevision) {
-        return;
-    }
-
-    nodeKeyToVertex.clear();
+void HumidityNetwork::ensureTopology(ConstNodeStateView nodeState) const {
+    if (topology_.matches(nodeState)) return;
     const auto& graph = nodeState.graph;
-    nodeKeyToVertex.reserve(nV);
     condensationCandidates_.rooms.clear();
     condensationCandidates_.airSurfaceEdges.clear();
     for (auto v : graph.vertices()) {
-        nodeKeyToVertex.emplace(graph[v].key, v);
         if (graph[v].type == "normal") condensationCandidates_.rooms.push_back(v);
     }
     moistureEdges_.clear();
@@ -304,27 +292,20 @@ void HumidityNetwork::ensureNodeIndex(ConstNodeStateView nodeState) const {
         if ((a == "normal" && b == "layer") || (a == "layer" && b == "normal"))
             condensationCandidates_.airSurfaceEdges.push_back(e);
     }
-    cachedGraphPtr_ = ptr;
-    cachedNumVertices_ = nV;
-    cachedNumEdges_ = nE;
-    cachedTopologyRevision_ = nodeState.topologyRevision;
-    nodeIndexInitialized = true;
     moistureNodes_.clear();
-    // グラフが変わった場合は出力キャッシュも無効化
-    outputCacheInitialized = false;
-    outputVerticesOrdered.clear();
-    outputKeysOrdered.clear();
+    topology_.capture(nodeState);
 }
 
 // 壁の内部など、水分の出入りも貯留もない節点では全ての項が0になる。
 // 条件はどれも計算中に変わらないので、グラフが変わったときだけ集め直す。
-void HumidityNetwork::rebuildMoistureNodes(const Graph& nodes, const Graph& vent) const {
+void HumidityNetwork::rebuildMoistureNodes(ConstNodeStateView state, const Graph& vent) const {
+    const auto& nodes = state.graph;
     const auto count = nodes.vertexCount();
     airconNodes_.clear();
     std::vector<char> used(count, 0);
     const auto mark = [&](const std::string& key) -> Vertex {
-        const auto it = nodeKeyToVertex.find(key);
-        if (it == nodeKeyToVertex.end()) return count;
+        const auto it = state.keyToVertex.find(key);
+        if (it == state.keyToVertex.end()) return count;
         used[it->second] = 1;
         return it->second;
     };

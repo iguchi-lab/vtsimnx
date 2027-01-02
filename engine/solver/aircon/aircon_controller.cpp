@@ -726,10 +726,6 @@ std::vector<double> AirconController::collectAirconDataValues(
     return std::vector<double>(keys.size());
 }
 
-void AirconController::clearCouplingWarmStart() {
-    warm_.prevAirconStateSig.reset();
-}
-
 void AirconController::observeAirconStateSignature(std::uint64_t sig) {
     warm_.prevAirconStateSig = sig;
 }

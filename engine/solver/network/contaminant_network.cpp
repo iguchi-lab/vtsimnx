@@ -10,10 +10,9 @@ void ContaminantNetwork::buildTerms(ConstNodeStateView nodeState,
                                     const VentilationNetwork& ventNetwork,
                                     ContaminantNetworkTerms& terms,
                                     const SimulationConstants& constants) const {
-    ensureNodeIndex(nodeState);
     const auto& tGraph = nodeState.graph;
     const auto& vGraph = ventNetwork.getGraph();
-    const auto& tKeyToV = nodeKeyToVertex;
+    const auto& tKeyToV = nodeState.keyToVertex;
 
     const auto idxOf = [](Vertex v) -> size_t { return static_cast<size_t>(v); };
     const size_t nV = static_cast<size_t>(tGraph.vertexCount());
@@ -107,32 +106,4 @@ void ContaminantNetwork::buildTerms(ConstNodeStateView nodeState,
     std::sort(terms.updateVertices.begin(), terms.updateVertices.end(), [&](Vertex a, Vertex b) {
         return tGraph[a].key < tGraph[b].key;
     });
-}
-
-void ContaminantNetwork::ensureNodeIndex(ConstNodeStateView nodeState) const {
-    const Graph* ptr = &nodeState.graph;
-    const size_t nV = static_cast<size_t>(nodeState.graph.vertexCount());
-    const size_t nE = static_cast<size_t>(nodeState.graph.edgeCount());
-    if (nodeIndexInitialized &&
-        cachedGraphPtr_ == ptr &&
-        cachedNumVertices_ == nV &&
-        cachedNumEdges_ == nE &&
-        cachedTopologyRevision_ == nodeState.topologyRevision) {
-        return;
-    }
-
-    nodeKeyToVertex.clear();
-    const auto& graph = nodeState.graph;
-    nodeKeyToVertex.reserve(nV);
-    for (auto v : graph.vertices()) {
-        nodeKeyToVertex.emplace(graph[v].key, v);
-    }
-    cachedGraphPtr_ = ptr;
-    cachedNumVertices_ = nV;
-    cachedNumEdges_ = nE;
-    cachedTopologyRevision_ = nodeState.topologyRevision;
-    nodeIndexInitialized = true;
-    outputCacheInitialized = false;
-    outputVerticesOrdered.clear();
-    outputKeysOrdered.clear();
 }

@@ -429,8 +429,6 @@ public:
     void captureAttempt(const Graph& thermal, const Graph& vent) { attempt_.capture(thermal, vent, warm_); }
     void restoreAttempt(Graph& thermal, Graph& vent) { attempt_.restore(thermal, vent, warm_); }
 
-    /** 空調署名ウォームスタート状態をクリア（モデル再初期化時） */
-    void clearCouplingWarmStart();
     /** 現署名を記録（タイムステップ終了時） */
     void observeAirconStateSignature(std::uint64_t sig);
     /** 初回または署名変化時は true（内側連成の最低2回を要求） */

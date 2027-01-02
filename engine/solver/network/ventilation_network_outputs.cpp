@@ -11,14 +11,6 @@
 #include <utility>
 #include <vector>
 
-const std::vector<std::string>& VentilationNetwork::getOutputKeys() const {
-    return getPressureKeys();
-}
-
-std::vector<double> VentilationNetwork::collectOutputValues() const {
-    return collectPressureValues();
-}
-
 const std::vector<std::string>& VentilationNetwork::getPressureKeys() const {
     if (!pressureCacheInitialized) {
         const auto connected = output_order::connectedVertices(graph);
@@ -101,16 +93,6 @@ double VentilationNetwork::humidityFluxAt(std::size_t i) const {
     }
 }
 
-std::vector<double> VentilationNetwork::collectHumidityFluxValues() const {
-    (void)getFlowRateKeys();
-    std::vector<double> values;
-    values.resize(flowRateEdgesOrdered.size(), 0.0);
-    for (size_t i = 0; i < flowRateEdgesOrdered.size(); ++i) {
-        values[i] = humidityFluxAt(i);
-    }
-    return values;
-}
-
 std::vector<double> VentilationNetwork::collectMassFlowRateValues() const {
     (void)getFlowRateKeys();
     std::vector<double> values(flowRateEdgesOrdered.size(), 0.0);
@@ -133,17 +115,6 @@ double VentilationNetwork::concentrationFluxAt(std::size_t i, const SimulationCo
     const auto& state = nodeState.graph[it->second];
     const double qEff = transport::concentrationFlow(ep, state.current_t, state.current_x, constants) * (1.0 - ep.eta);
     return qEff * state.current_c;
-}
-
-std::vector<double> VentilationNetwork::collectConcentrationFluxValues(
-    const SimulationConstants& constants, ConstNodeStateView nodeState) const {
-    (void)getFlowRateKeys();
-    std::vector<double> values;
-    values.resize(flowRateEdgesOrdered.size(), 0.0);
-    for (size_t i = 0; i < flowRateEdgesOrdered.size(); ++i) {
-        values[i] = concentrationFluxAt(i, constants, nodeState);
-    }
-    return values;
 }
 
 FlowRateMap VentilationNetwork::collectFlowRateMap() const {

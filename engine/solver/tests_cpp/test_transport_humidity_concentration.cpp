@@ -96,6 +96,15 @@ void testOutputOrder() {
     if (humidity.collectOutputValues(view).at(1) != 0.009)
         throw std::runtime_error("output order must not cache state values");
 
+    // Same graph address and size, different column selection and keys.
+    auto replacement = view;
+    ++replacement.topologyRevision;
+    thermal.getNode("Z").calc_x = false;
+    thermal.getNode("M").calc_c = false;
+    if (humidity.getOutputKeys(replacement) != std::vector<std::string>{"A"} ||
+        concentration.getOutputKeys(replacement) != std::vector<std::string>{"Z"})
+        throw std::runtime_error("stale transport columns after same-size topology change");
+
     VentilationNetwork vent;
     auto& graph = vent.getGraph();
     const auto from = graph.addVertex(z), to = graph.addVertex(a);
@@ -1547,5 +1556,3 @@ int main() {
     std::cout << "[OK] all tests passed\n";
     return 0;
 }
-
-

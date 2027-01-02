@@ -4,6 +4,7 @@
 #include "core/ventilation/flow_aggregation.h"
 #include "core/ventilation/wind_pressure_continuation.h"
 #include "network/node_state_view.h"
+#include "network/network_update.h"
 #include "vtsim_solver.h"
 #include <cstdint>
 #include <memory>
@@ -20,13 +21,6 @@ using json = nlohmann::json;
 class ThermalNetwork; // forward declaration
 class PressureSolver;
 
-// 圧力ソルバ再利用用コンテキスト（密度キャッシュ + 構造シグネチャ）
-struct PressureSolverContext {
-    std::uint64_t structureSignature = 0;
-    std::vector<double> densityByVertex;
-    bool valid = false;
-};
-
 // 換気回路網クラス
 class VentilationNetwork {
 private:
@@ -42,9 +36,7 @@ private:
 
     // 出力用（flow_rate）キャッシュ：キー順を固定して値配列で回す
     // 毎ステップ更新が要る頂点・枝（時系列を持つもの、空調、固定風量の枝）
-    bool timestepUpdateCacheInitialized = false;
-    std::vector<Vertex> timestepUpdateVertices;
-    std::vector<Edge> timestepUpdateEdges;
+    network_update::TimeSeries updates_;
     mutable bool flowRateCacheInitialized = false;
     mutable std::vector<Edge> flowRateEdgesOrdered;
     mutable std::vector<std::string> flowRateKeysOrdered;
@@ -123,10 +115,6 @@ public:
                                              bool refineForCoupling = false);
 
     // 4) Output APIs
-    // 汎用出力（主系列: pressure）
-    const std::vector<std::string>& getOutputKeys() const;
-    std::vector<double> collectOutputValues() const;
-
     // 専用出力
     const std::vector<std::string>& getPressureKeys() const;
     void collectVentilationSeries(TimestepResult& out, bool pressure, bool mass, const ArtifactIO::OutputSelection* selection = nullptr) const;
@@ -143,10 +131,6 @@ public:
     // 湿気移動量（kg/s, 水分基準）。キー順は getFlowRateKeys と同一。
     double humidityFluxAt(std::size_t i) const;
     double concentrationFluxAt(std::size_t i, const SimulationConstants& constants, ConstNodeStateView nodeState) const;
-    std::vector<double> collectHumidityFluxValues() const;
-    // 汚染物質移動量（濃度×流量, count/s 相当）。キー順は getFlowRateKeys と同一。
-    std::vector<double> collectConcentrationFluxValues(
-        const SimulationConstants& constants, ConstNodeStateView nodeState) const;
 
     // pressureCalc=false（固定流量など）の場合でも、aircon制御等が参照できるように
     // (sourceKey,targetKey)->flow_rate の map を生成する。

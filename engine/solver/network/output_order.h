@@ -1,6 +1,6 @@
 #pragma once
 
-#include "types/graph_types.h"
+#include "network/node_state_view.h"
 #include <algorithm>
 #include <cstdint>
 #include <stdexcept>
@@ -58,6 +58,22 @@ void selectNodes(const Graph& graph, Include include,
     }
     orderColumns(items, vertices, keys);
 }
+
+// Keep only the column order. Values and lookup maps belong to the graph owner.
+struct NodeColumns {
+    NodeTopology topology;
+    std::vector<Vertex> vertices;
+    std::vector<std::string> keys;
+
+    template<class Include>
+    const auto& select(ConstNodeStateView state, Include include) {
+        if (!topology.matches(state)) {
+            selectNodes(state.graph, include, vertices, keys);
+            topology.capture(state);
+        }
+        return keys;
+    }
+};
 
 template<class Index, class Properties>
 std::vector<double> values(const Graph& graph, const std::vector<Index>& indices,

@@ -8,7 +8,6 @@
 #include "network/thermal_network.h"
 
 #include <iostream>
-#include <set>
 #include <unordered_map>
 #include <stdexcept>
 #include <fstream>
@@ -42,27 +41,8 @@ Vertex VentilationNetwork::addNode(const VertexProperties& node) {
 
 // エッジを追加
 void VentilationNetwork::addEdge(const EdgeProperties& edge) {
-    auto sourceIt = keyToVertex.find(edge.source);
-    auto targetIt = keyToVertex.find(edge.target);
-    if (sourceIt == keyToVertex.end() || targetIt == keyToVertex.end()) {
-        std::vector<std::string> missingNodes;
-        if (sourceIt == keyToVertex.end()) {
-            missingNodes.push_back(edge.source);
-        }
-        if (targetIt == keyToVertex.end()) {
-            missingNodes.push_back(edge.target);
-        }
-        std::string message = "換気ブランチ '" + edge.key + "' に必要なノードが見つかりません: ";
-        for (size_t i = 0; i < missingNodes.size(); ++i) {
-            message += missingNodes[i];
-            if (i + 1 < missingNodes.size()) {
-                message += ", ";
-            }
-        }
-        throw std::runtime_error(message);
-    }
-    graph.addEdge(sourceIt->second, targetIt->second, edge);
-    timestepUpdateCacheInitialized = false;
+    network_update::addEdge(graph, keyToVertex, edge, "換気");
+    updates_.ready = false;
 }
 
 // ノード数を取得
@@ -81,9 +61,7 @@ VertexProperties& VentilationNetwork::getNode(const std::string& key) {
 }
 
 void VentilationNetwork::invalidateCaches() {
-    timestepUpdateCacheInitialized = false;
-    timestepUpdateVertices.clear();
-    timestepUpdateEdges.clear();
+    updates_ = {};
     pressureCacheInitialized = false;
     pressureVerticesOrdered.clear();
     pressureKeysOrdered.clear();
@@ -155,30 +133,7 @@ void VentilationNetwork::buildFromData(const std::vector<VertexProperties>& allN
     // 換気回路網自体は構築しておく（圧力は解かない）。
     if (simConstants.pressureCalc || simConstants.temperatureCalc || simConstants.humidityCalc || simConstants.concentrationCalc) {
         writeLog(logs, "  換気回路網を作成中...");
-        int verbosity = simConstants.logVerbosity;
-        if (verbosity < 0) verbosity = 1;
-        // 換気ブランチ両端のノードを収集
-        std::set<std::string> allNodeKeys;
-        for (const auto& edge : ventilationBranches) {
-            allNodeKeys.insert(edge.source);
-            allNodeKeys.insert(edge.target);
-        }
-
-        // 必要なノードのみ追加
-        for (const auto& node : allNodes) {
-            if (allNodeKeys.find(node.key) != allNodeKeys.end()) {
-                addNode(node);
-                if (verbosity >= 2) {
-                    std::ostringstream oss;
-                    oss << "    換気回路網にノードを追加: " << node.key << " (" << node.type << ") "
-                        << "calc_p:" << (node.calc_p ? "true" : "false") << " "
-                        << "calc_t:" << (node.calc_t ? "true" : "false") << " "
-                        << "calc_x:" << (node.calc_x ? "true" : "false") << " "
-                        << "calc_c:" << (node.calc_c ? "true" : "false");
-                    writeLog(logs, oss.str());
-                }
-            }
-        }
+        network_update::addNodes(*this, allNodes, logs, simConstants.logVerbosity, "換気", ventilationBranches);
 
         // 換気ブランチを追加
         for (const auto& edge : ventilationBranches) {
@@ -283,28 +238,11 @@ void VentilationNetwork::applySolveResults(const PressureSolveResult& result) {
 
 // タイムステップに応じてノードとエッジの時変プロパティを更新
 void VentilationNetwork::updatePropertiesForTimestep(long timestep) {
-    // 時系列を持たない頂点・枝では updateForTimestep は何もしないので、対象を一度だけ集める。
-    // 固定風量の枝は、ステップ内で flow_rate が書き換わりうるので毎ステップ戻す。
-    if (!timestepUpdateCacheInitialized) {
-        timestepUpdateVertices.clear();
-        timestepUpdateEdges.clear();
-        for (auto v : graph.vertices()) {
-            if (graph[v].needsTimestepUpdate()) timestepUpdateVertices.push_back(v);
-        }
-        for (auto e : graph.edges()) {
-            const auto& ep = graph[e];
-            if (ep.hasTimeSeries() || FlowCalculation::isFixedVolumeFlowEdge(ep)) timestepUpdateEdges.push_back(e);
-        }
-        timestepUpdateCacheInitialized = true;
-    }
-    for (const auto v : timestepUpdateVertices) graph[v].updateForTimestep(static_cast<int>(timestep));
-    for (const auto e : timestepUpdateEdges) {
-        auto& ep = graph[e];
-        ep.updateForTimestep(static_cast<int>(timestep));
-        // pressure を解かない場合でも、fixed_flow および vol 指定枝は確定値なので flow_rate を追従させる
-        // （type 未指定の「換気量固定」/ aircon 送風なども含む）
-        if (FlowCalculation::isFixedVolumeFlowEdge(ep)) {
-            ep.flow_rate = FlowCalculation::calculateUnifiedFlow(/*dp=*/0.0, ep);
-        }
-    }
+    // Restore fixed flows even when pressure solving is disabled.
+    updates_.apply(graph, static_cast<int>(timestep), [](const EdgeProperties& edge) {
+        return edge.hasTimeSeries() || FlowCalculation::isFixedVolumeFlowEdge(edge);
+    }, [](EdgeProperties& edge) {
+        if (FlowCalculation::isFixedVolumeFlowEdge(edge))
+            edge.flow_rate = FlowCalculation::calculateUnifiedFlow(0., edge);
+    });
 }
