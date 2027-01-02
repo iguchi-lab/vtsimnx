@@ -65,10 +65,7 @@ std::optional<AutomaticSelection> selectAutomaticTrial(Context& ctx) {
         if (aircon::airflow::isDuctCentralModel(unit)) { bucket = Bucket::Duct; break; }
         bucket = bucket == Bucket::Idle ? Bucket::Single : Bucket::Multiple;
     }
-    // A failure on a previous timestep is not evidence against the current
-    // physical problem. Always offer the same trial for an eligible state.
-    if (bucket == Bucket::Duct && !aircon::DuctOptions{}.useNewton)
-        return AutomaticSelection{bucket, "duct_sequential"};
+    // A prescribed fan still uses the coupled transport equations.
     ctx.automatic.state = AutomaticTrial::State::Ready;
     return AutomaticSelection{bucket, nullptr};
 }

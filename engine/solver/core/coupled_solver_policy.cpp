@@ -45,13 +45,6 @@ bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bo
                 node.aircon_control_state == AirconControlState::CapacityLimited)));
 }
 
-const char* moistPtMode(const SimulationConstants& c) {
-    // The energy equation is selected by input. Only the numerical method
-    // defaults to PTX. An explicit 0 retains a sequential reference.
-    if (coupling_options::moistSequentialReference()) return nullptr;
-    return supportsWaterElimination(c) ? TrialMode::moistName : nullptr;
-}
-
 } // namespace
 
 bool supportsWaterElimination(const SimulationConstants& c) {
@@ -99,7 +92,8 @@ const char* selectedMode(const VentilationNetwork&, const ThermalNetwork& therma
     const char* mode = coupling_options::requestedMode();
     const bool water = constants.needsCoupledHumidity();
     if (mode && !(water && TrialMode(mode).automatic())) return mode;
-    if (water) return moistPtMode(constants);
+    if (water) return !coupling_options::moistSequentialReference() && supportsWaterElimination(constants)
+        ? TrialMode::moistName : nullptr;
     // Concentration is transported after the accepted thermal state.
     // The configured temperature relaxation bounds the coupled Newton step.
     // A downstream humidity solve is not a coupled unknown.

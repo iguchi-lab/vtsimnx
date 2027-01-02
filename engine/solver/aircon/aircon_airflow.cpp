@@ -293,16 +293,8 @@ std::string oppositeModeOutletAircon(const ThermalNetwork& thermal,
     const auto& ducts = ventilation.getGraph();
     for (auto v : thermal.nodeGroups().aircons) {
         const auto& unit = graph[v];
-        if (!unit.on ||
-            (unit.current_mode != AirconRequestedMode::Heating &&
-             unit.current_mode != AirconRequestedMode::Cooling) ||
-            unit.control_mode != AirconControlMode::TemperaturePriority || !isDuctCentralModel(unit) ||
-            unit.aircon_control_state != AirconControlState::SetpointControlled) continue;
         const auto oppositeExtreme = [&](const auto& node) {
-            return node.calc_t && std::isfinite(node.current_t) &&
-                (unit.current_mode == AirconRequestedMode::Heating
-                    ? node.current_t < temperatureAbsMin
-                    : node.current_t > temperatureAbsMax);
+            return node.calc_t && oppositeOutlet(unit,node.current_t,temperatureAbsMin,temperatureAbsMax);
         };
         if (oppositeExtreme(unit)) return unit.key;
 

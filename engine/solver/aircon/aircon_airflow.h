@@ -171,6 +171,14 @@ bool retryHeatingFan(VentilationNetwork& ventNetwork,
 // （暖房 T < temperatureAbsMin、冷房 T > temperatureAbsMax）その機器キーを返す。
 // 対象は本体の calc_t、または有効な subtype=aircon 吹出先。該当なしは空文字。
 // 複数台は回路網の頂点順の先頭1台。
+inline bool oppositeOutlet(const VertexProperties& unit, double t, double lower, double upper) {
+    return unit.on && unit.control_mode == AirconControlMode::TemperaturePriority &&
+        unit.aircon_control_state == AirconControlState::SetpointControlled &&
+        isDuctCentralModel(unit) && std::isfinite(t) &&
+        ((unit.current_mode == AirconRequestedMode::Heating && t < lower) ||
+         (unit.current_mode == AirconRequestedMode::Cooling && t > upper));
+}
+
 std::string oppositeModeOutletAircon(const ThermalNetwork& thermal,
                                      const VentilationNetwork& ventilation,
                                      double temperatureAbsMin,

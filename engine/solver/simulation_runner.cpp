@@ -640,6 +640,11 @@ struct OutletOffTrial {
         : unit(node), scheduled(std::exchange(node.current_mode, AirconRequestedMode::Off)) {
         unit.on = false;
     }
+    bool hasDemand(ThermalNetwork& network, const SimulationConstants& c) const {
+        const double room = network.getNode(unit.set_node).current_t;
+        return !std::isfinite(room) || aircon::onoff::temperatureWouldRestart(
+            scheduled,room,unit.current_requested_pre_temp,effectiveAirconTemperatureToleranceK(c));
+    }
     ~OutletOffTrial() { unit.current_mode = scheduled; }
 };
 
@@ -703,6 +708,7 @@ static AttemptResult solveSelectedModes(simulation::Context& ctx, TimestepResult
             AttemptResult result;
             try {
                 result = run(band);
+                if (trial.hasDemand(thermalNetwork,constants)) throw;
             } catch (...) {
                 event["accepted"] = false;
                 ++metrics->offOutletRetryRejected;

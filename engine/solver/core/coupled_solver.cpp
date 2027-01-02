@@ -1,3 +1,5 @@
+#include "simulation_runner_helpers.h"
+#include "simulation_error.h"
 #include "core/people.h"
 #include "core/coupled_equipment.h"
 #include "core/ventilation/air_density.h"
@@ -1012,7 +1014,8 @@ struct CoupledSystem {
 bool valid(const Vec& y, int nt, bool duct = false) {
     if (duct && !(y[y.size()-1] > 0 && y[y.size()-1] <= 1)) return false;
     const auto t = y.segment(y.size()-nt-(duct ? 2 : 0),nt);
-    return y.allFinite() && (!nt || (t.minCoeff() > -80 && t.maxCoeff() < 120));
+    return y.allFinite() && (!nt || (t.minCoeff() > simulation::detail::kCouplingTemperatureAbsMin &&
+        t.maxCoeff() < simulation::detail::kCouplingTemperatureAbsMax));
 }
 
 // The pressure block and full system share trial bounds and projection.
@@ -1566,6 +1569,23 @@ static bool retryPressureSeed(const CoupledSystem& model, Vec& y, Evaluation& ev
     return used > 0 && needsPressureSeed(model, ev);
 }
 
+// The line search never commits a temperature outside its domain. Give
+// the controller the same reverse-duty signal as the thermal domain check.
+// The independent OFF solve must still prove that the room needs no load.
+static void checkRejectedOutlet(const TrialInputs& in, const CoupledSystem& model,
+                                const Vec& y, const Evaluation& ev) {
+    if (!in.controlOnly || in.solveDuct || model.outlets.empty()) return;
+    const Vec d = newton::direction(ev.jac,ev.residual);
+    if (!d.size()) return;
+    for (int i : model.outlets) {
+        const auto& unit = model.tg[model.vertexAtRow[i]];
+        const int j = model.np+i;
+        if (aircon::airflow::oppositeOutlet(unit,y[j]+d[j],
+                simulation::detail::kCouplingTemperatureAbsMin,simulation::detail::kCouplingTemperatureAbsMax))
+            throw simulation::OppositeModeOutletTemperatureError("reverse Newton outlet",unit.key);
+    }
+}
+
 static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int budget) {
     const auto& constants = inputs.constants;
     auto* profile = inputs.profile;
@@ -1617,6 +1637,7 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
             // temperature. A bounded trial must still prove unmet demand.
             ductTrial.failedSetpoint = true;
             if (ductTrial.tryLimit(ev)) continue;
+            checkRejectedOutlet(inputs,model,y,ev);
             return reject("newton_step");
         }
     }
