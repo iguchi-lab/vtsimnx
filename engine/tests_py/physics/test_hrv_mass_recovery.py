@@ -530,7 +530,8 @@ def test_hrv_liquid_equilibrium_four_port_ledger(summer, recovery, balance, fixe
 
 
 @pytest.mark.parametrize("summer", [False, True])
-def test_reduced_ptx_hrv_without_pressure(summer, solver_workdir, monkeypatch):
+@pytest.mark.parametrize("verification", ("physics", "comparison"))
+def test_reduced_ptx_hrv_without_pressure(verification, summer, solver_workdir, monkeypatch):
     """Fixed-flow T/X uses the same recovery rows as P/T/X."""
     from copy import deepcopy
     monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
@@ -543,6 +544,23 @@ def test_reduced_ptx_hrv_without_pressure(summer, solver_workdir, monkeypatch):
         assert files
         return files, read_solver_log(path, out)
 
+    if verification == "physics":
+        monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+        out, path, _ = solve(raw, solver_workdir)
+        def values(field, key):
+            return np.asarray(read_series(path, out, field, key), dtype=float)
+        def h(key):
+            t = values("thermal_temperature", key)
+            return CP*t + (LV+CPV*t)*values("humidity_x", key)
+        ms = values("vent_mass_flow_rate", "OA->H")
+        me = values("vent_mass_flow_rate", "R->H_exhaust")
+        assert ms.size and np.all(ms > 0.) and np.all(me > 0.)
+        np.testing.assert_allclose(ms*(h("H")-h("OA")), me*(h("R")-h("H_exhaust")),
+                                   atol=.003, rtol=0)
+        np.testing.assert_allclose(ms*(values("humidity_x", "H")-values("humidity_x", "OA")),
+                                   me*(values("humidity_x", "R")-values("humidity_x", "H_exhaust")),
+                                   atol=1e-9, rtol=0)
+        return
     base, _ = run("base_hrv_fixed")
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     head, log = run("passive_pt_hrv_fixed")

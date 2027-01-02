@@ -36,6 +36,14 @@ def test_heating_constraint(size, flow, rating, solver, pressure, tmp_path, monk
     out, art = run_from_raw(raw_config=raw, run_id=solver or "default", tmp_base_dir=tmp_path,
                             add_aircon=True, add_capacity=True, add_surface=False,
                             add_moisture_capacity=False)
+    # Check the actual trajectory independently of the reference root.
+    actual_t = np.asarray(read_series(art, out, "thermal_temperature", "room"), dtype=float)
+    actual_x = np.asarray(read_series(art, out, "humidity_x", "room"), dtype=float)
+    actual_q = np.asarray(read_series(art, out, "aircon_sensible_heat", "AC"), dtype=float)
+    assert np.all((actual_q >= 0.) & (actual_q <= rating + .03))
+    np.testing.assert_allclose(actual_q[np.asarray(modes) == "OFF"], 0., rtol=0, atol=1e-8)
+    np.testing.assert_allclose(4000.*np.diff(actual_t, prepend=18.) + (150.+.06*1006.)*(actual_t-outside),
+                               actual_q/(1.+1846.*actual_x/1006.), rtol=0, atol=.03)
     # Balance with fixed outdoor ventilation, including the two off periods.
     storage = 240000. / 60
     loss = 150. + 1.2 * 0.05 * 1006.

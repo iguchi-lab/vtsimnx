@@ -74,7 +74,8 @@ def test_reheat_constraint(moist, limit_kw, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("method", ["rh95", "bf", "coil_aoaf"])
-def test_fan_only_approach(method, tmp_path, monkeypatch):
+@pytest.mark.parametrize("verification", ("physics", "comparison"))
+def test_fan_only_approach(verification, method, tmp_path, monkeypatch):
     monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
     raw = fan_case(method)
     raw["simulation"]["index"].update(length=600, timestep=60, end="2000-01-01T09:59:00")
@@ -104,12 +105,36 @@ def test_fan_only_approach(method, tmp_path, monkeypatch):
         expected_fan_w = 1000 * spec["P_fan"]["cooling"]["rtd"] * flow / spec["V_inner"]["cooling"]["dsgn"]
         np.testing.assert_allclose(power[fan_only], expected_fan_w[fan_only], atol=1e-4, rtol=0.)
         np.testing.assert_array_equal(cop[fan_only], 0.)
+        if verification == "physics":
+            def series(field, key):
+                return np.asarray(read_series(art, out, field, key), dtype=float)
+
+            t = series("thermal_temperature", "room")
+            x = series("humidity_x", "room")
+            ts = series("thermal_temperature", "supply")
+            xs = series("humidity_x", "supply")
+            xr = series("humidity_x", "return")
+            xo = series("humidity_x", "outside")
+            # 40 m³ room and 20 m³ return plenum, 60 s step, volume balance.
+            ms = 1.2 * series("vent_flow_rate", "supply->room")
+            mr = 1.2 * series("vent_flow_rate", "room->return")
+            assert t.shape == (600,) and np.all((25. - 1e-3 <= t) & (t <= 27. + 1e-3))
+            np.testing.assert_allclose(ms, mr, atol=2e-6, rtol=0)
+            np.testing.assert_allclose((500. + .024*1006.)*(27.-t) + 1006.*ms*(ts-t),
+                                       0., atol=.03, rtol=0)
+            np.testing.assert_allclose(.8*np.diff(x, prepend=.018), .024*(xo-x)+ms*(xs-x),
+                                       atol=1e-8, rtol=0)
+            np.testing.assert_allclose(.4*np.diff(xr, prepend=.018), mr*(x-xr), atol=1e-8, rtol=0)
+            assert np.all(power >= 0.) and np.all(ql >= 0.)
+            np.testing.assert_array_equal(power[540:], 0.)
+            continue
         counts.append(out["metrics"]["aircon_recalc_total"])
         results.append([read_series(art, out, name, key) for name, key in (
             ("thermal_temperature", "room"), ("humidity_x", "room"),
             ("aircon_power", "AC"), ("aircon_latent_heat", "AC"), ("vent_flow_rate", "return->AC"))])
-    np.testing.assert_array_equal(results[0], results[1])
-    assert counts[1] < counts[0]
+    if verification == "comparison":
+        np.testing.assert_array_equal(results[0], results[1])
+        assert counts[1] < counts[0]
 
 
 @pytest.mark.parametrize("method", ["rh95", "bf", "coil_aoaf"])

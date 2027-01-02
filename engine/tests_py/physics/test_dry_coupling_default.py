@@ -472,7 +472,8 @@ def test_default_selects_coupled_equations(solver_workdir, monkeypatch, excluded
 
 
 @pytest.mark.parametrize("case", ["moist_density_isolated", "relaxed", "disabled"])
-def test_moist_newton_stagnant_and_unsupported_rows(solver_workdir, monkeypatch, case):
+@pytest.mark.parametrize("verification", ("physics", "comparison"))
+def test_moist_newton_stagnant_and_unsupported_rows(verification, solver_workdir, monkeypatch, case):
     raw = _raw_two_room_opening_case()
     sim = raw["simulation"]
     sim["calc_flag"]["x"] = True
@@ -494,6 +495,15 @@ def test_moist_newton_stagnant_and_unsupported_rows(solver_workdir, monkeypatch,
         out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"fallback_{mode}",
                                  tmp_base_dir=solver_workdir, add_surface=False,
                                  add_moisture_capacity=False)
+        if verification == "physics":
+            for key in ("room_a", "room_b"):
+                x = read_series(path, out, "humidity_x", key)
+                assert len(x) == 6 and all(.003 - 1e-8 <= v <= .006 + 1e-8 for v in x)
+            rates = [read_series(path, out, "vent_flow_rate", branch["key"])
+                     for branch in raw["ventilation_branches"][:3]]
+            if case != "moist_density_isolated":
+                for flow in rates[1:]:
+                    assert list(flow) == pytest.approx(list(rates[0]), rel=0, abs=2e-6)
         if case == "moist_density_isolated":
             x = read_series(path, out, "humidity_x", "isolated")
             assert len(x) == 6 and all(abs(value - .004) < 1e-9 for value in x)
@@ -502,6 +512,9 @@ def test_moist_newton_stagnant_and_unsupported_rows(solver_workdir, monkeypatch,
         assert data
         return data, read_solver_log(path, out)
 
+    if verification == "physics":
+        run("auto_hvac")
+        return
     ref, _ = run("0")
     trial, log = run("newton_moist_coupled")
     if case == "moist_density_isolated":
@@ -515,7 +528,8 @@ def test_moist_newton_stagnant_and_unsupported_rows(solver_workdir, monkeypatch,
 
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
-def test_moist_newton_direct_return_with_idle_humidistat(solver_workdir, monkeypatch, dt):
+@pytest.mark.parametrize("verification", ("physics", "comparison"))
+def test_moist_newton_direct_return_with_idle_humidistat(verification, solver_workdir, monkeypatch, dt):
     """A passive trial must never bypass the RAC control and latent update."""
     from .test_hvac_onoff import _raw_hvac_onoff_case
     from .helpers import read_series_matrix, assert_artifact_no_nan_inf
@@ -548,19 +562,23 @@ def test_moist_newton_direct_return_with_idle_humidistat(solver_workdir, monkeyp
         assert_artifact_no_nan_inf(path, out)
         _, rows = read_series_matrix(path, out, "aircon_sensible_heat")
         assert len(rows) == 6
+        assert all(abs(row[1]) < 1e-3 for row in rows)
+        assert all(abs(q) < 1e-8 for q in read_series(path, out, "aircon_latent_heat", "AC2"))
         assert all(abs(row[0]) < 1e-3 for row in rows[:3])
         assert any(abs(row[0]) > 1. for row in rows[3:])
         data = {p.name: p.read_bytes() for p in path.glob("*.f32.bin")}
         assert "humidity.x.f32.bin" in data and "thermal.temperature.f32.bin" in data
         return data, read_solver_log(path, out)
 
-    ref, _ = run("0")
+    if verification == "comparison":
+        ref, _ = run("0")
     for mode in (None, "newton_moist_coupled"):
         trial, log = run(mode)
         assert "[beta-coupling] newton_moist_coupled accepted=1" in log
         assert "rejection=moist_ineligible" not in log
         assert "[beta-coupling] newton_moist_coupled accepted=0" not in log
-        assert trial == ref
+        if verification == "comparison":
+            assert trial == ref
 
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
@@ -777,7 +795,8 @@ def test_reduced_ptx_direct_heating_fleet(solver_workdir, monkeypatch, dt, balan
 @pytest.mark.parametrize("balance", ["mass","volume"])
 @pytest.mark.parametrize("units", [2,4])
 @pytest.mark.parametrize("with_hrv", [False,True])
-def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balance, units, with_hrv, mixed=False):
+@pytest.mark.parametrize("verification", ("physics", "comparison"))
+def test_reduced_ptx_direct_cooling_fleet(verification, solver_workdir, monkeypatch, dt, balance, units, with_hrv, mixed=False):
     """Wet interacting cooling coils and an OFF interval share one water reduction."""
     import numpy as np
     from .test_hvac_onoff import _raw_hvac_onoff_case
@@ -821,8 +840,9 @@ def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balan
         assert_artifact_no_nan_inf(art,out)
         return lambda field,key: read_series(art,out,field,key),read_solver_log(art,out)
 
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
-    ref,_=run("cool_fleet_ref")
+    if verification == "comparison":
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
+        ref,_=run("cool_fleet_ref")
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     s,log=run("cool_fleet_ptx")
     accepted=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]
@@ -893,6 +913,8 @@ def test_reduced_ptx_direct_cooling_fleet(solver_workdir, monkeypatch, dt, balan
             assert max(abs(v) for v in latent)<.02
         else:
             assert max(latent)>1.
+        if verification == "physics":
+            continue
         assert t[room]==pytest.approx(ref("thermal_temperature",room),rel=0,abs=.004)
         assert x[room]==pytest.approx(ref("humidity_x",room),rel=0,abs=6e-7)
         assert q==pytest.approx(ref("aircon_sensible_heat",ac),rel=0,abs=1.)

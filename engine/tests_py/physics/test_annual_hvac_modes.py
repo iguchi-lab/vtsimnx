@@ -18,7 +18,8 @@ from .helpers import read_series_matrix
 @pytest.mark.physics
 @requires_solver
 @pytest.mark.parametrize("rooms", [(), ("LD",), AC_SET_ROOMS])
-def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, rooms):
+@pytest.mark.parametrize("verification", ("physics", "comparison"))
+def test_annual_ac4_modes(verification, monkeypatch, solver_workdir, capsys, rooms):
     pressure = bool(rooms)
     raw = load_standard_house_source()
     if pressure:
@@ -100,7 +101,7 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, rooms):
                 # Idle acceptances alone do not exercise HVAC selection.
                 for state in ("single", "multiple"):
                     assert stats["by_state"][state]["accepted"] > 0
-                if constraints:
+                if constraints and verification == "comparison":
                     assert stats["by_state"]["single"].get("heating_capacity", 0) > 0
             keys, rows = read_series_matrix(art, out, "vent_flow_rate")
             wind_flow = np.asarray(rows)[:, keys.index("windA->LD")]
@@ -128,6 +129,12 @@ def test_annual_ac4_modes(monkeypatch, solver_workdir, capsys, rooms):
             report(case=name, flow_range_m3s=[wind_flow.min(), wind_flow.max()])
         return np.stack([q, latent, power, unmet])
 
+    if verification == "physics":
+        for limits in (False, True):
+            q, latent, power, unmet = run(f"physics_{limits}", "auto_hvac", limits)
+            assert np.all(latent >= -1e-6)
+            assert np.all(power[(abs(q) + latent) > 1.] > 0.)
+        return
     baseline = run("default")
     sequential = run("sequential", "sequential_hvac")
     automatic = run("auto", "auto_hvac")

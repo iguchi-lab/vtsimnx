@@ -534,7 +534,8 @@ def test_coupled_capacity_roots_tolerate_small_input_changes(field, delta, moist
 
 
 @pytest.mark.parametrize("method", ["rh95", "coil_aoaf"])
-def test_newton_capacity_after_humidity_change(method, tmp_path, monkeypatch):
+@pytest.mark.parametrize("verification", ("physics", "comparison"))
+def test_newton_capacity_after_humidity_change(verification, method, tmp_path, monkeypatch):
     """At one minute, a 5 K capacity trial used to reverse the coil load."""
     from tests_py.physics.helpers import read_series, run_from_raw
     from vtsimnx.models.room_ac import make_room_ac_spec
@@ -558,10 +559,28 @@ def test_newton_capacity_after_humidity_change(method, tmp_path, monkeypatch):
                                 add_moisture_capacity=False)
         if mode == "auto_hvac":
             assert out["metrics"]["auto_hvac"]["by_state"]["single"]["accepted"] > 0
+        if verification == "physics":
+            def series(field, key="AC"):
+                return np.asarray(read_series(art, out, field, key), dtype=float)
+            tr, ts = series("thermal_temperature", "room"), series("thermal_temperature")
+            xr, xs = series("humidity_x", "room"), series("humidity_x")
+            mass = series("vent_mass_flow_rate", "AC->room")
+            q = series("aircon_sensible_heat") + series("aircon_latent_heat")
+            assert len(q) == 600 and np.all((q >= -.03) & (q <= 2800.03))
+            assert np.all(ts[:540] >= 5. - 1e-5)
+            np.testing.assert_allclose(q[540:], 0., atol=1e-8, rtol=0)
+            np.testing.assert_allclose(q, mass*(1006.*(tr-ts) + (2500800.+1846.*tr)*xr
+                                                 - (2500800.+1846.*ts)*xs), atol=.03, rtol=0)
+            np.testing.assert_allclose(.8*np.diff(xr, prepend=.018),
+                                       .06*(series("humidity_x", "outside")-xr)+mass*(xs-xr),
+                                       atol=1e-8, rtol=0)
         return [read_series(art, out, field, key) for field, key in (
             ("thermal_temperature", "room"), ("thermal_temperature", "AC"),
             ("humidity_x", "room"), ("aircon_power", "AC"))]
 
+    if verification == "physics":
+        solve("auto_hvac")
+        return
     reference = solve("sequential_hvac")
     actual = solve("auto_hvac")
     for a, b, tol in zip(actual, reference, (1e-4, 1e-4, 1e-7, 0.01)):
