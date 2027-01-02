@@ -1,4 +1,4 @@
-name: Annual airflow assessment 1032
+name: Compare three versions on eight annual cases 1032
 on:
   push:
     branches: [validation/1022-coupled-only]
@@ -7,35 +7,13 @@ permissions:
   contents: read
   actions: read
 jobs:
-  build:
-    outputs:
-      solver: ${{ steps.artifact.outputs.artifact-id }}
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: b2ca2431b9664410d7b9bd5a857383193487dd18
-      - run: |
-          bash engine/scripts/install_solver_apt_deps.sh
-          cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
-          cmake --build engine/build-solver -j"$(nproc)" --target vtsimnx_solver
-      - uses: actions/upload-artifact@v4
-        id: artifact
-        with:
-          name: strict-direct-probe
-          path: engine/build/vtsimnx_solver
-          if-no-files-found: error
-          retention-days: 3
   strict-direct:
-    needs: build
-    if: always() && !cancelled() && needs.build.outputs.solver != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        group: [humidity-4, humidity-6, reheat-50, reheat-55, reheat-60, tokyo-4-sensible, tokyo-4-enthalpy, tokyo-6-sensible, tokyo-6-enthalpy, duct-4-sensible, duct-6-sensible, duct-4-enthalpy, duct-6-enthalpy, tx-0, tx-1]
+        group: [duct-wet-temp, duct-wet-humid, duct-dry-temp, duct-dry-humid, ac4-wet-temp, ac4-wet-humid, ac4-dry-temp, ac4-dry-humid]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,6 +23,8 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: 53303892170
           name: strict-direct-probe
           path: binaries/strict
       - uses: actions/download-artifact@v4
@@ -56,30 +36,17 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 50784201444
-          name: pinned-tokyo-weather
-          path: .
-      - name: Compare annual power, residuals and iterations
+          run-id: 53303255697
+          name: previous-283
+          path: binaries/old
+      - name: Compare v2.8.3 v2.9.0 and candidate
         env:
           PYTHONPATH: .:engine
           OPENBLAS_NUM_THREADS: '1'
           OMP_NUM_THREADS: '1'
-          MKL_NUM_THREADS: '1'
           GROUP: ${{ matrix.group }}
         run: |
-          set -euo pipefail
           python -m pip install ".[dev,engine]"
-          chmod +x binaries/strict/vtsimnx_solver binaries/before/vtsimnx_solver
-          echo "8ffd295e46603768d9df0b512125285144e5b282e7eebdd22d7581d0af331440  binaries/before/vtsimnx_solver" | sha256sum -c -
-
-          mkdir -p reports
-          printf "%s\n" "Production candidate: b2ca2431b9664410d7b9bd5a857383193487dd18; native rejection" > reports/candidate-sha.txt
-          python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --before binaries/before/vtsimnx_solver --group "$GROUP" --reports reports
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: strict-direct-${{ matrix.group }}
-          path: reports/
-          if-no-files-found: warn
-          retention-days: 3
-
+          chmod +x binaries/*/vtsimnx_solver
+          sha256sum binaries/*/vtsimnx_solver
+          python validation/1032_compare.py "$GROUP"
