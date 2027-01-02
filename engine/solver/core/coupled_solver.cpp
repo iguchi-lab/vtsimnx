@@ -718,7 +718,9 @@ struct CoupledSystem {
             if (j<0 || j>=nt || controlled[j] || extra[room->second]) return false;
             controlled[j] = true;
             outlets.push_back(i);
-            if (water && ac.current_mode==AirconRequestedMode::Cooling) {
+            // Ideal loads remove moisture in the room, without a physical coil.
+            if (water && ac.current_mode==AirconRequestedMode::Cooling &&
+                !aircon::humidity_control::idealRoomLoad(ac)) {
                 const auto inlet=airconInlet(i);
                 if (!inlet) return false;
                 reducedCooling.push_back({i,*inlet});
@@ -1297,6 +1299,11 @@ struct TrialCandidate {
         const double ti=model.temperatureAt(*inlet,model.x);
         const double xi = ev.humidityAt(model.tg,*inlet);
         const double xo = ev.humidityAt(model.tg,model.vertexAtRow[i]);
+        if (aircon::humidity_control::idealRoomLoad(ac)) {
+            duties.emplace_back(model.vertexAtRow[i],thermal_moist_air::signedSensibleHeatW(
+                ti,xi,model.x[i],xi,flow.equivalent,model.moist.enabled));
+            return true;
+        }
         std::optional<double> checkedSupplyX;
         const bool reheat=ac.current_mode==AirconRequestedMode::Cooling && aircon::humidity_control::simultaneous(ac);
         if (ac.current_mode==AirconRequestedMode::Cooling) {
@@ -1324,7 +1331,8 @@ struct TrialCandidate {
         if (!newton::fullRank(ev.jac)) return reject("full_jacobian");
         for (int i : model.outlets) {
             const auto& ac = model.tg[model.vertexAtRow[i]];
-            if (!model.water && ac.calc_p && !aircon::capacity::directRoomUnit(ac)) continue;
+            if (!model.water && (aircon::humidity_control::idealRoomLoad(ac) ||
+                (ac.calc_p && !aircon::capacity::directRoomUnit(ac)))) continue;
             const auto flow = coilFlow(ac);
             if (model.water) {
                 if (!verifyMoistAircon(i,flow)) return false;

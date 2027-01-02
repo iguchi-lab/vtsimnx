@@ -393,6 +393,7 @@ def test_one_capacity_limited_humidistat_keeps_other_room_on_target(mode, capaci
     if reverse:
         raw["aircon"].reverse()
     s = run(raw)
+    assert min(s("thermal_temperature", "AC2")) >= 0.0
     # The weak unit may miss RH, but its feasible boundary must be reflected
     # in the other room, whose coil and 20 kW capacity both have headroom.
     assert max(abs(s("aircon_room_rh", "AC2") - 58.0)) < .05

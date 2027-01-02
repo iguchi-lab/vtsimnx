@@ -339,6 +339,20 @@ void testHeatingRestartRetry(SimulationConstants constants) {
     aircon.initializeModels(thermal, logs, 0);
     constants.airconRestartBandExplicit = true;
     simulation::test_hooks::ScopedAirconIterationOverride coldHook(coldOutletTrial);
+    // A reverse trial cannot justify shutdown while the free room
+    // still needs heat. Then check the same retry at zero demand.
+    ductUnit.current_requested_pre_temp = ductUnit.current_pre_temp = 21.;
+    coldOutletModes.clear();
+    threw = false;
+    try {
+        run();
+    } catch (const simulation::OppositeModeOutletTemperatureError&) {
+        threw = true;
+    }
+    expectTrue(threw && metrics.offOutletRetryRejected == 1 &&
+               coldOutletModes == std::vector<std::string>{"HEATING", "OFF"},
+               "free room demand rejects a provisional shutdown");
+    ductUnit.current_requested_pre_temp = ductUnit.current_pre_temp = 19.8;
     coldOutletModes.clear();
     run();
     expectTrue(coldOutletModes == std::vector<std::string>{"HEATING", "OFF"} &&

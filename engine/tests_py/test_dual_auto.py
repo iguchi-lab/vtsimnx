@@ -197,7 +197,8 @@ def test_final_transport_after_auto_retries(moist, solver, tmp_path, monkeypatch
     final = metrics["hvac_final"]
     assert metrics["auto_band"]["attempts"] > final["steps"]
     assert final["steps"] == metrics["solve_timesteps"] == 8
-    assert final["final_coupled"] == 0 and final["final_sequential"] == 8
+    coupled = 0 if solver == "sequential_hvac" else 8
+    assert final["final_coupled"] == coupled and final["final_sequential"] == 8 - coupled
     # The fixture has no pressure network, so dry AUTO selection is ineligible.
     assert "auto_hvac" not in metrics
 

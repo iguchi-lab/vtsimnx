@@ -35,7 +35,10 @@ inline bool feasibleRacTrial(const VertexProperties& ac, double inlet, double xI
     const bool heating = mode == OperationMode::Heating;
     const bool fanOwner=aircon::airflow::ductTemperatureControl(ac);
     // Keep #286 as a separate numerical guard, not an equipment rating.
-    if ((heating && outlet>60.) || (!heating && outlet<5.)) {
+    // Humidistats own a configured coil floor. Temperature-priority
+    // equipment retains the independent 5 C numerical outlet guard.
+    const double lower = aircon::humidity_control::enabled(ac) ? ac.min_coil_temperature : 5.;
+    if ((heating && outlet>60.) || (!heating && outlet<lower)) {
         // A temperature-priority individual unit retains its dedicated
         // guard. An outer humidity/fan command must be changed and solved
         // again before any provisional state can be accepted.

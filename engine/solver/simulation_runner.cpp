@@ -643,7 +643,8 @@ struct OutletOffTrial {
     bool hasDemand(ThermalNetwork& network, const SimulationConstants& c) const {
         const double room = network.getNode(unit.set_node).current_t;
         return !std::isfinite(room) || aircon::onoff::temperatureWouldRestart(
-            scheduled,room,unit.current_requested_pre_temp,effectiveAirconTemperatureToleranceK(c));
+            scheduled,room,unit.current_requested_pre_temp,
+            aircon::onoff::restartBandK(effectiveAirconTemperatureToleranceK(c),c.airconRestartBandK));
     }
     ~OutletOffTrial() { unit.current_mode = scheduled; }
 };
