@@ -1580,17 +1580,21 @@ static bool retryPressureSeed(const CoupledSystem& model, Vec& y, Evaluation& ev
 // The line search never commits a temperature outside its domain. Give
 // the controller the same reverse-duty signal as the thermal domain check.
 // The independent OFF solve must still prove that the room needs no load.
-static void checkRejectedOutlet(const TrialInputs& in, const CoupledSystem& model,
+static void checkRejectedState(const TrialInputs& in, const CoupledSystem& model,
                                 const Vec& y, const Evaluation& ev) {
-    if (!in.controlOnly || in.solveDuct || model.outlets.empty()) return;
+    if (!in.controlOnly || in.solveDuct) return;
     const Vec d = newton::direction(ev.jac,ev.residual);
     if (!d.size()) return;
-    for (int i : model.outlets) {
+    for (int i = 0; i < model.nt; ++i) {
         const auto& unit = model.tg[model.vertexAtRow[i]];
         const int j = model.np+i;
-        if (aircon::airflow::oppositeOutlet(unit,y[j]+d[j],
+        const double t = y[j]+d[j];
+        if (!simulation::detail::couplingTemperatureUnphysical(t)) continue;
+        const auto detail = "node=" + unit.key + ", Newton trial T_C=" + std::to_string(t);
+        if (aircon::airflow::oppositeOutlet(unit,t,
                 simulation::detail::kCouplingTemperatureAbsMin,simulation::detail::kCouplingTemperatureAbsMax))
-            throw simulation::OppositeModeOutletTemperatureError("reverse Newton outlet",unit.key);
+            throw simulation::OppositeModeOutletTemperatureError(detail,unit.key);
+        if (model.outlets.empty()) throw simulation::ThermalDomainError(detail);
     }
 }
 
@@ -1645,7 +1649,7 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
             // temperature. A bounded trial must still prove unmet demand.
             ductTrial.failedSetpoint = true;
             if (ductTrial.tryLimit(ev)) continue;
-            checkRejectedOutlet(inputs,model,y,ev);
+            checkRejectedState(inputs,model,y,ev);
             return reject("newton_step");
         }
     }

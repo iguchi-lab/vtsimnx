@@ -20,7 +20,7 @@ def test_dry_default_newton_vs_sequential(solver_workdir, monkeypatch, dt, balan
 
 @pytest.mark.parametrize("dt", [60, 3600])
 @pytest.mark.parametrize("balance", ["volume", "mass"])
-def test_newton_warm_start(solver_workdir, monkeypatch, dt, balance):
+def test_newton_alias_solves_full_system(solver_workdir, monkeypatch, dt, balance):
     _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity=False,
                     seed_mode="newton")
 
@@ -335,7 +335,7 @@ def _check_non_hvac(solver_workdir, monkeypatch, dt, balance, humidity, enthalpy
     elif seed_mode:
         trials = [line for line in new[-1].splitlines() if f"[beta-coupling] {seed_mode} " in line]
         assert len(trials) == 6, trials
-        assert all("method=newton " in line and "direct=0" in line for line in trials)
+        assert all("method=newton " in line and "direct=1" in line and "accepted=1" in line for line in trials)
         assert any("accepted=1" in line for line in trials), trials
     elif enthalpy:
         # The experimental Newton trial is never automatically selected.
@@ -436,7 +436,7 @@ def test_sensible_transport_with_generation(solver_workdir, monkeypatch, dt, ini
 
 
 @pytest.mark.parametrize("excluded", ["uncoupled", "relaxation", "condensation", "enthalpy", "humidity_relaxation"])
-def test_dry_default_only_applies_to_supported_inputs(solver_workdir, monkeypatch, excluded):
+def test_default_selects_coupled_equations(solver_workdir, monkeypatch, excluded):
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     raw = _raw_two_room_opening_case()
     if excluded != "relaxation":
@@ -459,11 +459,16 @@ def test_dry_default_only_applies_to_supported_inputs(solver_workdir, monkeypatc
                             tmp_base_dir=solver_workdir, add_surface=False,
                             add_capacity=True, add_moisture_capacity=False)
     log = read_solver_log(art, out)
-    if excluded == "enthalpy":
-        assert "[beta-coupling] newton_moist_coupled accepted=1" in log
-        assert all("newton_moist_coupled" in line for line in log.splitlines() if "[beta-coupling]" in line)
-    else:
-        assert "[beta-coupling]" not in log
+    expected = {
+        "uncoupled": "newton_direct",
+        "relaxation": "newton_direct",
+        "condensation": "newton_hvac",
+        "humidity_relaxation": "newton_hvac",
+        "enthalpy": "newton_moist_coupled",
+    }
+    trials = [line for line in log.splitlines() if "[beta-coupling]" in line and "accepted=" in line]
+    assert len(trials) >= out["metrics"]["solve_timesteps"] == 6
+    assert all(f"{expected[excluded]} accepted=1" in line and "direct=1" in line for line in trials)
 
 
 @pytest.mark.parametrize("case", ["moist_density_isolated", "relaxed", "disabled"])
@@ -510,7 +515,7 @@ def test_moist_newton_stagnant_and_unsupported_rows(solver_workdir, monkeypatch,
 
 
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
-def test_moist_newton_direct_return_fallback(solver_workdir, monkeypatch, dt):
+def test_moist_newton_direct_return_with_idle_humidistat(solver_workdir, monkeypatch, dt):
     """A passive trial must never bypass the RAC control and latent update."""
     from .test_hvac_onoff import _raw_hvac_onoff_case
     from .helpers import read_series_matrix, assert_artifact_no_nan_inf
@@ -528,8 +533,7 @@ def test_moist_newton_direct_return_fallback(solver_workdir, monkeypatch, dt):
     raw["aircon"] = _raw_hvac_onoff_case()["aircon"]
     raw["aircon"][0].update(set="room_a", outside="out_h", pre_temp=26.,
                             mode=["OFF"]*3 + ["COOLING"]*3)
-    # Temperature-priority fleets now use reduced PTX; humidity-priority
-    # equipment must still remain on the ordinary controller.
+    # An idle humidistat adds passive transport without an active coil row.
     idle = deepcopy(raw["aircon"][0])
     idle.update(key="AC2",set="room_b",mode=["OFF"]*6,control_mode="humidity_priority",pre_rh=60.)
     raw["aircon"].append(idle)
@@ -553,9 +557,9 @@ def test_moist_newton_direct_return_fallback(solver_workdir, monkeypatch, dt):
     ref, _ = run("0")
     for mode in (None, "newton_moist_coupled"):
         trial, log = run(mode)
-        assert "[beta-coupling] newton_moist_coupled accepted=0" in log
-        assert "rejection=moist_ineligible" in log
-        assert "[beta-coupling] newton_moist_coupled accepted=1" not in log
+        assert "[beta-coupling] newton_moist_coupled accepted=1" in log
+        assert "rejection=moist_ineligible" not in log
+        assert "[beta-coupling] newton_moist_coupled accepted=0" not in log
         assert trial == ref
 
 

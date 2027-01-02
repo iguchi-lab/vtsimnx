@@ -128,6 +128,9 @@ def test_mixed_heating_and_wet_capacity_limit(solver_workdir, method):
     qs = read_series(art, out, "aircon_sensible_heat", "AC")
     ql = read_series(art, out, "aircon_latent_heat", "AC")
     assert min(ql) > 1.
-    assert [a + b for a, b in zip(qs, ql)] == pytest.approx([499.99] * 6, abs=.001)
+    # Test the physical 500 W cap, independent of the solver's interior offset.
+    total = [a + b for a, b in zip(qs, ql)]
+    assert max(total) <= 500.
+    assert total == pytest.approx([500.] * 6, abs=.001, rel=0)
     qh = read_series(art, out, "aircon_sensible_heat", "AC2")
     assert all(0. < q < 5000. for q in qh)

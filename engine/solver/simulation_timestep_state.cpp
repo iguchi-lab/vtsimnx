@@ -23,51 +23,35 @@
 namespace simulation {
 namespace {
 
-enum class Bucket { Idle, Single, Multiple, Duct };
-const char* bucketName(Bucket bucket) {
-    switch (bucket) {
-        case Bucket::Idle: return "idle";
-        case Bucket::Single: return "single";
-        case Bucket::Multiple: return "multiple";
-        case Bucket::Duct: return "duct";
-    }
-    return "unknown";
-}
-
-// The preset determines the diagnostic bucket, not future solver eligibility.
-struct AutomaticSelection {
-    std::optional<Bucket> bucket;
-    const char* skipped;
-
-    void finish(const AutomaticTrial& trial, bool coupled,
-                TimestepSolveMetrics& run) const {
-        run.autoFinal.record(coupled);
-        run.autoSelected += skipped == nullptr;
-        run.autoTrials += trial.attempted();
-        run.autoAccepted += trial.accepted();
-        run.recordAutoStep(bucket ? bucketName(*bucket) : "excluded", skipped ? skipped : trial.outcome());
-    }
-};
-
-std::optional<AutomaticSelection> selectAutomaticTrial(Context& ctx) {
+// The schedule labels diagnostics only. Fixed and variable fan commands
+// both use coupled transport, including circuits without a pressure datum.
+const char* selectAutomaticTrial(Context& ctx) {
     const auto& keys = ctx.aircon.getAirconKeys();
     const auto& constants = ctx.constants;
     const coupled_solver::TrialMode mode(keys.empty() ? coupling_options::requestedMode()
         : coupled_solver::selectedMode(ctx.ventilation, ctx.thermal, constants));
-    if (!mode.automatic()) return std::nullopt;
+    if (!mode.automatic()) return nullptr;
     if (!constants.pressureCalc || !constants.temperatureCalc || constants.moistEnthalpyEnabled)
-        return AutomaticSelection{std::nullopt, "ineligible"};
+        return "excluded";
 
-    Bucket bucket = Bucket::Idle;
+    ctx.automatic.state = AutomaticTrial::State::Ready;
+    int running = 0;
     for (const auto& key : keys) {
         const auto& unit = ctx.thermal.getNode(key);
         if (!unit.on) continue;
-        if (aircon::airflow::isDuctCentralModel(unit)) { bucket = Bucket::Duct; break; }
-        bucket = bucket == Bucket::Idle ? Bucket::Single : Bucket::Multiple;
+        if (aircon::airflow::isDuctCentralModel(unit)) return "duct";
+        ++running;
     }
-    // A prescribed fan still uses the coupled transport equations.
-    ctx.automatic.state = AutomaticTrial::State::Ready;
-    return AutomaticSelection{bucket, nullptr};
+    return running == 0 ? "idle" : running == 1 ? "single" : "multiple";
+}
+
+void recordAutomaticTrial(const char* bucket, const AutomaticTrial& trial,
+                          bool coupled, TimestepSolveMetrics& run) {
+    run.autoFinal.record(coupled);
+    run.autoSelected += trial.enabled();
+    run.autoTrials += trial.attempted();
+    run.autoAccepted += trial.accepted();
+    run.recordAutoStep(bucket,trial.enabled() ? trial.outcome() : "ineligible");
 }
 
 void appendTimestepDiagnostics(TimestepSolveMetrics& runMetrics,
@@ -249,7 +233,7 @@ void advanceTimestep(TimestepStateUpdater& state,
         appendTimestepDiagnostics(runMetrics, stepMetrics, timestepIndex);
         if (constants.temperatureCalc && !airconController.getAirconKeys().empty())
             runMetrics.hvacFinal.record(stepMetrics.lastCoupled);
-        if (selection) selection->finish(ctx.automatic, stepMetrics.lastCoupled, runMetrics);
+        if (selection) recordAutomaticTrial(selection, ctx.automatic, stepMetrics.lastCoupled, runMetrics);
         accumulateTimestepMetrics(runMetrics, stepMetrics, static_cast<std::size_t>(timestepIndex + 1));
     }
     airconController.endOnOffDurationTimestep(thermalNetwork);

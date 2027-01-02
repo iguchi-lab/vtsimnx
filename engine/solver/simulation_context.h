@@ -21,14 +21,14 @@ class AirconController;
 
 namespace simulation {
 
-// One automatic selection per timestep. A new boundary can reuse the
-// selection, but a discarded timestep must not repeat a failed trial.
+// Record the first transport outcome of the current timestep attempt.
+// Discarded attempts cannot determine the next attempt's solver.
 struct AutomaticTrial {
-    enum class State { Disabled, Ready, Accepted, Rejected, SequentialRetry };
+    enum class State { Disabled, Ready, Accepted, Rejected };
     State state = State::Disabled;
     const char* rejection = nullptr;
 
-    bool enabled() const { return state != State::Disabled && state != State::SequentialRetry; }
+    bool enabled() const { return state != State::Disabled; }
     bool attempted() const { return state != State::Disabled && state != State::Ready; }
     bool accepted() const { return state == State::Accepted; }
     void record(bool solved, const char* reason = nullptr) {
@@ -42,9 +42,8 @@ struct AutomaticTrial {
         return rejection ? rejection : "unknown_rejection";
     }
     void retryStep() {
-        if (!attempted()) return;
-        state = State::SequentialRetry;
-        if (!rejection) rejection = "timestep_retry";
+        if (enabled()) state = State::Ready;
+        rejection = nullptr;
     }
 };
 

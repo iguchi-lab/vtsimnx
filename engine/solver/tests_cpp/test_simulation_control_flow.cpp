@@ -57,17 +57,18 @@ void testAutomaticTrial() {
                "fixed-fan success discards the failed fan reason");
     expectTrue(trial.enabled() && trial.accepted(), "boundary retry preserves first outcome");
     trial.retryStep();
-    expectTrue(!trial.enabled() && trial.attempted() && !trial.accepted() &&
-               trial.rejection && std::string(trial.rejection) == "timestep_retry",
-               "discarded timestep uses sequential recovery");
+    expectTrue(trial.enabled() && !trial.attempted() && !trial.accepted() && !trial.rejection,
+               "discarded timestep starts a new coupled attempt");
     trial = initial;
     trial.record(false, "rac_capacity");
     trial.record(true);
     expectTrue(std::string(trial.outcome()) == "rac_capacity", "retain the first failed selection");
     expectTrue(trial.enabled() && trial.attempted() && !trial.accepted(), "changed boundary remains eligible");
     trial.retryStep();
-    expectTrue(!trial.enabled() && std::string(trial.rejection) == "rac_capacity",
-               "recovery retains original rejection");
+    expectTrue(trial.enabled() && !trial.attempted() && !trial.rejection,
+               "previous failure cannot disable a coupled retry");
+    trial.record(true);
+    expectTrue(trial.accepted(), "successful retry is recorded");
 }
 
 void testAirflowRetryState() {

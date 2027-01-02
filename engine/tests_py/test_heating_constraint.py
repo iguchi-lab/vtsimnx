@@ -122,7 +122,9 @@ def test_moist_heating_capacity_preserves_balances(dt, flow, pressure, solver,
     np.testing.assert_allclose(xs[active], xr[active], atol=1e-8, rtol=0)
     np.testing.assert_allclose(latent, 0., atol=1e-8, rtol=0)
     assert np.all(heat <= rating + 0.02)
-    np.testing.assert_allclose(heat[active], rating, atol=0.03, rtol=0)
+    np.testing.assert_allclose(mass_flow[active], 1.2*flow, atol=1e-8, rtol=0)
+    if solver != "sequential_hvac":
+        assert np.all(supply[active] <= 60.)
     np.testing.assert_allclose(heat[~active], 0., atol=1e-8, rtol=0)
     np.testing.assert_allclose(heat, independent_heat, atol=0.02, rtol=0)
     assert np.all(room[active] < 21.)
@@ -133,10 +135,20 @@ def test_moist_heating_capacity_preserves_balances(dt, flow, pressure, solver,
     loss = 500. + 0.06 * (1006. + 1846. * x)
     temperature = initial
     expected = []
+    expected_heat = []
+    coil = 1.2 * flow * (1006. + 1846. * x)
     for on in active:
-        q = rating if on else 0.
-        temperature = (storage/dt*temperature + loss*ambient + q) / (storage/dt + loss)
+        # Solve the room balance with Q = min(rating, coil*(60 - T_room)).
+        # The comparison binary predates the coupled outlet guard.
+        rhs = storage/dt*temperature + loss*ambient
+        diagonal = storage/dt + loss
+        at_guard = (rhs + coil*60.) / (diagonal + coil)
+        ceiling = rating if solver == "sequential_hvac" else min(rating, coil*(60. - at_guard))
+        q = ceiling if on else 0.
+        temperature = (rhs + q) / diagonal
         expected.append(temperature)
+        expected_heat.append(q)
+    np.testing.assert_allclose(heat, expected_heat, atol=0.03, rtol=0)
     np.testing.assert_allclose(room, expected, atol=1e-4, rtol=0)
     residual = storage/dt*np.diff(room, prepend=initial) + loss*(room-ambient) - independent_heat
     np.testing.assert_allclose(residual, 0., atol=0.03, rtol=0)

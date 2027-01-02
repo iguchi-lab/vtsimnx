@@ -514,24 +514,42 @@ bool capacityDependsOnHumidity(InnerCouplingContext& ctx) {
     return false;
 }
 
-// Preserve the existing invalid-inflow diagnostic instead of allowing a
-// simultaneous T/X trial to hide an invalid first thermal candidate.
-bool validPrescribedHumidity(const ThermalNetwork& thermal) {
-    const auto& graph = thermal.getGraph();
-    for (auto v : graph.vertices())
-        if (detail::couplingHumidityUnphysical(graph[v].current_x)) return false;
-    return true;
+// A prescribed inflow is data, not a reason to change numerical methods.
+// Identify the source and its downstream balance before assembling TX.
+void validatePrescribedHumidity(InnerCouplingContext& ctx) {
+    const auto& graph = ctx.thermal.getGraph();
+    for (auto v : graph.vertices()) {
+        const auto& node = graph[v];
+        if (!detail::couplingHumidityUnphysical(node.current_x)) continue;
+        std::string detailText = "invalid humidity at " + node.key +
+            ", x_kg_kg=" + std::to_string(node.current_x);
+        const auto& vg = ctx.ventilation.getGraph();
+        for (auto e : vg.edges()) {
+            const auto& edge = vg[e];
+            if (!edge.current_enabled || edge.current_vol == 0.) continue;
+            const auto from = edge.current_vol > 0. ? vg.source(e) : vg.target(e);
+            const auto to = edge.current_vol > 0. ? vg.target(e) : vg.source(e);
+            if (vg[from].key != node.key) continue;
+            detailText += ", receiving node=" + vg[to].key;
+            if (ctx.constants.moistEnthalpyEnabled)
+                throw ThermalDomainError(detailText + ", inlet T_C=" + std::to_string(node.current_t));
+            break;
+        }
+        throw Error(ErrorCode::HumidityNotConverged,detailText);
+    }
 }
 
 // Reopen the selected solver on a changed boundary; the controller retains
 // ownership of capacity and fan commands.
 coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx) {
+    const auto boundary = ctx.changedBoundary;
     ctx.changedBoundary = {};
     // A forced HVAC mode must not turn pressure-only runs into PT.
     if (!needsInnerCoupledIteration(ctx.constants)) return coupled_solver::TrialMode{};
     const coupled_solver::TrialMode mode(coupled_solver::selectedMode(ctx.ventilation, ctx.thermal, ctx.constants));
-    if (!ctx.constants.pressureCalc)
-        return mode.coupled() && !validPrescribedHumidity(ctx.thermal) ? coupled_solver::TrialMode{} : mode;
+    if (mode.coupled() && !ctx.constants.pressureCalc) validatePrescribedHumidity(ctx);
+    if (mode.moist() && !boundary.empty() && ctx.constants.logVerbosity > 0)
+        ctx.logs << "[beta-coupling] retry moist " << boundary << '\n';
     return mode;
 }
 

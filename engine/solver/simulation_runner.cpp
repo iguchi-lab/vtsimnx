@@ -769,13 +769,6 @@ static void solveWithBand(simulation::Context& ctx, TimestepResult& timestepResu
     // No mandatory all-OFF prediction. A converged first candidate is
     // directly committed. Rejected boundary choices restore the original
     // timestep state, never an already committed temperature or humidity.
-    const auto selection = ctx.automatic;
-    // AUTO retries discard the solver selection too. Within one selected
-    // mode the heating restart bands retain failed solver history.
-    const auto restoreAuto = [&](ThermalChange change) {
-        start.restore(ctx, change);
-        ctx.automatic = selection;
-    };
     simulation::AutoBandProfile profile;
     profile.steps = 1;
     std::optional<simulation::Error> failedOn;
@@ -798,14 +791,14 @@ static void solveWithBand(simulation::Context& ctx, TimestepResult& timestepResu
             band.canSelectEarly = false;
         } catch (const simulation::Error&) {
             if (!failedOn) throw;
-            restoreAuto(ThermalChange::Pattern);
+            start.restore(ctx, ThermalChange::Pattern);
             throw *failedOn;
         }
         profile.discardedIterations += metrics->coupledIterations;
         profile.discardedPressureSolves += metrics->pressureSolveCalls;
         profile.discardedMs += std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - begin).count();
-        restoreAuto(failedOn ? ThermalChange::Pattern : ThermalChange::AirconValues);
+        start.restore(ctx, failedOn ? ThermalChange::Pattern : ThermalChange::AirconValues);
         // reconsider() runs before commit. A violated OFF bound would
         // restart this unit, so return the original failure without cycling.
         if (failedOn && band.choices.front().second != AirconRequestedMode::Off) throw *failedOn;
@@ -823,14 +816,12 @@ void simulation::detail::solveIntoScratch(simulation::Context& ctx, TimestepResu
     TimestepAttemptStart start(ctx.aircon.attemptStateBuffer());
     AutoBandControl band(ctx);
     start.capture(ctx);
-    const auto selection=ctx.automatic;
     auto& graph=thermalNetwork.getGraph();
     for(int pass=0;pass<10;++pass) {
         solveWithBand(ctx,timestepResultOut,start,band);
         if (people::consistent(graph)) return;
         const auto temperatures = people::roomTemperatures(graph);
         start.restore(ctx,ThermalChange::AirconValues);
-        ctx.automatic=selection;
         people::reselect(graph, temperatures);
         // AUTO and equipment retries must restore the newly selected source branch.
         start.capture(ctx);
