@@ -559,21 +559,20 @@ def test_newton_capacity_after_humidity_change(verification, method, tmp_path, m
                                 add_moisture_capacity=False)
         if mode == "auto_hvac":
             assert out["metrics"]["auto_hvac"]["by_state"]["single"]["accepted"] > 0
-        if verification == "physics":
-            def series(field, key="AC"):
-                return np.asarray(read_series(art, out, field, key), dtype=float)
-            tr, ts = series("thermal_temperature", "room"), series("thermal_temperature")
-            xr, xs = series("humidity_x", "room"), series("humidity_x")
-            mass = series("vent_mass_flow_rate", "AC->room")
-            q = series("aircon_sensible_heat") + series("aircon_latent_heat")
-            assert len(q) == 600 and np.all((q >= -.03) & (q <= 2800.03))
-            assert np.all(ts[:540] >= 5. - 1e-5)
-            np.testing.assert_allclose(q[540:], 0., atol=1e-8, rtol=0)
-            np.testing.assert_allclose(q, mass*(1006.*(tr-ts) + (2500800.+1846.*tr)*xr
-                                                 - (2500800.+1846.*ts)*xs), atol=.03, rtol=0)
-            np.testing.assert_allclose(.8*np.diff(xr, prepend=.018),
-                                       .06*(series("humidity_x", "outside")-xr)+mass*(xs-xr),
-                                       atol=1e-8, rtol=0)
+        def series(field, key="AC"):
+            return np.asarray(read_series(art, out, field, key), dtype=float)
+        tr, ts = series("thermal_temperature", "room"), series("thermal_temperature")
+        xr, xs = series("humidity_x", "room"), series("humidity_x")
+        mass = series("vent_mass_flow_rate", "AC->room")
+        q = series("aircon_sensible_heat") + series("aircon_latent_heat")
+        assert len(q) == 600 and np.all((q >= -.03) & (q <= 2800.03))
+        assert np.all(ts[:540] >= 5. - 1e-5)
+        np.testing.assert_allclose(q[540:], 0., atol=1e-8, rtol=0)
+        np.testing.assert_allclose(q, mass*(1006.*(tr-ts) + (2500800.+1846.*tr)*xr
+                                             - (2500800.+1846.*ts)*xs), atol=.03, rtol=0)
+        np.testing.assert_allclose(.8*np.diff(xr, prepend=.018),
+                                   .06*(series("humidity_x", "outside")-xr)+mass*(xs-xr),
+                                   atol=1e-8, rtol=0)
         return [read_series(art, out, field, key) for field, key in (
             ("thermal_temperature", "room"), ("thermal_temperature", "AC"),
             ("humidity_x", "room"), ("aircon_power", "AC"))]
@@ -581,7 +580,8 @@ def test_newton_capacity_after_humidity_change(verification, method, tmp_path, m
     if verification == "physics":
         solve("auto_hvac")
         return
-    reference = solve("sequential_hvac")
+    reference = solve("auto_hvac")
+    raw["ventilation_branches"].reverse()
     actual = solve("auto_hvac")
     for a, b, tol in zip(actual, reference, (1e-4, 1e-4, 1e-7, 0.01)):
         assert len(a) == 600 and np.isfinite(a).all()

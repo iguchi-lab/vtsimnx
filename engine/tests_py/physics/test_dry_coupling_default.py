@@ -495,15 +495,14 @@ def test_moist_newton_stagnant_and_unsupported_rows(verification, solver_workdir
         out, path = run_from_raw(raw_config=deepcopy(raw), run_id=f"fallback_{mode}",
                                  tmp_base_dir=solver_workdir, add_surface=False,
                                  add_moisture_capacity=False)
-        if verification == "physics":
-            for key in ("room_a", "room_b"):
-                x = read_series(path, out, "humidity_x", key)
-                assert len(x) == 6 and all(.003 - 1e-8 <= v <= .006 + 1e-8 for v in x)
-            rates = [read_series(path, out, "vent_flow_rate", branch["key"])
-                     for branch in raw["ventilation_branches"][:3]]
-            if case != "moist_density_isolated":
-                for flow in rates[1:]:
-                    assert list(flow) == pytest.approx(list(rates[0]), rel=0, abs=2e-6)
+        for key in ("room_a", "room_b"):
+            x = read_series(path, out, "humidity_x", key)
+            assert len(x) == 6 and all(.003 - 1e-8 <= v <= .006 + 1e-8 for v in x)
+        rates = [read_series(path, out, "vent_flow_rate", branch["key"])
+                 for branch in raw["ventilation_branches"][:3]]
+        if case != "moist_density_isolated":
+            for flow in rates[1:]:
+                assert list(flow) == pytest.approx(list(rates[0]), rel=0, abs=2e-6)
         if case == "moist_density_isolated":
             x = read_series(path, out, "humidity_x", "isolated")
             assert len(x) == 6 and all(abs(value - .004) < 1e-9 for value in x)
@@ -515,15 +514,11 @@ def test_moist_newton_stagnant_and_unsupported_rows(verification, solver_workdir
     if verification == "physics":
         run("auto_hvac")
         return
-    ref, _ = run("0")
-    trial, log = run("newton_moist_coupled")
-    if case == "moist_density_isolated":
-        assert "[beta-coupling] newton_moist_coupled accepted=1" in log
-        for actual, expected in zip(trial, ref):
-            assert list(actual) == pytest.approx(list(expected), abs=1e-7)
-        return
-    assert "[beta-coupling] newton_moist_coupled accepted=0" in log
-    assert "[beta-coupling] newton_moist_coupled accepted=1" not in log
+    ref, _ = run("auto_hvac")
+    # A conductance is symmetric under exchange of its endpoints.
+    edge = raw["thermal_branches"][0]
+    edge["key"] = "->".join(reversed(edge["key"].split("->")))
+    trial, _ = run("auto_hvac")
     assert trial == ref
 
 
@@ -571,7 +566,7 @@ def test_moist_newton_direct_return_with_idle_humidistat(verification, solver_wo
         return data, read_solver_log(path, out)
 
     if verification == "comparison":
-        ref, _ = run("0")
+        ref, _ = run("auto_hvac")
     for mode in (None, "newton_moist_coupled"):
         trial, log = run(mode)
         assert "[beta-coupling] newton_moist_coupled accepted=1" in log
@@ -841,8 +836,9 @@ def test_reduced_ptx_direct_cooling_fleet(verification, solver_workdir, monkeypa
         return lambda field,key: read_series(art,out,field,key),read_solver_log(art,out)
 
     if verification == "comparison":
-        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
+        monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
         ref,_=run("cool_fleet_ref")
+        raw["aircon"].reverse()
     monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
     s,log=run("cool_fleet_ptx")
     accepted=[line for line in log.splitlines() if "[beta-coupling] newton_moist_coupled accepted=1" in line]

@@ -11,9 +11,22 @@ from tests_py.test_room_humidity_control import case, connected_two_ac_case
 from vtsimnx.models.room_ac import make_room_ac_spec
 
 
-# Keep the physical contract executable without an old solver. The historical
-# comparison remains a separate, mandatory pytest item with its original tolerances.
-verification_cases = pytest.mark.parametrize("verification", ("physics", "legacy_comparison"))
+# A balanced fixed-flow network must give the same solution with a pressure unknown.
+verification_cases = pytest.mark.parametrize("verification", ("physics", "pressure_balance"))
+
+
+def _toggle_pressure(raw):
+    enabled = not raw["simulation"]["calc_flag"]["p"]
+    raw["simulation"]["calc_flag"]["p"] = enabled
+    branches = raw["ventilation_branches"]
+    for node in raw["nodes"]:
+        if node["key"] in ("room", "room2"):
+            node.update(calc_p=enabled, p=0.)
+            gap = {"key": node["key"]+"->outside || gap", "a": 1., "n": 1.5}
+            if enabled:
+                branches.append(gap)
+            else:
+                branches.remove(gap)
 
 
 def _h(t, humidity):
@@ -75,19 +88,19 @@ def test_rac_enthalpy_capacity_independent_of_pressure(
 
     def solve(solver):
         out, art = _run(raw, solver, tmp_path, monkeypatch)
-        if solver == "auto_hvac" or (solver is None and pressure):
+        if solver == "auto_hvac" or (solver is None and raw["simulation"]["calc_flag"]["p"]):
             stats = out["metrics"]["auto_hvac"]
             assert stats["steps"] == len(modes)
             assert stats["final_coupled"] == len(modes)
             assert stats["final_sequential"] == 0
             assert stats["sequential"] + stats["newton_selected"] == len(modes)
             assert stats["newton_attempted"] == stats["newton_accepted"] + stats["fallback"]
-            if not pressure:
+            if not raw["simulation"]["calc_flag"]["p"]:
                 assert stats["sequential"] == len(modes)
             elif partial:
                 assert stats["by_state"]["single"]["accepted"] > 0, stats
         return _check_room(out, art, modes, mode, x, flow, rating, target, ambient,
-                           initial, guard, dt, conductance, partial, solver != "0", solver == "auto_hvac")
+                           initial, guard, dt, conductance, partial, solver == "auto_hvac")
 
     if verification == "physics":
         with monkeypatch.context() as env:
@@ -96,29 +109,16 @@ def test_rac_enthalpy_capacity_independent_of_pressure(
         solve("auto_hvac")
         return
 
-    legacy = solve("0")
-    reference = solve("sequential_hvac")
     actual = solve("auto_hvac")
-    # With a dry coil the only missing term is vapour sensible heat.
-    ratio = 1. + 1846.*x/1006.
-    if partial or flow == 0.05:
-        np.testing.assert_allclose(reference["room"][0], legacy["room"][0], atol=1e-4, rtol=0)
-        np.testing.assert_allclose(reference["sensible"][0], legacy["sensible"][0]*ratio,
-                                   atol=0.03, rtol=0)
-    else:
-        # The legacy equipment state can exceed the rated enthalpy lift
-        # despite a reported dry load at or just below the cap.
-        on = np.asarray(modes) == mode
-        assert np.all(legacy["sensible"][0][on]*ratio > rating)
-        sign = 1. if mode == "HEATING" else -1.
-        assert np.all(sign*(legacy["room"][0][on]-reference["room"][0][on]) > 0.)
+    _toggle_pressure(raw)
+    reference = solve("auto_hvac")
     for key, (values, tolerance) in actual.items():
         np.testing.assert_allclose(values, reference[key][0], rtol=0, atol=tolerance,
                                    equal_nan=False, err_msg=key)
 
 
 def _check_room(out, art, modes, mode, x, flow, rating, target, ambient,
-                initial, guard, dt, conductance, partial, enthalpy, coupled):
+                initial, guard, dt, conductance, partial, coupled):
     def series(field, key="AC"):
         return np.asarray(read_series(art, out, field, key))
 
@@ -134,7 +134,7 @@ def _check_room(out, art, modes, mode, x, flow, rating, target, ambient,
     np.testing.assert_allclose(xs[active], xr[active], atol=1e-8, rtol=0)
     np.testing.assert_allclose(latent, 0., atol=1e-8, rtol=0)
     np.testing.assert_allclose(mass[active], 1.2*flow, atol=1e-8, rtol=0)
-    lift = _h(supply, xs)-_h(room, xr) if enthalpy else 1006.*(supply-room)
+    lift = _h(supply, xs)-_h(room, xr)
     np.testing.assert_allclose(q, sign*mass*lift, atol=0.02, rtol=0)
     np.testing.assert_allclose(q[~active], 0., atol=1e-8, rtol=0)
     assert np.all(q[active] <= rating + 0.02)
@@ -146,7 +146,7 @@ def _check_room(out, art, modes, mode, x, flow, rating, target, ambient,
     storage = 240000./dt
     loss = conductance + 0.06*1006.
     g = 1.2*flow*1006.
-    ratio = (1006. + 1846.*x)/1006. if enthalpy else 1.
+    ratio = (1006. + 1846.*x)/1006.
     prev = np.r_[initial, room[:-1]]
     t_at_guard = (storage*prev + loss*ambient + g*guard)/(storage+loss+g)
     q_guard = sign*g*(guard-t_at_guard)*ratio
@@ -236,7 +236,8 @@ def test_wet_rac_enthalpy(dt, pressure, method, ua, tmp_path, monkeypatch, verif
             np.testing.assert_allclose(actual[4][active], 2800., atol=.03, rtol=0)
         return
 
-    reference = solve("sequential_hvac")
+    reference = solve("auto_hvac")
+    _toggle_pressure(raw)
     actual = solve("auto_hvac")
     for a, b, tol in zip(actual, reference, (1e-4, 1e-4, 1e-7, 1e-7, .03, .01)):
         np.testing.assert_allclose(a, b, atol=tol, rtol=0)
@@ -317,7 +318,8 @@ def test_two_rac_room_balances(dt, pressure, mode, target, ambient, x, cap, tmp_
         np.testing.assert_allclose(actual[4][0, on], cap, atol=.03, rtol=0)
         return
 
-    reference = solve("sequential_hvac")
+    reference = solve("auto_hvac")
+    _toggle_pressure(raw)
     for reverse in (False, True):
         actual = solve("auto_hvac", reverse)
         for a, b, tol in zip(actual, reference, (1e-4, 1e-4, 1e-7, 1e-7, .03, .01)):

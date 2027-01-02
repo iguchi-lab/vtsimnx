@@ -534,7 +534,7 @@ def test_hrv_liquid_equilibrium_four_port_ledger(summer, recovery, balance, fixe
 def test_reduced_ptx_hrv_without_pressure(verification, summer, solver_workdir, monkeypatch):
     """Fixed-flow T/X uses the same recovery rows as P/T/X."""
     from copy import deepcopy
-    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "moist_sequential")
+    monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
     raw = case(.01, moist=True, summer=summer, fixed=True)
 
     def run(label):

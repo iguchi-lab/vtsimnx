@@ -11,18 +11,23 @@ from vtsimnx.models.room_ac import make_room_ac_spec
 
 
 @pytest.mark.parametrize("size, flow, rating", [(6, 0.1, 3900.), (14, 0.2, 7300.)])
-@pytest.mark.parametrize("solver", ["sequential_hvac", "auto_hvac", None])
+@pytest.mark.parametrize("solver", ["mass", "auto_hvac", None])
 @pytest.mark.parametrize("pressure", [False, True])
 def test_heating_constraint(size, flow, rating, solver, pressure, tmp_path, monkeypatch):
     if solver is None:
         monkeypatch.delenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", raising=False)
         monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+    elif solver == "mass":
+        monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
     else:
         monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
         monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
     raw = case("temperature_priority", count=10)
     raw["simulation"]["index"].update(length=600, timestep=60, end="2000-01-01T09:59:00")
     raw["simulation"]["calc_flag"]["p"] = pressure
+    if solver == "mass":
+        raw["simulation"]["ventilation_balance"] = "mass"
     outside = np.repeat([5, 0, -2, 2, 8, 11, 5, 0, -3, 2], 60)
     raw["nodes"][0].update(t=outside.tolist(), x=[0.003] * 600)
     raw["nodes"][1].update(calc_p=pressure, p=0., t=18., x=0.005, thermal_mass=240000.)
@@ -80,13 +85,16 @@ def test_heating_constraint(size, flow, rating, solver, pressure, tmp_path, monk
 @pytest.mark.parametrize("dt", [60, 300, 600, 3600])
 @pytest.mark.parametrize("flow", [0.05, 0.1])
 @pytest.mark.parametrize("pressure", [False, True])
-@pytest.mark.parametrize("solver", ["sequential_hvac", "auto_hvac", None])
+@pytest.mark.parametrize("solver", ["mass", "auto_hvac", None])
 def test_moist_heating_capacity_preserves_balances(dt, flow, pressure, solver,
                                                    tmp_path, monkeypatch):
     """Capacity-limited CRIEPI startup: independent moist enthalpy and BE balance."""
     if solver is None:
         monkeypatch.delenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", raising=False)
         monkeypatch.delenv("VTSIMNX_BETA_COUPLING", raising=False)
+    elif solver == "mass":
+        monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
+        monkeypatch.setenv("VTSIMNX_BETA_COUPLING", "auto_hvac")
     else:
         monkeypatch.setenv("VTSIMNX_BETA_HVAC_CONSTRAINTS", "1")
         monkeypatch.setenv("VTSIMNX_BETA_COUPLING", solver)
@@ -99,6 +107,8 @@ def test_moist_heating_capacity_preserves_balances(dt, flow, pressure, solver,
         timestep=dt, length=length,
         end=(start + timedelta(seconds=dt * (length - 1))).isoformat())
     raw["simulation"]["calc_flag"]["p"] = pressure
+    if solver == "mass":
+        raw["simulation"]["ventilation_balance"] = "mass"
     raw["nodes"][1].update(t=initial, x=x, thermal_mass=240000.)
     if pressure:
         raw["nodes"][1].update(calc_p=True, p=0.)
@@ -131,8 +141,7 @@ def test_moist_heating_capacity_preserves_balances(dt, flow, pressure, solver,
     np.testing.assert_allclose(latent, 0., atol=1e-8, rtol=0)
     assert np.all(heat <= rating + 0.02)
     np.testing.assert_allclose(mass_flow[active], 1.2*flow, atol=1e-8, rtol=0)
-    if solver != "sequential_hvac":
-        assert np.all(supply[active] <= 60.)
+    assert np.all(supply[active] <= 60.)
     np.testing.assert_allclose(heat[~active], 0., atol=1e-8, rtol=0)
     np.testing.assert_allclose(heat, independent_heat, atol=0.02, rtol=0)
     assert np.all(room[active] < 21.)
@@ -147,11 +156,10 @@ def test_moist_heating_capacity_preserves_balances(dt, flow, pressure, solver,
     coil = 1.2 * flow * (1006. + 1846. * x)
     for on in active:
         # Solve the room balance with Q = min(rating, coil*(60 - T_room)).
-        # The comparison binary predates the coupled outlet guard.
         rhs = storage/dt*temperature + loss*ambient
         diagonal = storage/dt + loss
         at_guard = (rhs + coil*60.) / (diagonal + coil)
-        ceiling = rating if solver == "sequential_hvac" else min(rating, coil*(60. - at_guard))
+        ceiling = min(rating, coil*(60. - at_guard))
         q = ceiling if on else 0.
         temperature = (rhs + q) / diagonal
         expected.append(temperature)

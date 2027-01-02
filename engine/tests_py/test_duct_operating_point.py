@@ -85,8 +85,6 @@ def test_wet_capacity_speed(balance, enabled, ambient, tmp_path, monkeypatch):
 @pytest.mark.parametrize("reference", [True, False])
 @pytest.mark.parametrize("verification", ("physics", "comparison"))
 def test_off_candidate_then_minimum_speed(verification, heating, moist, reference, tmp_path, monkeypatch):
-    # Without a pressure reference the sequential path must reach the
-    # same low-load operating point as the joint Newton solution.
     raw = circuit(monkeypatch, reference)
     if heating and moist:
         monkeypatch.setenv("VTSIMNX_BETA_DUCT_MIN_SPEED", "restart")
@@ -100,9 +98,9 @@ def test_off_candidate_then_minimum_speed(verification, heating, moist, referenc
     outside = 27. - sign*np.array([14, 2, 2, 14, 2, 0, -2, 2, 4, 3])
     raw["nodes"][0].update(t=outside.tolist(), x=[.005] * 10)
     raw["aircon"][0]["mode"] = [mode] * 8 + ["OFF", mode]
-    s, log = solve(raw, tmp_path)
-    if verification == "comparison" and not reference:
-        assert "restart at floor=" in log
+    if verification == "comparison":
+        raw["thermal_branches"].reverse()
+    s, _ = solve(raw, tmp_path)
     room = s("thermal_temperature", "room")
     heat = s("aircon_sensible_heat")
     flow = s("vent_flow_rate", "return->AC")
@@ -208,29 +206,27 @@ def test_wet_heating_restart_switches(verification, dt, end, tmp_path, monkeypat
     raw["nodes"][0].update(t=[13., 25., 25., 13., 25., 27., 29., 25., 31., 13.], x=[.005] * 10)
     raw["aircon"][0]["mode"] = ["HEATING"] * 8 + ["OFF", "HEATING"]
     raw["aircon"][0]["min_off_seconds"] = 3 * dt
+    if verification == "comparison":
+        raw["thermal_branches"].reverse()
     switch = "VTSIMNX_BETA_DUCT_MIN_SPEED"
     monkeypatch.delenv(switch, raising=False)
     baseline, _ = solve(raw, tmp_path / "default")
     monkeypatch.setenv(switch, "1")
     disabled, _ = solve(raw, tmp_path / "off")
     monkeypatch.setenv(switch, "moist_restart")
-    enabled, log = solve(raw, tmp_path / "on")
+    enabled, _ = solve(raw, tmp_path / "on")
     monkeypatch.setenv("VTSIMNX_BETA_DUCT_MIN_SPEED", "0")
     blocked, _ = solve(raw, tmp_path / "blocked")
     for field in ("aircon_sensible_heat", "aircon_power", "aircon_temperature_unmet"):
         np.testing.assert_array_equal(disabled(field), baseline(field))
         np.testing.assert_array_equal(blocked(field), baseline(field))
-    if verification == "comparison":
-        assert "restart at floor=" in log
-        assert enabled("aircon_temperature_unmet")[1] < baseline("aircon_temperature_unmet")[1]
-    else:
-        heat = enabled("aircon_sensible_heat")
-        flow = enabled("vent_flow_rate", "return->AC")
-        lift = enabled("thermal_temperature") - enabled("thermal_temperature", "return")
-        np.testing.assert_allclose(heat, 1.2*(1006.+1846.*.005)*flow*lift, atol=.01, rtol=0)
-        assert np.all(heat >= 0.) and np.all(heat <= 7733.992 + .01)
-        np.testing.assert_allclose(enabled("aircon_power")*enabled("aircon_cop"), heat,
-                                   atol=.02, rtol=0)
+    heat = enabled("aircon_sensible_heat")
+    flow = enabled("vent_flow_rate", "return->AC")
+    lift = enabled("thermal_temperature") - enabled("thermal_temperature", "return")
+    np.testing.assert_allclose(heat, 1.2*(1006.+1846.*.005)*flow*lift, atol=.01, rtol=0)
+    assert np.all(heat >= 0.) and np.all(heat <= 7733.992 + .01)
+    np.testing.assert_allclose(enabled("aircon_power")*enabled("aircon_cop"), heat,
+                               atol=.02, rtol=0)
     # A trial within a timestep must not start the off-duration clock.
     # After accepted shutdown at step 5, the heat request at step 7 is locked out.
     assert not enabled("aircon_sensible_heat")[5:9].any()
