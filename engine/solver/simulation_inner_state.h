@@ -17,7 +17,6 @@ namespace simulation::detail {
 struct InnerCouplingState {
     struct AirflowHistory {
         CouplingChangePredictor changePredictor;
-        aircon::airflow::HeatingOutletDrift outletDrift;
         bool previousReverseLoad = false;
 
         // Sample only the final pair. Replacing the airflow history also
