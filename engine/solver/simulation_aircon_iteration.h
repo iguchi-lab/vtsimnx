@@ -9,7 +9,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <vector>
 
 namespace simulation {
 
@@ -60,12 +59,6 @@ inline const char* airconPassName(AirconIterationAction action) {
     return "unknown";
 }
 
-struct AirconIterationResult {
-    AirconIterationAction action = AirconIterationAction::Accept;
-    AirconRecomputeReason reasons = AirconRecomputeReason::None;
-    std::vector<AirconStateProposal> proposals;
-};
-
 /** ビットフラグから再計算アクションを決める（優先順位: ON/OFF > Capacity > Flow > Humidity）。 */
 inline AirconIterationAction decideAirconIterationAction(AirconRecomputeReason reasons) {
     if (hasReason(reasons, AirconRecomputeReason::OnOffChanged)) {
@@ -81,35 +74,6 @@ inline AirconIterationAction decideAirconIterationAction(AirconRecomputeReason r
         return AirconIterationAction::RecomputeForSupplyHumidity;
     }
     return AirconIterationAction::Accept;
-}
-
-inline AirconRecomputeReason reasonsFromAirconFlags(bool ductFlowAdjusted,
-                                                    bool allAirconControlled,
-                                                    bool capacityAdjusted,
-                                                    bool supplyHumidityChanged = false) {
-    AirconRecomputeReason reasons = AirconRecomputeReason::None;
-    if (ductFlowAdjusted) {
-        reasons |= AirconRecomputeReason::AirflowChanged;
-    }
-    if (!allAirconControlled) {
-        reasons |= AirconRecomputeReason::OnOffChanged;
-    }
-    if (capacityAdjusted) {
-        reasons |= AirconRecomputeReason::CapacitySetpointChanged;
-    }
-    if (supplyHumidityChanged) {
-        reasons |= AirconRecomputeReason::SupplyHumidityChanged;
-    }
-    return reasons;
-}
-
-// 空調反復の分岐判定（互換: 旧 bool API。内部はビットフラグへ変換）
-inline AirconIterationAction decideAirconIterationAction(bool ductFlowAdjusted,
-                                                         bool allAirconControlled,
-                                                         bool capacityAdjusted,
-                                                         bool supplyHumidityChanged = false) {
-    return decideAirconIterationAction(reasonsFromAirconFlags(
-        ductFlowAdjusted, allAirconControlled, capacityAdjusted, supplyHumidityChanged));
 }
 
 /** 外側1回分の再計算理由をメトリクスへ反映（主因のみカウント、マスクは OR）。 */

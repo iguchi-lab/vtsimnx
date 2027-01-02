@@ -521,24 +521,27 @@ void testHumidityCouplingFlags() {
 }
 
 void testAirconDecideActions() {
-    expectEqAircon(decideAirconIterationAction(true, true, true), AirconIterationAction::RecomputeForCapacity,
-                   "aircon: capacity wins over flow");
-    expectEqAircon(decideAirconIterationAction(false, false, true), AirconIterationAction::RecomputeForControl,
-                   "aircon: control wins");
-    expectEqAircon(decideAirconIterationAction(false, true, true), AirconIterationAction::RecomputeForCapacity,
-                   "aircon: capacity");
-    expectEqAircon(decideAirconIterationAction(true, true, false), AirconIterationAction::RecomputeForFlow,
-                   "aircon: flow after capacity settled");
-    expectEqAircon(decideAirconIterationAction(false, true, false, true),
-                   AirconIterationAction::RecomputeForSupplyHumidity, "aircon: supply humidity");
-    expectEqAircon(decideAirconIterationAction(false, true, false), AirconIterationAction::Accept,
-                   "aircon: accept");
-    expectEqAircon(decideAirconIterationAction(false, true, true, true),
-                   AirconIterationAction::RecomputeForCapacity, "aircon: capacity before supply");
-
-    using simulation::reasonsFromAirconFlags;
+    using Reason = AirconRecomputeReason;
     using simulation::recordAirconRecomputeMetrics;
-    const auto mixedReasons = reasonsFromAirconFlags(true, false, true, true);
+    const auto flow = Reason::AirflowChanged;
+    const auto control = Reason::OnOffChanged;
+    const auto capacity = Reason::CapacitySetpointChanged;
+    const auto humidity = Reason::SupplyHumidityChanged;
+    expectEqAircon(decideAirconIterationAction(flow | capacity), AirconIterationAction::RecomputeForCapacity,
+                   "aircon: capacity wins over flow");
+    expectEqAircon(decideAirconIterationAction(control | capacity), AirconIterationAction::RecomputeForControl,
+                   "aircon: control wins");
+    expectEqAircon(decideAirconIterationAction(capacity), AirconIterationAction::RecomputeForCapacity,
+                   "aircon: capacity");
+    expectEqAircon(decideAirconIterationAction(flow), AirconIterationAction::RecomputeForFlow,
+                   "aircon: flow after capacity settled");
+    expectEqAircon(decideAirconIterationAction(humidity), AirconIterationAction::RecomputeForSupplyHumidity,
+                   "aircon: supply humidity");
+    expectEqAircon(decideAirconIterationAction(Reason::None), AirconIterationAction::Accept, "aircon: accept");
+    expectEqAircon(decideAirconIterationAction(capacity | humidity), AirconIterationAction::RecomputeForCapacity,
+                   "aircon: capacity before supply");
+
+    const auto mixedReasons = flow | control | capacity | humidity;
     expectEqAircon(decideAirconIterationAction(mixedReasons), AirconIterationAction::RecomputeForControl,
                    "aircon reasons: onoff wins when present");
     expectTrue(hasReason(mixedReasons, AirconRecomputeReason::AirflowChanged), "mask has airflow");
@@ -549,7 +552,7 @@ void testAirconDecideActions() {
     // Independent truth table for all combinations, with and without instrumentation.
     using Action = AirconIterationAction;
     for (unsigned mask = 0; mask < 16; ++mask) {
-        const auto reasons = reasonsFromAirconFlags(mask & 4, !(mask & 1), mask & 2, mask & 8);
+        const auto reasons = static_cast<Reason>(mask);
         const auto expected = (mask & 1) ? Action::RecomputeForControl :
                               (mask & 2) ? Action::RecomputeForCapacity :
                               (mask & 4) ? Action::RecomputeForFlow :

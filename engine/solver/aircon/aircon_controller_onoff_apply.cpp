@@ -180,9 +180,5 @@ void AirconController::applyOnOffControlResult(
         }
     }
 
-    if (outProposals) {
-        auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
-        proposal.reasons = unitReasons;
-        outProposals->push_back(std::move(proposal));
-    }
+    if (outProposals) outProposals->emplace_back(airconKey, nodeProps, unitReasons);
 }

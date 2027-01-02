@@ -168,11 +168,7 @@ bool AirconController::advanceHumidityOvercoolSearch(const std::string& airconKe
     }
     if (std::abs(next - old) > humidityStepTolerance(dryTarget)) {
         nodeProps.current_pre_temp = next;
-        if (outProposals) {
-            auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
-            proposal.reasons = AirconRecomputeReason::CapacitySetpointChanged;
-            outProposals->push_back(std::move(proposal));
-        }
+        if (outProposals) outProposals->emplace_back(airconKey, nodeProps, AirconRecomputeReason::CapacitySetpointChanged);
         return true;
     }
     return false;
@@ -225,11 +221,7 @@ bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwor
     }
     if (!boundaryChanged) return false;
     if (supplyHumidityChanged) *supplyHumidityChanged = true;
-    if (outProposals) {
-        auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
-        proposal.reasons = AirconRecomputeReason::SupplyHumidityChanged;
-        outProposals->push_back(std::move(proposal));
-    }
+    if (outProposals) outProposals->emplace_back(airconKey, nodeProps, AirconRecomputeReason::SupplyHumidityChanged);
     // This load belongs to the old room moisture state. Do not
     // narrow a capacity bracket until its supply boundary settles.
     return true;

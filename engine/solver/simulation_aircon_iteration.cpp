@@ -37,8 +37,8 @@ void finishControlTrace(AirconProfile& trace, const AirconIterationContext& ctx,
         for (const auto& p : proposals) {
             if (p.airconKey != key) continue;
             mask |= static_cast<unsigned>(p.reasons);
-            if (p.hasMaxCapacity) {
-                maximum = p.maxCapacityW;
+            if (p.maxCapacityW) {
+                maximum = *p.maxCapacityW;
                 heat = p.processedHeatW;
             }
             if (p.currentFlowRate != 0 || p.proposedFlowRate != 0) {

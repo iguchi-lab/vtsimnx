@@ -112,19 +112,12 @@ bool usesDuctEnthalpy(const VertexProperties& unit) {
 void recordCapacityTrial(const std::string& airconKey, const VertexProperties& nodeProps,
                          double current, std::optional<double> maxHeatCapacity, double fanFlowRate,
                          bool unitAdjusted, std::vector<AirconStateProposal>* outProposals) {
-    if (outProposals) {
-        auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
-        proposal.processedHeatW = current;
-        if (maxHeatCapacity) {
-            proposal.maxCapacityW = *maxHeatCapacity;
-            proposal.hasMaxCapacity = true;
-        }
-        proposal.currentFlowRate = fanFlowRate;
-        proposal.proposedFlowRate = fanFlowRate;
-        proposal.reasons = unitAdjusted ? AirconRecomputeReason::CapacitySetpointChanged
-                                        : AirconRecomputeReason::None;
-        outProposals->push_back(std::move(proposal));
-    }
+    if (!outProposals) return;
+    const auto reason = unitAdjusted ? AirconRecomputeReason::CapacitySetpointChanged : AirconRecomputeReason::None;
+    auto& proposal = outProposals->emplace_back(airconKey, nodeProps, reason);
+    proposal.processedHeatW = current;
+    proposal.maxCapacityW = maxHeatCapacity;
+    proposal.currentFlowRate = proposal.proposedFlowRate = fanFlowRate;
 }
 
 double setpointShift(const VertexProperties& unit) {
@@ -307,10 +300,8 @@ struct AirconController::CapacityCandidate {
         const auto& unit = thermal.getNode(key);
         const double watts = totalW();
         if (!point.advance(vent, unit, watts, logs)) return false;
-        auto change = makeAirconStateProposalBase(key, unit);
+        auto& change = proposals.emplace_back(key, unit, AirconRecomputeReason::AirflowChanged);
         change.processedHeatW = watts;
-        change.reasons = AirconRecomputeReason::AirflowChanged;
-        proposals.push_back(std::move(change));
         return true;
     }
 
@@ -427,11 +418,7 @@ AirconController::CapacityUnitOutcome AirconController::advanceCapacityLimitSear
                              context.fanFlowRate, constants.humidityCalc)) {
             brackets.erase(airconKey);
             nodeProps.current_pre_temp = nodeProps.current_requested_pre_temp;
-            if (outProposals) {
-                auto proposal = makeAirconStateProposalBase(airconKey, nodeProps);
-                proposal.reasons = AirconRecomputeReason::AirflowChanged;
-                outProposals->push_back(std::move(proposal));
-            }
+            if (outProposals) outProposals->emplace_back(airconKey, nodeProps, AirconRecomputeReason::AirflowChanged);
             writeDomainLog(logs, "空調", "能力判定: 最大側風量で要求設定を再評価 " + airconKey);
             return CapacityUnitOutcome::FlowBoosted;
         }
@@ -484,11 +471,7 @@ AirconController::HumidityRecoveryOutcome AirconController::recoverHumiditySpare
     const auto& airconKey = candidate.key;
     const auto& context = candidate.context;
     const auto report = [&](HumidityRecoveryOutcome outcome) {
-        if (outProposals) {
-            auto proposal = makeAirconStateProposalBase(candidate.key, nodeProps);
-            proposal.reasons = AirconRecomputeReason::CapacitySetpointChanged;
-            outProposals->push_back(std::move(proposal));
-        }
+        if (outProposals) outProposals->emplace_back(candidate.key, nodeProps, AirconRecomputeReason::CapacitySetpointChanged);
         return outcome;
     };
     const double desiredCoil = nodeProps.aircon_step.humidity_demand

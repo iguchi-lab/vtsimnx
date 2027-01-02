@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -43,38 +44,23 @@ inline constexpr bool hasReason(AirconRecomputeReason flags, AirconRecomputeReas
     return (static_cast<std::uint32_t>(flags) & static_cast<std::uint32_t>(bit)) != 0;
 }
 
-/**
- * 1台分の状態記録（現状は変更適用後の観測。将来の「評価→一括適用」に向けた足場）。
- * 名称は proposal だが、現時点では mutation 後スナップショットとして使う。
- */
+// 設定温度は変更時点の値を保持する。運転状態と湿度は制御終了時にノードから読む。
 struct AirconStateProposal {
     std::string airconKey;
-    bool on = false;
-    AirconControlState state = AirconControlState::Off;
-    double requestedSetpoint = 0.0;   // スケジュール設定温度
-    double effectiveSetpoint = 0.0;   // 能力制限などを反映した拘束温度（熱ソルバ fixed-row）
-    double processedHeatW = 0.0;
-    double maxCapacityW = 0.0;        // 不明時は hasMaxCapacity=false
-    bool hasMaxCapacity = false;
-    double currentFlowRate = 0.0;     // 評価時点の実風量 [m3/s]
-    double proposedFlowRate = 0.0;    // ダクト補正などでの目標風量 [m3/s]（未提案時は current と同値可）
-    double supplyHumidity = 0.0;
+    double requestedSetpoint = 0.0;
+    double effectiveSetpoint = 0.0;
     AirconRecomputeReason reasons = AirconRecomputeReason::None;
-};
+    double processedHeatW = 0.0;
+    std::optional<double> maxCapacityW;
+    double currentFlowRate = 0.0;
+    double proposedFlowRate = 0.0;
 
-/** ノードの現在状態から提案の共通フィールドを埋める。 */
-template <typename NodeProps>
-inline AirconStateProposal makeAirconStateProposalBase(const std::string& airconKey,
-                                                       const NodeProps& node) {
-    AirconStateProposal p;
-    p.airconKey = airconKey;
-    p.on = node.on;
-    p.state = node.aircon_control_state;
-    p.requestedSetpoint = node.current_requested_pre_temp;
-    p.effectiveSetpoint = node.current_pre_temp;
-    p.supplyHumidity = node.current_x;
-    return p;
-}
+    AirconStateProposal() = default;
+    template <typename NodeProps>
+    AirconStateProposal(const std::string& key, const NodeProps& node, AirconRecomputeReason reason)
+        : airconKey(key), requestedSetpoint(node.current_requested_pre_temp),
+          effectiveSetpoint(node.current_pre_temp), reasons(reason) {}
+};
 
 inline AirconRecomputeReason aggregateProposalReasons(
     const std::vector<AirconStateProposal>& proposals) {
