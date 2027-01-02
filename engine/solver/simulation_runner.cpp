@@ -484,6 +484,7 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
                 if (!canRejectAirflowTrial(error) ||
                     !ctx.aircon.rejectHumidityAirflowCandidate(ctx.thermal, ctx.ventilation, ctx.logs, error.what()) ||
                     !budget.startNextCandidate()) throw;
+                ++metrics->airflowTrialRejected;
                 restoreCandidate(recordPass, "trial_rejected");
                 continue;
             }
@@ -503,6 +504,7 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
 
             if (rejectOutletTrial(ctx, step)) {
                 control.requireNextCandidate();
+                ++metrics->airflowOutletRejected;
                 restoreCandidate(recordPass, "invalid_outlet");
                 continue;
             }

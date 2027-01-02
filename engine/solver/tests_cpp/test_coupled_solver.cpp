@@ -30,6 +30,13 @@ void check(bool ok, const std::string& what) {
 }
 
 void testReducedNewton() {
+    // A low-airflow trial alternated on the LD heat row while mass was settled.
+    Eigen::Vector3d before(1e-9, 2.41216, 0.1), after(9e-10, -2.29579, -1.);
+    check(newton::reversesDominantRow(before.tail(2),after.tail(2)), "damp oscillating heat balance");
+    after[1] = -0.5 * before[1];
+    check(!newton::reversesDominantRow(before.tail(2),after.tail(2)), "allow halved heat residual");
+    after[1] = 2.2;
+    check(!newton::reversesDominantRow(before.tail(2),after.tail(2)), "ignore reversal on smaller row");
     Eigen::MatrixXd jac(2,2);
     Eigen::VectorXd r(2);
     jac << 0., 2., 1., 3.;

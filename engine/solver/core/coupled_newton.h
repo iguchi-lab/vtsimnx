@@ -85,6 +85,16 @@ inline bool sufficientDecrease(double previous, double next, double scale) {
     return next < (1. - 1e-3*scale)*previous;
 }
 
+// A nearly equal opposite residual on the same row signals overshoot.
+// Compare within one equation block so pressure and heat keep their units.
+template<class Rows>
+bool reversesDominantRow(const Rows& before, const Rows& after) {
+    if (!before.size()) return false;
+    Eigen::Index i;
+    before.cwiseAbs().maxCoeff(&i);
+    return before[i]*after[i] < -0.5*before[i]*before[i];
+}
+
 // Each probe starts from the same state. The caller can project the trial
 // point and accepts it only after evaluating the applicable residual.
 template<class Accept>
