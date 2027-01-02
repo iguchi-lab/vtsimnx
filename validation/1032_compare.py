@@ -6,7 +6,9 @@ house,water,mode=sys.argv[1].split('-')
 raw=model(duct if house=='duct' else ac4,False)
 raw['simulation']['coupling']['moist_enthalpy_enabled']=water=='wet'
 for unit in raw['aircon']:
-    if mode=='temp': unit['control_mode']='temperature_priority'
+    if mode=='temp':
+        unit['control_mode']='temperature_priority'
+        if house=='ac4':unit['ac_spec'].pop('latent_method',None)
     unit['pre_rh']=60.
 data=build_config(raw,output_path=None)
 data['simulation']['log']['verbosity']=0

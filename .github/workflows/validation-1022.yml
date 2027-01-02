@@ -1,4 +1,4 @@
-name: Compare three versions on eight annual cases 1032
+name: Compare three versions on individual temperature controls 1032
 on:
   push:
     branches: [validation/1022-coupled-only]
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [duct-wet-temp, duct-wet-humid, duct-dry-temp, duct-dry-humid, ac4-wet-temp, ac4-wet-humid, ac4-dry-temp, ac4-dry-humid]
+        group: [ac4-wet-temp, ac4-dry-temp]
     steps:
       - uses: actions/checkout@v4
         with:
