@@ -65,11 +65,15 @@ def test_heating_load_increase_from_minimum_fan(heating_solver, restart):
     assert room[-1] == pytest.approx(20.0, abs=1e-3), room
     assert 20.0 < supply[-1] < 60.0, supply
     assert heat[-1] == pytest.approx(7000.0, abs=2.0), heat
+    flow = read_series(art, out, "vent_flow_rate", "room->AC")
+    assert flow[-1] > flow[0] > 0.0
     if restart:
         assert heat[1] == pytest.approx(0.0, abs=1e-3), heat
-        assert read_series(art, out, "vent_flow_rate", "room->AC")[1] == pytest.approx(0.0, abs=1e-10)
+        assert flow[1] == pytest.approx(0.0, abs=1e-10)
     else:
-        assert "空調風量先行補正" in (art / "solver.log").read_text()
+        log = (art / "solver.log").read_text()
+        assert "空調風量先行補正" in log or any(
+            "accepted=1 duct=1" in line for line in log.splitlines())
 
 
 def test_fan_retry_respects_coupling_limit(heating_solver, monkeypatch):

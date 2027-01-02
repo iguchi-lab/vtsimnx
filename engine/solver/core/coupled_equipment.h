@@ -61,6 +61,12 @@ struct EquipmentTopology {
         return fans==1 && outlets>0;
     }
 
+    bool jointDuctTopology(Vertex coil, const std::vector<Edge>& incident) const {
+        const auto& ac=tg[coil];
+        return ac.v==0. && ac.moisture_capacity==0. &&
+               sourceFreeCoil(coil,incident) && fixedDuctSetting(coil);
+    }
+
     bool moistAirconTopology(Vertex coil, const std::vector<Edge>& incident) const {
         if (!sourceFreeCoil(coil,incident)) return false;
         // Inactive coils have only transport rows, no controlled outlet.

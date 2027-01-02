@@ -1,6 +1,8 @@
 #pragma once
 
 #include "core/coupled_balance.h"
+#include "core/coupled_equipment.h"
+#include "network/thermal_network.h"
 #include "core/humidity/reduced_coil_water.h"
 #include "core/thermal/moist_transport_jacobian.h"
 #include "aircon/aircon_airflow.h"
@@ -78,9 +80,12 @@ struct Duct {
 };
 
 // Select the intake and rating without mutating the network or setpoint.
-inline std::optional<Duct> selectDuct(const Graph& vg, const Graph& tg, const Assembly& plan,
+inline std::optional<Duct> selectDuct(const Graph& vg, ThermalNetwork& net, const Assembly& plan,
                                       int coil, bool refresh, bool humidity) {
-    const auto& ac = tg[plan.vertexAtRow[coil]];
+    const auto& tg=net.getGraph();
+    const auto vertex=plan.vertexAtRow[coil];
+    if (!EquipmentTopology{vg,tg}.jointDuctTopology(vertex,net.incidentEdges(vertex))) return {};
+    const auto& ac=tg[vertex];
     const bool heating = ac.current_mode == AirconRequestedMode::Heating;
     if (!heating && ac.current_mode != AirconRequestedMode::Cooling) return {};
     const auto mode = operationModeFromRequested(ac.current_mode);

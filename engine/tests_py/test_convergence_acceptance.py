@@ -156,11 +156,17 @@ def test_load_jump_updates_all_airflow_paths(mode, fixed, restart):
     assert room[-1] == pytest.approx(target, abs=1e-3)
     assert -10 < supply[-1] < 60
     assert abs(heat[-1]) == pytest.approx(7000.0, abs=2.0)
+    flow = read_series(art, out, "vent_flow_rate", "room->AC")
+    assert flow[-1] > flow[0] > 0.0
     if restart:
         assert heat[1] == pytest.approx(0.0, abs=1e-3)
-        assert read_series(art, out, "vent_flow_rate", "room->AC")[1] == pytest.approx(0.0, abs=1e-10)
+        assert flow[1] == pytest.approx(0.0, abs=1e-10)
     else:
-        assert "空調風量先行補正" in (art / "solver.log").read_text()
+        # Check the resolved airflow, whether the joint Newton row or
+        # the prescribed-command outer update owns the fan change.
+        log = (art / "solver.log").read_text()
+        assert "空調風量先行補正" in log or any(
+            "accepted=1 duct=1" in line for line in log.splitlines())
 
 
 def test_remote_room_setpoint_cannot_bypass_capacity_limit():

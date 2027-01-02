@@ -248,12 +248,7 @@ struct CoupledSystem {
         if (outlets.size() != 1 || std::any_of(unconstrainedRows.begin(),unconstrainedRows.end(),
             [&](const auto& row) { return tg[vertexAtRow[row.first]].type=="aircon"; })) return false;
         const int coil = outlets.front();
-        const auto vertex=vertexAtRow[coil];
-        const EquipmentTopology topology{vg,tg};
-        if (tg[vertex].v!=0. || tg[vertex].moisture_capacity!=0. ||
-            !topology.sourceFreeCoil(vertex,net.incidentEdges(vertex)) ||
-            !topology.fixedDuctSetting(vertex)) return false;
-        duct = selectDuct(vg,tg,plan,coil,refresh,humidity);
+        duct = selectDuct(vg,net,plan,coil,refresh,humidity);
         if (!duct) return false;
         // Only fixed-command trials need provisional zero-flow rows.
         unconstrainedRows.clear();
