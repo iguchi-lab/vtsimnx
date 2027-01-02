@@ -1032,6 +1032,14 @@ struct CoupledSystem {
 
     bool checkFull(const Vec& y, const Evaluation& ev, Result& result) {
         if (!walls.expand(y,np,nt,x)) return false;
+        // Adjacent floating-point temperatures have no representable value
+        // between them. Use zero lift before checking heat and equipment rows.
+        for (int i : outlets) {
+            const auto inlet = airconInlet(i);
+            if (!inlet) continue;
+            const double t = temperatureAt(*inlet,x);
+            if (std::isfinite(x[i]) && std::nextafter(x[i],t) == t) x[i] = t;
+        }
         std::vector<double> residual(x.size());
         for (std::size_t i=0; i<x.size(); ++i) {
             if (!std::isfinite(x[i]) || x[i] <= -80 || x[i] >= 120) return false;

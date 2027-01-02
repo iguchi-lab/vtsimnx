@@ -1,41 +1,25 @@
-#include "simulation_error.h"
-#include "network/humidity_network.h"
 #include "aircon/aircon_controller.h"
-#include "aircon/aircon_onoff.h"
-#include "aircon/aircon_capacity.h"
 #include "aircon/aircon_airflow.h"
-#include "aircon/aircon_tolerances.h"
-#include "aircon/aircon_latent.h"
 #include "aircon/aircon_humidity_control.h"
-#include "aircon/aircon_network_utils.h"
-#include "aircon/aircon_saturation.h"
-
-#include "network/thermal_network.h"
-#include "network/ventilation_network.h"
-#include "archenv/include/archenv.h"
-#include "core/thermal/thermal_moist_air.h"
+#include "aircon/aircon_latent.h"
+#include "aircon/aircon_tolerances.h"
+#include "network/humidity_network.h"
 #include "utils/utils.h"
-#include "acmodel/acmodel.h"
-#include "acmodel/duct_central_model.h"
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
 #include <iomanip>
-#include <limits>
-#include <optional>
 #include <sstream>
-#include <stdexcept>
-#include <unordered_map>
+#include <string>
 #include <utility>
-
+#include <vector>
 
 namespace {
-void logLatentBoundary(std::ostream& logs, const char* stage, const std::string& key,
+void logLatentBoundary(std::ostream& logs, const std::string& key,
                        const AirconValidationData& data, const aircon::latent::LatentProcessResult& loads,
                        const VertexProperties& node, double flow, double oldX, bool changed) {
     std::ostringstream out;
-    out << std::setprecision(10) << "latent_boundary stage=" << stage << " key=" << key
+    out << std::setprecision(10) << "latent_boundary stage=capacity key=" << key
         << " mode=" << node.current_mode << " regime=" << loads.regime
         << " T_in=" << data.indoorTemp << " T_supply=" << data.airconTemp
         << " x_in=" << data.indoorX << " x_old=" << oldX << " x_new=" << loads.supplyX
@@ -63,14 +47,13 @@ void reopenInterval(HumiditySearchBracket& b, double floor, double requested,
          error > 0.0 ? old : std::min(requested, old + width)};
 }
 
-// The fan-only residual is already the signed supply/return difference.
-// Penalize crossing the return temperature only for a cooling target.
+// Preserve the physical sign at both outlet bounds, including fan-only operation.
 double humiditySearchError(const AirconValidationData& data, const VertexProperties& unit,
                            double flow, bool moist, double desired) {
     const double error = data.airconTemp - desired;
     constexpr double band = aircon::tol::kTempBandK;
     if (std::abs(error) > band) return error;
-    if (desired < data.indoorTemp && data.airconTemp > data.indoorTemp) return error + band;
+    if (data.airconTemp > data.indoorTemp) return error + band;
     if (error < 0. && data.airconTemp <
         aircon::latent::minimumCoolingOutletTemperature(data,unit,flow,moist))
         return error - band;
@@ -216,17 +199,16 @@ bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwor
                                                    bool ductCapacityLimited) {
     const double oldSupplyX = nodeProps.current_x;
     const double residual = loads.supplyX - oldSupplyX;
-    const bool humidityPriority = aircon::humidity_control::enabled(nodeProps) &&
-        !aircon::humidity_control::simultaneous(nodeProps);
-    const bool wet = nodeProps.control_mode == AirconControlMode::TemperaturePriority &&
-        context.operationMode == OperationMode::Cooling && loads.condensationRateKgPerS > 0.0 &&
+    const bool humidistat = aircon::humidity_control::enabled(nodeProps);
+    const bool simultaneous = humidistat && aircon::humidity_control::simultaneous(nodeProps);
+    const bool humidityPriority = humidistat && !simultaneous;
+    const bool freeWetCoil = loads.condensationRateKgPerS > 0.0 &&
         !loads.humidityCapacityLimited && !loads.saturationLimited &&
         nodeProps.aircon_control_state != AirconControlState::CapacityLimited;
-    // For a feasible wet reheat point try the water-balance request in full.
-    const bool reheat = aircon::humidity_control::coupledEnabled() && getAirconKeys().size() == 1 &&
-        aircon::humidity_control::enabled(nodeProps) && aircon::humidity_control::simultaneous(nodeProps) &&
-        loads.condensationRateKgPerS > 0.0 && !loads.humidityCapacityLimited &&
-        !loads.saturationLimited && nodeProps.aircon_control_state != AirconControlState::CapacityLimited;
+    const bool wet = freeWetCoil && context.operationMode == OperationMode::Cooling &&
+        nodeProps.control_mode == AirconControlMode::TemperaturePriority;
+    const bool reheat = freeWetCoil && simultaneous && getAirconKeys().size() == 1 &&
+        aircon::humidity_control::coupledEnabled();
     // At fixed total power the unmet temperature is an output, not a
     // new control request. Keep secant history across moisture updates.
     const double request = ductCapacityLimited ? nodeProps.current_requested_pre_temp : nodeProps.current_pre_temp;
@@ -238,7 +220,7 @@ bool AirconController::applySupplyHumidityBoundary(ThermalNetwork& thermalNetwor
     const bool boundaryChanged = aircon::latent::applySupplyHumidityToAirconNode(
         thermalNetwork, airconKey, loads, xTol, relaxation, moistEnthalpyEnabled_, contracting);
     if (logVerbosity_ > 0 && (boundaryChanged || logVerbosity_ >= 2)) {
-        logLatentBoundary(logs, "capacity", airconKey, context.validData, loads,
+        logLatentBoundary(logs, airconKey, context.validData, loads,
                           nodeProps, context.airFlowRate, oldSupplyX, boundaryChanged);
     }
     if (!boundaryChanged) return false;
