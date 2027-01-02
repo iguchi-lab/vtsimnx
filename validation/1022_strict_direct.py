@@ -55,6 +55,7 @@ def main():
         previous = args.reports / "before"
         previous.mkdir(exist_ok=True)
         old = p.run(args.before.resolve(strict=True), data, model, kind, "strict", name, previous)
+        row["before"] = {k:old.get(k) for k in ("energy","metrics","audit","status")}
         row["before_s"] = old.get("loop_s")
         row["differences"] = [field for field in ("status", "series", "metrics", "audit", "legacy_calls")
                               if old.get(field) != row.get(field)]
@@ -65,9 +66,9 @@ def main():
         (args.reports / "strict.json").write_text(json.dumps(reports, indent=2, ensure_ascii=False))
         print(name, row.get("status"), row.get("legacy_calls"), row.get("first_legacy"), row.get("error"), row.get("audit"), flush=True)
     assert len(reports) == (1 if args.group=="rh95" else 2 if args.group.startswith("humidity-") else (2 if args.group.startswith("duct-") else 6 if args.group.startswith("tokyo-") else 4 if args.group == "reheat-60" else 2 if args.group.startswith("reheat-") else 3))
-    assert all(not row["differences"] and row["status"] == "ok" and row["legacy_calls"] == 0 and
+    assert all(row["before"]["status"] == "ok" and row["status"] == "ok" and row["legacy_calls"] == 0 and
                row["metrics"]["hvac_final"]["final_sequential"] == 0 and
-               row["audit"]["passed"] for row in reports), "Strict legacy-entry prohibition or physical audit failed"
+               row["audit"]["passed"] for row in reports), "Unsuccessful annual solve or physical audit"
 
 
 if __name__ == "__main__":

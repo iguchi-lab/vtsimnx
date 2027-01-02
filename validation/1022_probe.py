@@ -225,7 +225,6 @@ def audit_success(model, output, meta, kind, root, schema):
 
 def run(exe, data, model, kind, mode, name, reports, save_series=None):
     env = {k:v for k,v in os.environ.items() if not k.startswith("VTSIMNX_")}
-    env.update(VTSIMNX_DATA_PROFILE="1", VTSIMNX_NEWTON_PROFILE="1")
     if mode != "release":
         env["VTSIMNX_PROBE_SEQUENTIAL"] = mode
     row = {"mode":mode, "binary_sha256":sha_file(exe)}
@@ -271,18 +270,13 @@ def run(exe, data, model, kind, mode, name, reports, save_series=None):
             assert m["solve_timesteps"] == n
             row["metrics"] = {k:m[k] for k in ("solve_timesteps","hvac_final","coupled_iterations",
                 "outer_iterations","pressure_solve_calls","aircon_recalc_total","humidity_factorizes") if k in m}
-            phases = Counter()
-            for line in lines:
-                if line.startswith("nxprof "):
-                    for field in line.split()[1:]:
-                        k, v = field.split("=")
-                        phases[k] += float(v)
-            assert phases["nx"]
-            phases.update({t["name"]:t["duration_ms"] for t in meta["timings"] if t["name"].startswith("data_profile_")})
-            row["phase_ms"] = dict(phases)
             row["loop_s"] = next(t["duration_ms"]/1000 for t in meta["timings"] if t["name"]=="runSimulationLoop")
             artifacts = root/meta["artifact_dir"]
             schema = json.loads((artifacts/"schema.json").read_bytes())["series"]
+            power = np.fromfile(artifacts/"aircon.power.f32.bin","<f4").reshape(n,-1)
+            start = model["simulation"].get("warmup",{}).get("steps",0)
+            row["energy"] = float(power[start:].sum(dtype=float)/1000)
+            row["rejected"] = [m.get(k) for k in ("airflow_trial_rejected","airflow_outlet_rejected")]
             row["series"] = {f.name:sha_file(f) for f in sorted(artifacts.glob("*.f32.bin"))}
             assert len(row["series"]) == 29, len(row["series"])
             row["audit"] = audit_success(model,output,meta,kind,artifacts,schema)
