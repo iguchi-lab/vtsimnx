@@ -63,17 +63,14 @@ void reopenInterval(HumiditySearchBracket& b, double floor, double requested,
          error > 0.0 ? old : std::min(requested, old + width)};
 }
 
-// Near fan-only operation a small room setpoint step can still move
-// the supply temperature by more than the fan acceptance band.
-// A small search error cannot settle a point outside the physical range.
-// Give the bracket a one-sided residual there. Inside the range we keep
-// the original target, and the solver always checks the actual outlet.
+// The fan-only residual is already the signed supply/return difference.
+// Penalize crossing the return temperature only for a cooling target.
 double humiditySearchError(const AirconValidationData& data, const VertexProperties& unit,
                            double flow, bool moist, double desired) {
     const double error = data.airconTemp - desired;
     constexpr double band = aircon::tol::kTempBandK;
     if (std::abs(error) > band) return error;
-    if (data.airconTemp > data.indoorTemp) return error + band;
+    if (desired < data.indoorTemp && data.airconTemp > data.indoorTemp) return error + band;
     if (error < 0. && data.airconTemp <
         aircon::latent::minimumCoolingOutletTemperature(data,unit,flow,moist))
         return error - band;
@@ -166,11 +163,12 @@ bool AirconController::advanceHumidityOvercoolSearch(const std::string& airconKe
         : context.validData.indoorTemp;
     const double error = humiditySearchError(context.validData, nodeProps, context.airFlowRate,
                                              moistEnthalpyEnabled_, desiredCoil);
-    const bool dryFanTrial = !fanDone && aircon::humidity_control::coupledEnabled() &&
-        getAirconKeys().size() == 1 && airconHumidityPassthrough(nodeProps);
+    const bool singleFanTrial = !fanDone && getAirconKeys().size() == 1;
+    const bool dryFanTrial = singleFanTrial && aircon::humidity_control::coupledEnabled() &&
+        airconHumidityPassthrough(nodeProps);
     const double next = nextHumiditySetpoint(bracket, floor, requested, old, error,
         timestep_.humiditySearchRebase.erase(airconKey) != 0, dryFanTrial, dryTarget,
-        fanDone || getAirconKeys().size() > 1);
+        !singleFanTrial);
     if (!fanDone && step.humidity_demand &&
         std::abs(next-old) <= aircon::tol::kSetpointK && std::abs(fanOnlyError) <= aircon::tol::kTempSearchK) {
         // Re-evaluate the same temperature with humidity demand before acceptance.
