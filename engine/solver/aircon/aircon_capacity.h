@@ -126,11 +126,12 @@ inline double boundedSearchTargetW(double rating) {
         (rating-kCapacityConvergenceAbsTol)/(1.+kCapacityConvergenceRelTol)));
 }
 
-// The residual allowance is unchanged. The equation's feasible-side
-// target reserves twice its maximum, independently of the fan command.
+// Keep the controller residual allowance unchanged. The solved row has
+// a much tighter 10 uW residual limit; a 0.5 mW interior target leaves
+// 50 times that numerical margin without biasing cumulative heating load.
 constexpr double kCapacityMaxResidualW = 1e-3;
 inline double coupledCapacityTargetW(double rating) {
-    return std::max(0., rating - 2.*kCapacityMaxResidualW);
+    return std::max(0., rating - .5*kCapacityMaxResidualW);
 }
 
 // Allow only a solver-residual-sized error (at most 1 mW), not the

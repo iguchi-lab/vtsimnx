@@ -557,9 +557,9 @@ int main() {
                 expectNear(heat.sensible.at(1) + heat.latent.at(1), expected, 1e-6,
                            "reported duct coil duty equals the air-side enthalpy difference");
                 if (heating) {
-                    // Reserve twice the maximum 1 mW residual, inside the rating.
-                    unit.ac_spec = makeAcSpecWithMax(100., (expected + .002) / 1000.);
-                    expectNear(aircon::capacity::coupledCapacityTargetW(expected + .002),
+                    // The coupled equation retains a 0.5 mW feasible-side reserve.
+                    unit.ac_spec = makeAcSpecWithMax(100., (expected + .0005) / 1000.);
+                    expectNear(aircon::capacity::coupledCapacityTargetW(expected + .0005),
                                expected, 1e-9, "coupled target remains inside rated duty");
                     unit.initializeAirconSpec();
                     unit.aircon_control_state = AirconControlState::CapacityLimited;

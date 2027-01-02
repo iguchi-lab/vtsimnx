@@ -48,7 +48,7 @@ def test_heating_constraint(size, flow, rating, solver, pressure, tmp_path, monk
         # for the room and limit the unit by the actual enthalpy lift.
         humidity = (48./60 * humidity + .06 * .003) / (48./60 + .06)
         ratio = 1. + 1846. * humidity / 1006.
-        q = min((rating - .01) / ratio, max(0., demand)) if mode == "HEATING" else 0.
+        q = min((rating - .0005) / ratio, max(0., demand)) if mode == "HEATING" else 0.
         room = (storage * room + loss * ambient + q) / (storage + loss)
         expected.append((room, q * ratio, humidity))
     temperature, heat, humidity = np.array(expected).T
