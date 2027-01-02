@@ -1350,7 +1350,7 @@ struct TrialCandidate {
         for (const auto& [v,heat] : duties) tg[v].required_heat_w = heat;
     }
 
-    void commitCapacityConstraints(Graph& tg) const {
+    void commitEquipmentState(Graph& tg, Graph& vg, bool refresh) const {
         for (const auto& cap : model.capacityRows) {
             auto& ac=tg[model.vertexAtRow[cap.outlet]];
             const double room=model.x[cap.room];
@@ -1366,10 +1366,24 @@ struct TrialCandidate {
                 result.ductCoolingLimited=cap.sign<0.;
             }
         }
+        if (!model.duct) return;
+        const auto& duct=*model.duct;
+        const int coil=model.outlets.front();
+        auto& ac=tg[model.vertexAtRow[coil]];
+        if (duct.limited || refresh) {
+            ac.current_pre_temp=duct.limited ? model.x[model.full.colIndices[coil].front()]
+                                               : ac.current_requested_pre_temp;
+            ac.aircon_control_state=duct.limited ? AirconControlState::CapacityLimited
+                                                 : AirconControlState::SetpointControlled;
+        }
+        if (duct.limited) {
+            result.ductHeatingLimited=duct.sign>0.;
+            result.ductCoolingLimited=duct.sign<0.;
+        }
+        aircon::airflow::applyFanAffinity(vg[duct.fan],y[model.np+model.nt+1]);
     }
 
     bool commitDirect(ThermalNetwork& thermal, Graph& graph, bool coupled, bool refresh) const {
-        const int n = model.nt, np = model.np;
         auto& ctx = thermal.directTContext();
         ThermalSolverLinearDirect::detail::ensureThermalTopology(thermal,ctx);
         const auto calculated = model.temperatureEnabled ? ctx.topology.parameterIndexToVertex.size() : 0;
@@ -1377,7 +1391,7 @@ struct TrialCandidate {
         // No writes to either physical state until the full candidate is checked.
         // A Newton commit changes flow and room temperatures, not the
         // constant rows (no advection or controlled rooms). Preserve the
-        // sequential Schur factor only for the same verified wall block.
+        // Schur factor only for the same verified wall block.
         auto& plan = ctx.system.constantRows;
         if (plan.valid && (!result.reusedWallFactor ||
             !plan.matches(ctx.topology.parameterIndexToVertex.size(),
@@ -1393,21 +1407,7 @@ struct TrialCandidate {
         for (std::size_t i = 0; i < model.x.size(); ++i)
             tg[model.vertexAtRow[i]].current_t = model.x[i];
         commitMoistAirconDuty(tg,ctx.topology.airconVertices);
-        commitCapacityConstraints(tg);
-        if (model.duct && model.duct->limited) {
-            const int coil = model.outlets.front();
-            auto& ac = tg[model.vertexAtRow[coil]];
-            ac.current_pre_temp = model.x[model.full.colIndices[coil].front()];
-            ac.aircon_control_state = AirconControlState::CapacityLimited;
-            result.ductHeatingLimited = model.duct->sign > 0.;
-            result.ductCoolingLimited = model.duct->sign < 0.;
-        } else if (model.duct && refresh) {
-            auto& ac = tg[model.vertexAtRow[model.outlets.front()]];
-            ac.current_pre_temp = ac.current_requested_pre_temp;
-            ac.aircon_control_state = AirconControlState::SetpointControlled;
-        }
-        if (model.duct)
-            aircon::airflow::applyFanAffinity(graph[model.duct->fan],y[np+n+1]);
+        commitEquipmentState(tg,graph,refresh);
         // Use the traversal checked by checkFull. Edge IDs are insertion order.
         std::size_t k = 0;
         for (auto edge : graph.edges()) {
