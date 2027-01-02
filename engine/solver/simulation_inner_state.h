@@ -34,7 +34,6 @@ struct InnerCouplingState {
 
     CouplingSnapshot snap;
     core::humidity::HumiditySolveStats lastHumiditySolveStats{};
-    double lastLatentAppliedW = 0.0;
     std::size_t coupledIter = 0;
     aircon::airflow::HeatSpeedTrial heatSpeed;
     bool refinePressure = false;

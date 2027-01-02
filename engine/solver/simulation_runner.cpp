@@ -92,7 +92,7 @@ static bool eligibleForReverseLoad(const VertexProperties& ac, bool heating) {
         aircon::airflow::isDuctCentralModel(ac) && !aircon::humidity_control::enabled(ac);
 }
 
-// Sequential pressure solves already return the directed flow sums.
+// Pressure-only solves already return the directed flow sums.
 // For Newton and prescribed flows, collect them only at a consumer,
 // after the inner loop has stopped changing the graph.
 static void ensureControlFlows(const simulation::Context& ctx, CoupledStepData& step) {
@@ -400,8 +400,8 @@ enum class AttemptResult { Committed, Reselect };
 // existing stricter boundary scale. A provisional control-only trial
 // still requires a changed control, not a looser acceptance gate.
 static void refineRejectedAcceptance(simulation::InnerCouplingContext& inner,
-                                     const CoupledStepData& step, unsigned previousRejections) {
-    if (previousRejections != 0 || step.controlOnly || !inner.constants.needsCoupledHumidity()) return;
+                                     const CoupledStepData& step, bool previouslyRejected) {
+    if (previouslyRejected || step.controlOnly || !inner.constants.needsCoupledHumidity()) return;
     inner.refineMoistureBoundary(1e-6, false);
     // Reconcile the inflow-based Newton mixer with physical outflow in
     // the independent water check. Tighten only the rejected PTX trial.
@@ -472,11 +472,11 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
         return ctx.aircon.rejectHumidityAirflowCandidate(ctx.thermal, ctx.ventilation, ctx.logs, reason);
     };
     bool outerLoopConverged = false;
-    unsigned consecutiveRejections = 0;
+    bool acceptanceRejected = false;
     for (std::size_t iteration = 0; budget.control < budget.maxControl; ++iteration) {
         const AirconPassRecorder recordPass(trace, *metrics, iteration);
         control.heatingFanSearch.beginIteration();
-        const unsigned previousRejections = std::exchange(consecutiveRejections, 0u);
+        const bool previouslyRejected = std::exchange(acceptanceRejected, false);
         metrics->outerIterations = iteration + 1;
         const int loopIndex1Based = simulation::toLogIndex1Based(iteration);
         const std::string loopLabel =
@@ -525,8 +525,8 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
             // Reuse this check unless humidity control or condensation moves the boundary.
             const auto accepted = evaluateAcceptedState(ctx, initial, heatSources, step);
             if (!accepted) {
-                consecutiveRejections = previousRejections + 1;
-                refineRejectedAcceptance(innerCtx, step, previousRejections);
+                acceptanceRejected = true;
+                refineRejectedAcceptance(innerCtx, step, previouslyRejected);
                 recordPass("acceptance_rejected");
                 continue;
             }
@@ -555,7 +555,7 @@ static AttemptResult runTimestepAttempt(simulation::Context& ctx, TimestepResult
         }
     }
 
-    if (consecutiveRejections) {
+    if (acceptanceRejected) {
         throw simulation::Error(simulation::ErrorCode::CouplingMaxIterations,
             "Final coupled state did not satisfy thermal/moisture/latent acceptance criteria within the iteration limit");
     }
