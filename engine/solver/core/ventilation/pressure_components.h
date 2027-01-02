@@ -8,9 +8,10 @@
 namespace ventilation {
 
 inline bool couplesPressure(const EdgeProperties& e) {
-    return e.current_enabled && !FlowCalculation::isFixedVolumeFlowEdge(e) &&
-           (e.type == "simple_opening" || e.type == "gap" ||
-            e.type == "fan" || e.type == "pressure_loss");
+    using FlowCalculation::FlowLaw;
+    const auto law = FlowCalculation::resolveFlowLaw(e);
+    return law == FlowLaw::SimpleOpening || law == FlowLaw::Gap || law == FlowLaw::PressureLoss ||
+           (law == FlowLaw::Fan && !FlowCalculation::identicallyZeroFlow(e));
 }
 
 struct PressureComponent {

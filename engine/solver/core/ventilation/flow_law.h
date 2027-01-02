@@ -30,4 +30,13 @@ inline FlowLaw resolveFlowLaw(const EdgeProperties& edge) {
     return FlowLaw::Unknown;
 }
 
+// Identically zero for every pressure difference at the current command.
+// An operating fan at its shutoff point still has a pressure curve.
+inline bool identicallyZeroFlow(const EdgeProperties& edge) {
+    const auto law = resolveFlowLaw(edge);
+    return law == FlowLaw::Disabled ||
+           (law == FlowLaw::FixedVolume && edge.current_vol == 0.) ||
+           (law == FlowLaw::Fan && edge.q_max == 0. && edge.q1 == 0.);
+}
+
 } // namespace FlowCalculation

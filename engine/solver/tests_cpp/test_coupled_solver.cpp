@@ -11,6 +11,7 @@
 #include "core/humidity/humidity_coupling.h"
 #include "core/ventilation/flow_curve_runtime.h"
 #include "core/ventilation/pressure_solver.h"
+#include "core/ventilation/pressure_components.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include <algorithm>
 #include <array>
@@ -1755,6 +1756,18 @@ static void waterStepBounds() {
 }
 
 int main() {
+    {
+        EdgeProperties fan{};
+        fan.type = "fan";
+        fan.current_enabled = true;
+        check(!ventilation::couplesPressure(fan), "stopped fan separates pressure components");
+        fan.q_max = .3;
+        check(ventilation::couplesPressure(fan), "active fan connects pressure components");
+        fan.has_prescribed_vol = true;
+        fan.current_vol = .1;
+        check(!ventilation::couplesPressure(fan) && !FlowCalculation::identicallyZeroFlow(fan),
+              "prescribed transport has no pressure slope");
+    }
     waterStepBounds();
     testReducedNewton();
     branchSweep();

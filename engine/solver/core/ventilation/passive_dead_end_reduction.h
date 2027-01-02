@@ -46,10 +46,7 @@ class PassiveDeadEndReduction {
             : graph(input), incident(graph.vertexCount()), degree(incident.size(), 0) {
             for (auto e : graph.edges()) {
                 const auto& edge = graph[e];
-                if (!edge.current_enabled ||
-                    (FlowCalculation::isFixedVolumeFlowEdge(edge) && edge.current_vol == 0.0) ||
-                    (!FlowCalculation::isFixedVolumeFlowEdge(edge) && edge.type == "fan" &&
-                     edge.q_max == 0.0 && edge.q1 == 0.0)) continue;
+                if (FlowCalculation::identicallyZeroFlow(edge)) continue;
                 const auto index = edges.size();
                 edges.push_back(e);
                 for (auto v : {graph.source(e), graph.target(e)}) {
