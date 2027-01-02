@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 1c0c05623494d4e843f3c52bbe6a90e658317e7b
+          ref: 21cf6f55f5235d38652debae41d26cb1b0ead9a4
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 1c0c05623494d4e843f3c52bbe6a90e658317e7b
+          ref: 21cf6f55f5235d38652debae41d26cb1b0ead9a4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -83,7 +83,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 53289405900
+          run-id: 53293838273
           name: strict-direct-probe
           path: binaries/before
       - uses: actions/download-artifact@v4
@@ -103,10 +103,10 @@ jobs:
           set -euo pipefail
           python -m pip install ".[dev,engine]"
           chmod +x binaries/strict/vtsimnx_solver binaries/before/vtsimnx_solver
-          echo "d70f21fce7b79f06c6c5204d574c818718ae3a5b440400fc5fae8e57ac7b85d8  binaries/before/vtsimnx_solver" | sha256sum -c -
+          echo "8ffd295e46603768d9df0b512125285144e5b282e7eebdd22d7581d0af331440  binaries/before/vtsimnx_solver" | sha256sum -c -
 
           mkdir -p reports
-          printf "%s\n" "Production candidate: 1c0c05623494d4e843f3c52bbe6a90e658317e7b; native rejection" > reports/candidate-sha.txt
+          printf "%s\n" "Production candidate: 21cf6f55f5235d38652debae41d26cb1b0ead9a4; native rejection" > reports/candidate-sha.txt
           python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --before binaries/before/vtsimnx_solver --group "$GROUP" --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
@@ -129,7 +129,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 1c0c05623494d4e843f3c52bbe6a90e658317e7b
+          ref: 21cf6f55f5235d38652debae41d26cb1b0ead9a4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
