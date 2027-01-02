@@ -2,6 +2,7 @@
 
 #include "core/thermal/thermal_change.h"
 #include "network/node_state_view.h"
+#include "network/network_update.h"
 #include "vtsim_solver.h"
 #include <cstdint>
 #include <memory>
@@ -89,9 +90,7 @@ private:
     void ensureTransferIndex();
 
     // 毎ステップ更新が要る頂点・枝（時系列を持つもの、空調）。それ以外は値が変わらない。
-    mutable bool timestepUpdateCacheInitialized = false;
-    mutable std::vector<Vertex> timestepUpdateVertices;
-    mutable std::vector<Edge> timestepUpdateEdges;
+    network_update::TimeSeries updates_;
 
     // buildFromData のたびに増加。DirectT のトポロジキャッシュ無効化に使う。
     std::uint64_t topologyRevision_ = 0;
@@ -165,10 +164,6 @@ public:
     void solveTemperature(const SimulationConstants& constants, std::ostream& logs);
 
     // 4) Output APIs
-    // 汎用出力（主系列: temperature main）
-    const std::vector<std::string>& getOutputKeys() const;
-    std::vector<double> collectOutputValues() const;
-
     // 専用出力
     // 温度（3系列）
     const std::vector<std::string>& getTemperatureKeys() const;
@@ -227,5 +222,3 @@ public:
         return moistEnthalpyHumidityXn_.empty() ? nullptr : &moistEnthalpyHumidityXn_;
     }
 };
-
-

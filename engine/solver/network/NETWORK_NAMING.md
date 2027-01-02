@@ -53,23 +53,13 @@
   - `inflow`
   - `updateVertices`
 
-`ensureNodeIndex(...)` は private ヘルパーとして許可する。
+節点キーの検索には `ConstNodeStateView::keyToVertex` を使い、回路網ごとに索引を複製しない。
 
-## 5. Output API の統一
+## 5. Output API
 
-出力 API は以下の2層で整理する。
+湿度・濃度は `getOutputKeys(...)` と `collectOutputValues(...)` を使う。出力順は `NodeColumns` で管理し、グラフ再構築時に更新する。物理量は毎回読み直す。
 
-- 汎用層: `getOutputKeys(...)` / `collectOutputValues(...)`
-- 専用層: `getTemperatureKeys*`, `collectHeatRateValues*` など
-
-ルール:
-
-- 新規ネットワークはまず汎用層を提供する。
-- 専用層は性能上または可読性上の明確な理由がある場合に追加する。
-- `*_outputs.cpp` の関数順は以下に統一する。
-  1. `get*Keys`
-  2. `collect*Values`
-  3. `invalidateCaches`
+熱・換気のように複数の系列を持つ場合は `getTemperatureKeys()`、`getPressureKeys()` など系列名を明示する。別名だけの転送関数は追加しない。
 
 ## 6. Class Header の並び順
 
@@ -88,4 +78,3 @@ private では、`ensure*` 系を先に置き、キャッシュ変数を後ろ�
 - 一度に全面リネームしない（差分肥大を避ける）。
 - 機能変更のついでに周辺のみ段階的に揃える。
 - 互換性に影響する公開シグネチャ変更は `simulation_runner` とテストを同時更新する。
-

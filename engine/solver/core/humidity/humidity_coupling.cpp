@@ -72,11 +72,8 @@ bool checkHumidityResidual(HumiditySolverContext& ctx, SolveStats& stats, double
     const double relResidual = relativeResidual(residual.norm(), ctx.rhs.norm());
     stats.finalRelativeResidual = relResidual;
     ctx.lastRelativeResidual = relResidual;
-    if (!(relResidual <= tol) || !std::isfinite(relResidual)) {
-        stats.converged = false;
-        return false;
-    }
-    return true;
+    stats.converged = residualAccepted(relResidual, tol);
+    return stats.converged;
 }
 
 using FixedHumidity = std::unordered_map<Vertex, double>;

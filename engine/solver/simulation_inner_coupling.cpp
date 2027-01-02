@@ -279,21 +279,16 @@ bool recoveryBoundarySettled(InnerCouplingContext& ctx,
 void solveTransport(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
                           coupled_solver::TrialMode mode, const detail::SeparatedHeatSources& heatSources,
                           bool& controlOnly) {
-    auto* trial = mode.automatic() ? ctx.automatic : nullptr;
     const char* rejection = nullptr;
-    const auto tryNewton = [&] {
-        return coupled_solver::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode,
-            &rejection, state.solveDuct,
-            &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly);
-    };
-    bool solved = tryNewton();
-    if (!solved && state.solveDuct) {
-        // Keep the fixed-speed attempt within the same selection.
-        state.solveDuct = false;
+    bool solved;
+    do {
         controlOnly = false;
-        solved = tryNewton();
-    }
-    if (trial) trial->record(solved, rejection);
+        solved = coupled_solver::tryPrediction(ctx.ventilation, ctx.thermal, ctx.constants, ctx.logs, mode,
+            &rejection, state.solveDuct, &ctx.refreshDuctLimit, &ctx.humidity, &heatSources.humidityLatent, &controlOnly);
+        if (solved || !state.solveDuct) break;
+        state.solveDuct = false;
+    } while (true);
+    if (mode.automatic() && ctx.automatic) ctx.automatic->record(solved, rejection);
     if (!solved)
         throw Error(ErrorCode::CouplingMaxIterations,
                     std::string("Coupled trial rejected: ") + (rejection ? rejection : "unknown"));
@@ -370,20 +365,15 @@ bool finishCouplingTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& 
                          double rawHumidityChange, std::size_t minCouplingIters, bool logEnabled) {
     const auto coupledIter = state.coupledIter;
     const auto iterationLimit = detail::effectiveMaxCouplingIterations(ctx.constants);
-    if (eval.action == detail::InnerCouplingAction::ThrowPressureNonConvergence) {
-        detail::logPressureFallbackStop(ctx.logs, logEnabled);
+    using Action = detail::InnerCouplingAction;
+    if (eval.action == Action::BreakNoNeed && !hrvSettled) return false;
+    detail::logInnerCouplingTrial(ctx.logs, logEnabled, coupledIter, eval, appliedLatentW, state.lastHumiditySolveStats);
+    if (eval.action == Action::ThrowPressureNonConvergence) {
         throw Error(ErrorCode::PressureNotConverged,
                     "Disabled final normal solve: stopping after fallback non-convergence");
     }
-    if (eval.action == detail::InnerCouplingAction::BreakNoNeed) {
-        if (!hrvSettled) return false;
-        detail::logInnerCouplingNotNeeded(ctx.logs, logEnabled);
-        return true;
-    }
-
-    detail::logInnerCouplingDelta(ctx.logs, logEnabled, eval.delta, appliedLatentW, state.lastHumiditySolveStats);
-
-    if (eval.action == detail::InnerCouplingAction::BreakConverged) {
+    if (eval.action == Action::BreakNoNeed) return true;
+    if (eval.action == Action::BreakConverged) {
         const bool moistDensityPressure = ctx.constants.ventilationMoistDensity && ctx.constants.pressureCalc;
         if (!hrvSettled) {
             // Recovery can remain unsettled after the room tolerances pass:
@@ -419,9 +409,7 @@ bool finishCouplingTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& 
     }
     const bool reverse = state.history.sustainedReverseLoad(
         coupledIter, iterationLimit, ctx.reverseLoad);
-    if (eval.action == detail::InnerCouplingAction::ThrowMaxIteration) {
-        detail::logInnerCouplingMaxIteration(ctx.logs, logEnabled, coupledIter, eval,
-                                     appliedLatentW, state.lastHumiditySolveStats);
+    if (eval.action == Action::ThrowMaxIteration) {
         const Error limit(ErrorCode::CouplingMaxIterations,
                           "Maximum iteration count reached: stopping after maximum iteration count");
         if (reverse) throw ReverseLoadLimit(limit);

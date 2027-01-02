@@ -46,24 +46,11 @@ void logHumiditySolverNotConverged(std::ostream& logs,
                                    bool logEnabled,
                                    const core::humidity::HumiditySolveStats& stats);
 
-void logPressureFallbackStop(std::ostream& logs, bool logEnabled);
-
-void logInnerCouplingNotNeeded(std::ostream& logs, bool logEnabled);
-
-void logInnerCouplingDelta(std::ostream& logs,
-                           bool logEnabled,
-                           const CoupledDelta& delta,
-                           double latentAppliedW,
+void logInnerCouplingTrial(std::ostream& logs, bool logEnabled, std::size_t coupledIter,
+                           const InnerCouplingEval& eval, double latentAppliedW,
                            const core::humidity::HumiditySolveStats& humidityStats);
 
 void logInnerCouplingConverged(std::ostream& logs, bool logEnabled, std::size_t coupledIter);
-
-void logInnerCouplingMaxIteration(std::ostream& logs,
-                                  bool logEnabled,
-                                  std::size_t coupledIter,
-                                  const InnerCouplingEval& eval,
-                                  double latentAppliedW,
-                                  const core::humidity::HumiditySolveStats& humidityStats);
 
 void logAirconRecompute(std::ostream& logs, bool logEnabled);
 

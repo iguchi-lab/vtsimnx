@@ -7,7 +7,6 @@
 #include "utils/utils.h"
 
 #include <iostream>
-#include <set>
 #include <stdexcept>
 #include <fstream>
 #include <unordered_map>
@@ -50,22 +49,9 @@ Vertex ThermalNetwork::addNode(const VertexProperties& node) {
 
 // エッジを追加
 void ThermalNetwork::addEdge(const EdgeProperties& edge) {
-    auto sourceIt = keyToVertex.find(edge.source);
-    auto targetIt = keyToVertex.find(edge.target);
-    if (sourceIt == keyToVertex.end() || targetIt == keyToVertex.end()) {
-        std::vector<std::string> missingNodes;
-        if (sourceIt == keyToVertex.end()) missingNodes.push_back(edge.source);
-        if (targetIt == keyToVertex.end()) missingNodes.push_back(edge.target);
-        std::string message = "熱ブランチ '" + edge.key + "' に必要なノードが見つかりません: ";
-        for (size_t i = 0; i < missingNodes.size(); ++i) {
-            message += missingNodes[i];
-            if (i + 1 < missingNodes.size()) message += ", ";
-        }
-        throw std::runtime_error(message);
-    }
-    graph.addEdge(sourceIt->second, targetIt->second, edge);
+    network_update::addEdge(graph, keyToVertex, edge, "熱");
     indexedGraph_ = nullptr;
-    timestepUpdateCacheInitialized = false;
+    updates_.ready = false;
 }
 
 // ノード数を取得
@@ -134,9 +120,7 @@ void ThermalNetwork::invalidateCaches() {
     indexedGraph_ = nullptr;
     advectionById_.clear();
     transferSlots_.clear();
-    timestepUpdateCacheInitialized = false;
-    timestepUpdateVertices.clear();
-    timestepUpdateEdges.clear();
+    updates_ = {};
 }
 
 const std::vector<Edge>& ThermalNetwork::incidentEdges(Vertex v) const {
@@ -171,37 +155,11 @@ void ThermalNetwork::buildFromData(const std::vector<VertexProperties>& allNodes
 
     if (simConstants.temperatureCalc || simConstants.humidityCalc || simConstants.concentrationCalc) {
         writeLog(logs, "  熱回路網を作成中...");
-        int verbosity = simConstants.logVerbosity;
-        if (verbosity < 0) verbosity = 1;
-        // 熱ブランチの両端ノードを収集
-        std::set<std::string> allNodeKeys;
-        if (simConstants.temperatureCalc || simConstants.humidityCalc) {
-            for (const auto& edge : thermalBranches) {
-                allNodeKeys.insert(edge.source);
-                allNodeKeys.insert(edge.target);
-            }
-        }
-        // 換気ブランチの両端ノードも対象に含める
-        for (const auto& edge : ventilationBranches) {
-            allNodeKeys.insert(edge.source);
-            allNodeKeys.insert(edge.target);
-        }
-
-        // 対象ノードを追加
-        for (const auto& node : allNodes) {
-            if (allNodeKeys.find(node.key) != allNodeKeys.end()) {
-                addNode(node);
-                if (verbosity >= 2) {
-                    std::ostringstream oss;
-                    oss << "    熱回路網にノードを追加: " << node.key << " (" << node.type << ") "
-                        << "calc_p:" << (node.calc_p ? "true" : "false") << " "
-                        << "calc_t:" << (node.calc_t ? "true" : "false") << " "
-                        << "calc_x:" << (node.calc_x ? "true" : "false") << " "
-                        << "calc_c:" << (node.calc_c ? "true" : "false");
-                    writeLog(logs, oss.str());
-                }
-            }
-        }
+        const int verbosity = simConstants.logVerbosity;
+        if (simConstants.temperatureCalc || simConstants.humidityCalc)
+            network_update::addNodes(*this, allNodes, logs, verbosity, "熱", thermalBranches, ventilationBranches);
+        else
+            network_update::addNodes(*this, allNodes, logs, verbosity, "熱", ventilationBranches);
 
         // 熱ブランチを追加
         // - 温度計算: 従来どおり全て利用
@@ -306,22 +264,8 @@ void ThermalNetwork::setLastThermalConvergence(bool ok, double rmseBalance, doub
 
 // タイムステップに応じてノードとエッジの時変プロパティを更新
 void ThermalNetwork::updatePropertiesForTimestep(long timestep) {
-    // 時系列を持たない頂点・枝では updateForTimestep は何もしないので、対象を一度だけ集めて
-    // それだけを更新する（全頂点・全枝を毎ステップなめるとメモリアクセスが重い）。
-    if (!timestepUpdateCacheInitialized) {
-        timestepUpdateVertices.clear();
-        timestepUpdateEdges.clear();
-        for (auto v : graph.vertices()) {
-            if (graph[v].needsTimestepUpdate()) timestepUpdateVertices.push_back(v);
-        }
-        for (auto e : graph.edges()) {
-            const auto& ep = graph[e];
-            // 移流エッジは換気同期で flow_rate が入るため時系列更新は不要
-            if (ep.getTypeCode() == EdgeProperties::TypeCode::Advection) continue;
-            if (ep.hasTimeSeries()) timestepUpdateEdges.push_back(e);
-        }
-        timestepUpdateCacheInitialized = true;
-    }
-    for (const auto v : timestepUpdateVertices) graph[v].updateForTimestep(static_cast<int>(timestep));
-    for (const auto e : timestepUpdateEdges) graph[e].updateForTimestep(static_cast<int>(timestep));
+    // Advection flow comes from ventilation synchronization.
+    updates_.apply(graph, static_cast<int>(timestep), [](const EdgeProperties& edge) {
+        return edge.getTypeCode() != EdgeProperties::TypeCode::Advection && edge.hasTimeSeries();
+    }, [](EdgeProperties&) {});
 }

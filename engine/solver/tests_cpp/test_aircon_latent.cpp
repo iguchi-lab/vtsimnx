@@ -1084,7 +1084,7 @@ int main() {
         b.aircon_moisture_removal_kg_s = 0.001;
         in.current_x = 0.020;
         bool supplyChanged = false;
-        (void)controller.controlAllAircons(thermal, 0.5, std::cout, &supplyChanged, 1e-9);
+        (void)controller.controlAllAircons(thermal, 0.5, std::cout, &supplyChanged);
         expectTrue(humiditySolveNode(b), "OFF is an algebraic humidity unknown");
         expectTrue(!supplyChanged, "OFF does not write a fixed humidity boundary");
         expectNear(b.current_x, 0.008, 0.0, "control preserves the current solved humidity");

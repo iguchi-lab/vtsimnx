@@ -16,16 +16,15 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     const auto tols = ventilation::makePressureSolverTolerances(constants);
     PressureFlowEval flow(network_, logFile_);
 
+    const auto evaluate = [&](const VertexPressures& p) {
+        return flow.evaluatePressureSolution(p, tols.massBalanceMaxAbs, true, tols.massBalanceRelative);
+    };
     if (!ensurePrimaryProblemCached()) {
         // calc_p ノードなし = 全圧既知。流量のみ評価して自明解として受理する。
         writeDomainLog(logFile_, "圧力", "[INFO] 圧力未知ノードがないため固定圧ネットワークとして流量評価します");
         const auto vertexPressures = ventilation::snapshotPressures(network_.getGraph());
         const PressureMap pressureMap = flow.toPressureMap(vertexPressures);
-        auto eval = flow.evaluatePressureSolution(
-            vertexPressures,
-            tols.massBalanceMaxAbs,
-            /*keepBranchFlows=*/true,
-            tols.massBalanceRelative);
+        auto eval = evaluate(vertexPressures);
         if (!eval.flowOk) {
             network_.setLastPressureConverged(false);
             writeDomainLog(logFile_, "圧力", "[WARN] 固定圧ネットワークの風量評価に失敗: " + eval.detail);
@@ -47,16 +46,12 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     // flow. No pressure change can correct the residual in this case.
     if (primaryNative_.parameters.empty()) {
         const auto candidate = flow.extractVertexPressures(pressures, setup.vertexToParameterIndexVec);
-        auto eval = flow.evaluatePressureSolution(candidate, tols.massBalanceMaxAbs,
-                                                  /*keepBranchFlows=*/true, tols.massBalanceRelative);
+        auto eval = evaluate(candidate);
         network_.setLastPressureConverged(eval.accepted);
         writeDomainLog(logFile_, "圧力", std::string("圧力変数なし | physical_accepted=") +
                        (eval.accepted ? "1" : "0") + " | " + eval.detail);
-        const bool accepted = eval.accepted;
-        return makePressureSolveResult(flow.extractPressures(pressures, nodeNames),
-            std::move(eval.flows), std::move(eval.allNodeBalances), accepted,
-            eval.solvedNodeMetrics, accepted ? "primary" : "", false,
-            std::move(eval.branchFlows));
+        return makeEvaluatedPressureResult(flow.extractPressures(pressures, nodeNames),
+                                           std::move(eval), "primary");
     }
 
     ventilation::PressureSearchSummary summary;
@@ -77,11 +72,7 @@ PressureSolver::Impl::SolverResult PressureSolver::Impl::solvePressures(
     auto reusable = std::exchange(setup.acceptedEvaluation, std::nullopt);
     auto eval = reusable && reusable->pressures == vertexPressures
         ? std::move(reusable->evaluation)
-        : flow.evaluatePressureSolution(
-              vertexPressures,
-              tols.massBalanceMaxAbs,
-              /*keepBranchFlows=*/true,
-              tols.massBalanceRelative);
+        : evaluate(vertexPressures);
     if (!eval.flowOk) {
         writeDomainLog(logFile_, "圧力", "[WARN] primary 解の風量評価に失敗。");
         network_.setLastPressureConverged(false);

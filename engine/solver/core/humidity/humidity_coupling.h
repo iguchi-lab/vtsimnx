@@ -33,7 +33,7 @@ inline double relativeResidual(double error, double rhsNorm) {
 }
 
 inline bool residualWithin(double error, double rhsNorm, double tol) {
-    return std::isfinite(error) && error <= (rhsNorm > 0. ? tol * rhsNorm : tol);
+    return residualAccepted(error, rhsNorm > 0. ? tol * rhsNorm : tol);
 }
 
 inline bool useDryRecoveryRows(const SimulationConstants& c) {

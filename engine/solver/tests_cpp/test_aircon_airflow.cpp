@@ -12,7 +12,7 @@ namespace {
 
 void testAirflowTrialState() {
     aircon::AirconTimestepSearches search;
-    search.humidityFanTrialDone = {"a", "b"};
+    search.humidity["a"].fanDone = search.humidity["b"].fanDone = true;
     search.capacityFlowBoost = {"a", "b"};
     search.boundaryIterations["a"] = {};
     search.humidityAirflowSearch["a"].tried = {1.};
@@ -20,19 +20,19 @@ void testAirflowTrialState() {
     Graph thermal, vent;
     search.saveCandidate("a", 1., thermal, vent);
     search.beginAirflowTrial("a", {0., 27., false}, {"a", "b"});
-    expectTrue(search.humidityFloorBlocked.count("a") && !search.humidityFanTrialDone.count("a"),
+    expectTrue(search.humidity.at("a").floorBlocked && !search.fanDone("a"),
                "off trial blocks floor and clears fan status");
-    expectTrue(search.capacityFlowBoost.count("b") && search.humidityFanTrialDone.count("b") &&
+    expectTrue(search.capacityFlowBoost.count("b") && search.fanDone("b") &&
                !search.capacityFlowBoost.count("a") && search.boundaryIterations.empty(),
                "local resets preserve other units");
-    expectTrue(search.humiditySearchRebase.size() == 2, "all coupled intervals invalidated");
+    expectTrue(search.humidity.at("a").rebase && search.humidity.at("b").rebase, "all coupled intervals invalidated");
     search.humidityAirflowSearch["a"].tried.push_back(.2);
     expectTrue(search.onOffHold.empty(), "new airflow clears local switch history");
     search.candidate->restore(thermal, vent, search);
     expectTrue(search.onOffHold.count("a"), "rejection restores switch history");
     expectTrue(search.humidityAirflowSearch.at("a").tried.size() == 2 &&
-               search.humiditySearchRebase.empty() && search.humidityFanTrialDone.count("a") &&
-               search.boundaryIterations.count("a") && search.humidityFloorBlocked.empty(),
+               !search.humidity.at("a").rebase && !search.humidity.at("b").rebase && search.fanDone("a") &&
+               search.boundaryIterations.count("a") && !search.humidity.at("a").floorBlocked && !search.humidity.at("b").floorBlocked,
                "rollback retains tried speeds only");
     search.clearTimestep();
     expectTrue(!search.candidate && search.humidityAirflowSearch.empty() && search.capacityFlowBoost.empty(),

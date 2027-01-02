@@ -90,12 +90,12 @@ void testReverseHoldUsesActiveControlMode() {
         unit.control_mode = AirconControlMode::HumidityPriority;
         FlowRateMap flows;
         flows[{"ROOM", "AC"}] = .1;
-        (void)controller.controlAllAircons(net, .001, logs, nullptr, 1e-9, nullptr, &flows);
+        (void)controller.controlAllAircons(net, .001, logs, nullptr, nullptr, &flows);
         expectTrue(unit.on, "heating demand starts ON");
         net.getNode("ROOM").current_t = 20.;
         unit.current_t = 19.98;
         unit.required_heat_w = -2.5;
-        (void)controller.controlAllAircons(net, .001, logs, nullptr, 1e-9, nullptr, &flows);
+        (void)controller.controlAllAircons(net, .001, logs, nullptr, nullptr, &flows);
         expectTrue(!unit.on, "reverse heating cannot be retained by ON hold");
     }
 }
@@ -643,7 +643,7 @@ int main() {
             local.initializeModels(net, logs, 0);
             FlowRateMap flows;
             flows[{"ROOM", key}] = 0.1;
-            (void)local.controlAllAircons(net, 0.5, logs, nullptr, 1e-9, nullptr, &flows);
+            (void)local.controlAllAircons(net, 0.5, logs, nullptr, nullptr, &flows);
             auto& held = net.getNode(key);
             if (expectHold) {
                 expectTrue(held.on, msg + " stays ON");
@@ -702,7 +702,7 @@ int main() {
             local.initializeModels(net, logs, 0);
             FlowRateMap flows;
             flows[{"ROOM", "RAC_NEG"}] = 0.1;
-            (void)local.controlAllAircons(net, 0.5, logs, nullptr, 1e-9, nullptr, &flows);
+            (void)local.controlAllAircons(net, 0.5, logs, nullptr, nullptr, &flows);
             auto& held = net.getNode("RAC_NEG");
             expectTrue(!held.on, "heating negative Qreq turns OFF (no abs min_process hold)");
             expectTrue(!held.aircon_step.aircon_min_process_hold,
@@ -733,7 +733,7 @@ int main() {
             local.initializeModels(net, logs, 0);
             FlowRateMap flows;
             flows[{"ROOM", "RAC_POS_COOL"}] = 0.1;
-            (void)local.controlAllAircons(net, 0.5, logs, nullptr, 1e-9, nullptr, &flows);
+            (void)local.controlAllAircons(net, 0.5, logs, nullptr, nullptr, &flows);
             auto& held = net.getNode("RAC_POS_COOL");
             expectTrue(!held.on, "cooling positive Qreq turns OFF (no abs min_process hold)");
             expectTrue(!held.aircon_step.aircon_min_process_hold,
@@ -886,14 +886,14 @@ int main() {
         local.initializeModels(net, logs, 0);
         FlowRateMap flows;
         flows[{"ROOM", "AC_HOLD"}] = 0.1;
-        expectTrue(!local.controlAllAircons(net, 0.001, logs, nullptr, 1e-9, nullptr, &flows),
+        expectTrue(!local.controlAllAircons(net, 0.001, logs, nullptr, nullptr, &flows),
                    "near-zero Qreq turns heating OFF");
         expectTrue(!net.getNode("AC_HOLD").on, "first flip to OFF is applied");
 
         net.getNode("ROOM").current_t = 19.9;
         net.getNode("AC_HOLD").required_heat_w = std::numeric_limits<double>::quiet_NaN();
         std::ostringstream logs2;
-        expectTrue(local.controlAllAircons(net, 0.001, logs2, nullptr, 1e-9, nullptr, &flows),
+        expectTrue(local.controlAllAircons(net, 0.001, logs2, nullptr, nullptr, &flows),
                    "reverse restart is held");
         expectTrue(!net.getNode("AC_HOLD").on, "chatter keeps previous OFF");
         expectTrue(logs2.str().find("onoff_hold") != std::string::npos, "hold is logged");
@@ -979,7 +979,7 @@ int main() {
             FlowRateMap flows;
             flows[{"ROOM", "HOLD"}] = 0.1;
 
-            (void)local.controlAllAircons(net, 0.5, logs, nullptr, 1e-9, nullptr, &flows);
+            (void)local.controlAllAircons(net, 0.5, logs, nullptr, nullptr, &flows);
 
             net.getNode("ROOM").current_t = 20.0;
             auto& held = net.getNode("HOLD");
@@ -989,7 +989,7 @@ int main() {
             if (ideal) held.control_mode = AirconControlMode::IdealRoomLoad;
             setRequestedAndEffective(held, 20.0);
             std::ostringstream logs2;
-            (void)local.controlAllAircons(net, 0.5, logs2, nullptr, 1e-9, nullptr, &flows);
+            (void)local.controlAllAircons(net, 0.5, logs2, nullptr, nullptr, &flows);
 
             const double signedMin =
                 (mode == AirconRequestedMode::Cooling) ? -2706.9 : 2706.9;
@@ -1029,7 +1029,7 @@ int main() {
         room.current_t = 18.0;
         std::ostringstream logs;
         std::vector<AirconStateProposal> proposals;
-        (void)controller.controlAllAircons(thermal, 0.5, logs, nullptr, 1e-9, &proposals);
+        (void)controller.controlAllAircons(thermal, 0.5, logs, nullptr, &proposals);
         expectTrue(ac.on, "cold room should turn heating ON");
         bool sawOnOff = false;
         for (const auto& p : proposals) {
@@ -1173,7 +1173,7 @@ int main() {
             // 解いた結果、室温が設定をわずかに割った状態（再起動幅 0.1 K の内側）を模擬する。
             net.getNode("R").current_t = mode == AirconRequestedMode::Cooling ? 20.05 : 19.95;
             std::vector<AirconStateProposal> proposals;
-            c.controlAllAircons(net, 0.001, logs, nullptr, 0.0, &proposals, nullptr, 0.01, 0.1);
+            c.controlAllAircons(net, 0.001, logs, nullptr, &proposals, nullptr, 0.01, 0.1);
             return std::make_pair(startedOn, unit.on);
         };
         const auto H = AirconRequestedMode::Heating;

@@ -9,7 +9,7 @@ namespace coupling_options {
 
 // Snapshot once per application invocation. Direct unit calls without a run
 // scope still see their test environment. Nested calls restore the outer run.
-enum Key { COUPLING, HVAC_CONSTRAINTS, DUCT_NEWTON, DUCT_MIN_SPEED, DUCT_CYCLING, COIL_MOISTURE, ROOM_CONDENSATION, Count };
+enum Key { COUPLING, HVAC_CONSTRAINTS, DUCT_NEWTON, DUCT_MIN_SPEED, DUCT_CYCLING, COIL_MOISTURE, ROOM_CONDENSATION, NEWTON_PROFILE, Count };
 inline constexpr const char* names[] = {
     "VTSIMNX_BETA_COUPLING",
     "VTSIMNX_BETA_HVAC_CONSTRAINTS",
@@ -18,6 +18,7 @@ inline constexpr const char* names[] = {
     "VTSIMNX_BETA_DUCT_CYCLING",
     "VTSIMNX_BETA_COIL_MOISTURE",
     "VTSIMNX_BETA_ROOM_CONDENSATION",
+    "VTSIMNX_NEWTON_PROFILE",
 };
 static_assert(sizeof(names)/sizeof(*names) == Count);
 

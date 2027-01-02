@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../vtsim_solver.h"
+#include "core/thermal/thermal_solver_linear_direct.h"
 #include "core/thermal/thermal_moist_air.h"
 #include "core/thermal/thermal_linear_utils.h"
 #include "core/thermal/heat_calculation.h"
@@ -213,9 +213,7 @@ struct SparseCholeskyCache {
     Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> ldlt;
 };
 
-struct DirectTStats {
-    std::uint64_t calls = 0;
-    std::uint64_t coeffSigChanged = 0;
+struct DirectTStats : DirectTCacheStats {
     std::uint64_t coeffSigFlowChanged = 0;
     std::uint64_t coeffSigAirconOnChanged = 0;
     std::uint64_t coeffSigSetNodeChanged = 0;
@@ -224,14 +222,8 @@ struct DirectTStats {
     std::uint64_t reuseMissSizeMismatch = 0;
     std::uint64_t reuseMissCoeffSigMismatch = 0;
     std::uint64_t topoRebuild = 0;
-    std::uint64_t rhsPrecomputeRebuild = 0;
-    std::uint64_t rhsOnlyBuild = 0;
-    std::uint64_t fullBuild = 0;
     std::uint64_t patternRebuild = 0;
-    std::uint64_t luFactorize = 0;
     std::uint64_t cholFactorize = 0;
-    std::uint64_t solveCached = 0;
-    std::uint64_t solveFull = 0;
     std::uint64_t rhsSolutionReuse = 0;
     std::uint64_t postprocessReuse = 0;
 };
@@ -391,5 +383,3 @@ void postprocessAndReport(ThermalNetwork& network,
                           const ConstantRowPlan* balancePlan = nullptr);
 
 } // namespace ThermalSolverLinearDirect::detail
-
-

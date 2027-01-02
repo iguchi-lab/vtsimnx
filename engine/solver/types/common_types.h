@@ -2,6 +2,7 @@
 
 #include <archenv.h>
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -11,23 +12,18 @@
 #include <utility>
 #include <vector>
 
+// Apply after each equation has normalized its residual in its own units.
+// Preserve zero and equality at the limit, and reject NaN on either side.
+inline bool residualAccepted(double residual, double limit) {
+    return std::isfinite(residual) && residual <= limit;
+}
+
 // === 物理定数 ===
 namespace PhysicalConstants {
     // archenv から参照（solver側での重複定義を避け、単位系も archenv に揃える）
     inline constexpr double DENSITY_DRY_AIR = archenv::DENSITY_DRY_AIR;                 // [kg/m³]
     inline constexpr double SPECIFIC_HEAT_AIR = archenv::SPECIFIC_HEAT_AIR;             // [J/(kg·K)]
     inline constexpr double LATENT_HEAT_VAPORIZATION = archenv::LATENT_HEAT_VAPORIZATION; // [J/kg] (0℃基準)
-
-    inline constexpr double DEFAULT_VENTILATION_RATE = 28.2; // デフォルト換気量 [m³/min]
-}
-
-// === 許容誤差定数 ===
-namespace ToleranceConstants {
-    inline constexpr double TEMPERATURE_TOLERANCE = 1e-3; // 温度許容誤差 [K]
-    inline constexpr double CAPACITY_TOLERANCE = 1e-6;    // 能力許容誤差
-    inline constexpr double BOUNDS_TOLERANCE = 1e-6;      // 境界値許容誤差 [K]
-    inline constexpr double DEFAULT_HUMIDITY = 0.0;       // デフォルト湿度
-    inline constexpr double DEFAULT_LATENT_HEAT = 0.0;    // デフォルト潜熱
 }
 
 // 型エイリアス（外部I/F向け: 可読性優先）
@@ -132,10 +128,6 @@ struct SimulationConstants {
     // 追加: ログ・出力制御
     // 0: silent, 1: normal, 2: verbose, 3: debug
     int logVerbosity = 1;
-    // フォールバック詳細ログを有効化
-    bool logFallbackDetails = true;
-    // フォールバック関連の補助出力(csv/txt)を有効化
-    bool exportFallbackArtifacts = true;
     // 外壁風圧の固定圧ノード。未指定なら calc_p=false の全ノード。
     // 空配列は風圧継続を無効化する。
     std::optional<std::vector<std::string>> windPressureNodes;
@@ -168,5 +160,3 @@ inline double effectiveThermalLinearResidualRelativeTolerance(const SimulationCo
 inline double effectiveVentilationBalanceRelativeTolerance(const SimulationConstants& c) noexcept {
     return (c.ventilationBalanceRelativeTolerance > 0.0) ? c.ventilationBalanceRelativeTolerance : 0.0;
 }
-
-

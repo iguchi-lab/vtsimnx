@@ -5,30 +5,17 @@
 #include <vector>
 
 const std::vector<std::string>& ContaminantNetwork::getOutputKeys(ConstNodeStateView nodeState) const {
-    ensureNodeIndex(nodeState);
-    if (!outputCacheInitialized) {
-        output_order::selectNodes(nodeState.graph,
-            [](const VertexProperties& node) { return node.calc_c; },
-            outputVerticesOrdered, outputKeysOrdered);
-        outputCacheInitialized = true;
-    }
-    return outputKeysOrdered;
+    return columns_.select(nodeState, [](const VertexProperties& node) {
+        return node.calc_c;
+    });
 }
 
 std::vector<double> ContaminantNetwork::collectOutputValues(ConstNodeStateView nodeState) const {
     (void)getOutputKeys(nodeState);
-    return output_order::values(nodeState.graph, outputVerticesOrdered, &VertexProperties::current_c);
+    return output_order::values(nodeState.graph, columns_.vertices, &VertexProperties::current_c);
 }
 
 void ContaminantNetwork::invalidateCaches() {
     expCache_ = ConcentrationExpCache{};
-    nodeIndexInitialized = false;
-    cachedGraphPtr_ = nullptr;
-    cachedNumVertices_ = 0;
-    cachedNumEdges_ = 0;
-    cachedTopologyRevision_ = 0;
-    nodeKeyToVertex.clear();
-    outputCacheInitialized = false;
-    outputVerticesOrdered.clear();
-    outputKeysOrdered.clear();
+    columns_ = {};
 }

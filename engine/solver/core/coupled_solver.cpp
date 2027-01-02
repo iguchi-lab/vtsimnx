@@ -1,3 +1,4 @@
+#include "core/coupling_options.h"
 #include "simulation_runner_helpers.h"
 #include "simulation_error.h"
 #include "core/people.h"
@@ -1778,8 +1779,7 @@ bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
     if (humidity) humidity->humiditySolverContext().coupledTrialX.clear();
     const bool coupledWater = constants.needsCoupledHumidity();
     std::optional<NewtonProfile> profile;
-    const char* flag = std::getenv("VTSIMNX_NEWTON_PROFILE");
-    if (flag && std::string_view(flag)=="1") profile.emplace();
+    if (coupling_options::Switch(coupling_options::NEWTON_PROFILE).enabled()) profile.emplace();
     Result result;
     if (mode.moist() != coupledWater)
         result.rejection = "unsupported_mode";

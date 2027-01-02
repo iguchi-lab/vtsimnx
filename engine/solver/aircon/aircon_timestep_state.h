@@ -25,9 +25,16 @@ struct AirconTrialState {
     capacity::CapacityBracketMap capacityLimitBracket;
     std::unordered_set<std::string> capacityFlowBoost;
     std::unordered_set<std::string> capacityRecoveryAttempted;
-    std::unordered_set<std::string> humidityFloorBlocked;
-    std::unordered_set<std::string> humidityFanTrialDone;
-    std::unordered_set<std::string> humiditySearchRebase;
+    struct HumidityTrial {
+        bool floorBlocked = false;
+        bool fanDone = false;
+        bool rebase = false;
+    };
+    std::unordered_map<std::string, HumidityTrial> humidity;
+    bool fanDone(const std::string& key) const {
+        const auto it = humidity.find(key);
+        return it != humidity.end() && it->second.fanDone;
+    }
     std::unordered_map<std::string, SupplyHumidityStep> boundaryIterations;
     std::unordered_map<std::string, airflow::FanSpeedFixedPoint> fanSpeedFixedPoint;
 };
@@ -67,11 +74,10 @@ struct AirconTimestepSearches : AirconTrialState {
         capacityFlowBoost.erase(key);
         capacityRecoveryAttempted.erase(key);
         boundaryIterations.erase(key);
-        humiditySearchRebase.insert(keys.begin(), keys.end());
-        if (next.on) humidityFloorBlocked.erase(key);
-        else humidityFloorBlocked.insert(key);
-        if (next.fanTrialDone) humidityFanTrialDone.insert(key);
-        else humidityFanTrialDone.erase(key);
+        for (const auto& k : keys) humidity[k].rebase = true;
+        auto& trial = humidity[key];
+        trial.floorBlocked = !next.on;
+        trial.fanDone = next.fanTrialDone;
     }
 
     std::optional<HumidityCandidateSnapshot> candidate;

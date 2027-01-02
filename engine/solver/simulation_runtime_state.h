@@ -8,14 +8,6 @@ namespace simulation::detail {
 
 // Control-only aircons also carry trial state, even without an equipment
 // model. Include both thermal and ventilation copies of each aircon.
-struct AirconRetryState {
-    AirconTimestepNodeState aircon_step;
-    double current_pre_temp, required_heat_w, aircon_moisture_removal_kg_s;
-    AirconRequestedMode current_mode;
-    AirconControlState aircon_control_state;
-    bool on;
-};
-
 struct NodeRetryState {
     double current_p, current_t, current_x, current_w, heat_source;
 };
@@ -45,7 +37,7 @@ inline void copyNodeValues(const Source& from, Destination& to) {
 // a new graph with the same size cannot reuse an earlier vertex mapping.
 struct NodeSnapshot {
     std::vector<NodeRetryState> values;
-    std::vector<std::pair<Vertex, AirconRetryState>> equipment;
+    std::vector<std::pair<Vertex, AirconOperatingState>> equipment;
 
     void capture(const Graph& graph) {
         values.resize(graph.vertexCount());
@@ -53,7 +45,7 @@ struct NodeSnapshot {
         for (auto v : graph.vertices()) {
             copyNodeValues(graph[v], values[v]);
             if (graph[v].getTypeCode() == VertexProperties::TypeCode::Aircon)
-                copyAirconTimestepNodeState(graph[v], equipment.emplace_back(v, AirconRetryState{}).second);
+                equipment.emplace_back(v, graph[v]);
         }
     }
 

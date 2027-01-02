@@ -115,7 +115,7 @@ AirconRecomputeReason runAirconIteration(AirconIterationContext& ctx,
             ctx.run.constants.airconControlIntervalTimesteps, ctx.run.simulationTimestepIndex};
         return ctx.run.aircon.controlAllAircons(
             ctx.run.thermal, effectiveAirconTemperatureToleranceK(ctx.run.constants), ctx.run.logs,
-            &supplyHumidityChanged, humidityAbsTol, &proposals, &flowRates,
+            &supplyHumidityChanged, &proposals, &flowRates,
             ctx.run.constants.airconRestartBandK, ctx.heatingRestartBandK, onOffTiming, provisional,
             ctx.ductPoint && ctx.run.constants.moistEnthalpyEnabled &&
             ctx.ductPoint->supportsFanOnly(ctx.run.ventilation, ductUnit(ctx)));

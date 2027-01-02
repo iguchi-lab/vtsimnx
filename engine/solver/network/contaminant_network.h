@@ -1,6 +1,6 @@
 #pragma once
 
-#include "network/node_state_view.h"
+#include "network/output_order.h"
 #include "types/graph_types.h"
 
 #include <Eigen/Dense>
@@ -47,7 +47,7 @@ public:
     std::vector<double> collectOutputValues(ConstNodeStateView nodeState) const;
     const auto& outputVertices(ConstNodeStateView nodeState) const {
         (void)getOutputKeys(nodeState);
-        return outputVerticesOrdered;
+        return columns_.vertices;
     }
 
     // 5) Diagnostics / cache controls
@@ -55,16 +55,7 @@ public:
     ConcentrationExpCache& expCache() const { return expCache_; }
 
 private:
-    void ensureNodeIndex(ConstNodeStateView nodeState) const;
 
-    mutable bool nodeIndexInitialized = false;
-    mutable const Graph* cachedGraphPtr_ = nullptr;
-    mutable size_t cachedNumVertices_ = 0;
-    mutable size_t cachedNumEdges_ = 0;
-    mutable std::uint64_t cachedTopologyRevision_ = 0;
-    mutable std::unordered_map<std::string, Vertex> nodeKeyToVertex;
-    mutable bool outputCacheInitialized = false;
-    mutable std::vector<Vertex> outputVerticesOrdered;
-    mutable std::vector<std::string> outputKeysOrdered;
+    mutable output_order::NodeColumns columns_;
     mutable ConcentrationExpCache expCache_;
 };

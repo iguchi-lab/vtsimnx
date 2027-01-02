@@ -43,8 +43,22 @@ struct AirconTimestepNodeState {
     bool rac_enthalpy_load = false;
 };
 
+// Copy the complete operating and search state as one unit on retry.
+struct AirconOperatingState {
+    AirconTimestepNodeState aircon_step;
+    AirconRequestedMode current_mode = AirconRequestedMode::Off;
+    double current_pre_temp = 20.0;
+    bool on = false;
+    AirconControlState aircon_control_state = AirconControlState::Off;
+    // fixed-row 拘束時、設定温度維持に必要な符号付き空調負荷 [W]
+    // （暖房正・冷房負。set_node の AC 以外熱収支の符号反転。未評価は NaN）
+    double required_heat_w = std::numeric_limits<double>::quiet_NaN();
+    // 空調除湿診断 [kg/s]（正=凝縮除去）。空気ノード湿気収支の airconCondensation に反映。
+    double aircon_moisture_removal_kg_s = 0.0;
+};
+
 // ノード（頂点）のプロパティ
-struct VertexProperties {
+struct VertexProperties : AirconOperatingState {
     enum class TypeCode : std::uint8_t {
         Unknown = 0,
         Normal,
@@ -67,7 +81,6 @@ struct VertexProperties {
     std::vector<AirconRequestedMode> mode;
     // Optional constant heating/cooling limits for AUTO. Runtime mode is resolved per step.
     std::optional<std::pair<double, double>> auto_setpoints;
-    AirconRequestedMode current_mode = AirconRequestedMode::Off;
     nlohmann::json ac_spec;
     bool calc_p = false;
     bool calc_t = false;
@@ -97,7 +110,6 @@ struct VertexProperties {
     // requested: スケジュール設定温度 / effective(current_pre_temp): 能力制限などを反映した拘束温度
     // メンバー初期値 20 は JSON 未指定の既定ではない。aircon ノードは pre_temp 必須。
     double current_requested_pre_temp = 20.0;
-    double current_pre_temp = 20.0;
     // 理想除湿（A）: 設定相対湿度 [%]。未指定は NaN（従来 latent_method のみ）。
     TimeSeries pre_rh;
     double current_pre_rh = std::numeric_limits<double>::quiet_NaN();
@@ -109,17 +121,9 @@ struct VertexProperties {
     // 最小 ON/OFF 継続のノード上書き（未設定なら simulation.control を用いる）
     std::optional<std::uint32_t> min_on_timesteps;
     std::optional<std::uint32_t> min_off_timesteps;
-    AirconTimestepNodeState aircon_step;
     double v = 0.0;
     // 熱処理負荷が 0 のときの循環風量 [m³/s]（DUCT_CENTRAL）。未指定=0。
     double vol_zero = 0.0;
-    bool on = false;
-    AirconControlState aircon_control_state = AirconControlState::Off;
-    // fixed-row 拘束時、設定温度維持に必要な符号付き空調負荷 [W]
-    // （暖房正・冷房負。set_node の AC 以外熱収支の符号反転。未評価は NaN）
-    double required_heat_w = std::numeric_limits<double>::quiet_NaN();
-    // 空調除湿診断 [kg/s]（正=凝縮除去）。空気ノード湿気収支の airconCondensation に反映。
-    double aircon_moisture_removal_kg_s = 0.0;
     std::optional<AirconSpec> aircon_spec;
 
     // type（文字列）の比較をホットパスから外すためのキャッシュ
@@ -192,16 +196,8 @@ struct VertexProperties {
     }
 };
 
-// 連成試行が動かす空調ノード状態。探索は aircon_step の代入。運転状態 6 項は reset しない。
-template<class Source, class Destination>
-inline void copyAirconTimestepNodeState(const Source& from, Destination& to) {
-    to.current_mode = from.current_mode;
-    to.current_pre_temp = from.current_pre_temp;
-    to.required_heat_w = from.required_heat_w;
-    to.on = from.on;
-    to.aircon_control_state = from.aircon_control_state;
-    to.aircon_moisture_removal_kg_s = from.aircon_moisture_removal_kg_s;
-    to.aircon_step = from.aircon_step;
+inline void copyAirconTimestepNodeState(const AirconOperatingState& from, AirconOperatingState& to) {
+    to = from;
 }
 
 // エッジ（ブランチ）のプロパティ
@@ -311,5 +307,3 @@ struct EdgeProperties {
 };
 
 using Graph = NetworkGraph<VertexProperties, EdgeProperties>;
-
-

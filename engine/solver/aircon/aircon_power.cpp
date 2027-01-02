@@ -170,7 +170,7 @@ std::pair<double, double> AirconController::estimatePowerAndCOPForAircon(
     // No compressor load: account only for intentional ventilation and reheat.
     const double totalHeatW = aircon::latent::totalHeatCapacity(loads);
     if (!compressorRequired(nodeProps, context.validData, loads, totalHeatW,
-                            duct != nullptr, timestep_.humidityFanTrialDone.count(airconKey) != 0)) {
+                            duct != nullptr, timestep_.fanDone(airconKey))) {
         const double fanPowerW = fanOnlyPowerW(duct, nodeProps, mk, context.airFlowRate);
         if (detailEnabled) {
             std::ostringstream detail;

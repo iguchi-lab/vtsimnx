@@ -19,7 +19,6 @@ inline bool singleUntimedAuto(const SimulationConstants& c, std::size_t choices,
            !c.airconMinOnTimesteps && !c.airconMinOffTimesteps;
 }
 
-void convertDoublesToF32(std::vector<float>& dst, const std::vector<double>& src);
 double calculatePressureChange(const VentilationNetwork& vent, const std::vector<double>& previous);
 
 struct TemperatureChange {
