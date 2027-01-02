@@ -1,5 +1,3 @@
-#include "core/coupling_options.h"
-#include "core/trial_mode.h"
 #include "core/coupled_solver.h"
 #include "core/thermal/thermal_solver_linear_direct.h"
 #include "aircon/aircon_controller.h"
@@ -75,8 +73,8 @@ aircon::capacity::CapacityBracket humidityCapacityBracket(double setpoint, doubl
 
 // Without reheat, a humidistat first selects its own overcooling target.
 // Only after that search settles may capacity move it toward zero lift.
-bool directCoolingOrTemperature(const VertexProperties& unit) {
-    return aircon::capacity::directRoomUnit(unit) &&
+bool roomCoilControl(const VertexProperties& unit) {
+    return aircon::capacity::roomUnit(unit) &&
         (unit.control_mode == AirconControlMode::TemperaturePriority ||
          (unit.control_mode == AirconControlMode::HumidityPriority &&
           unit.current_mode == AirconRequestedMode::Cooling));
@@ -86,7 +84,7 @@ void startNeutralBracket(ThermalNetwork& thermalNetwork, const SimulationConstan
                          const std::string& airconKey, const VertexProperties& nodeProps,
                          OperationMode mode, double airconTemp,
                          aircon::capacity::CapacityBracketMap& brackets, std::ostream& logs) {
-    if (!directCoolingOrTemperature(nodeProps) || brackets.count(airconKey))
+    if (nodeProps.in_node != nodeProps.set_node || !roomCoilControl(nodeProps) || brackets.count(airconKey))
         return;
     const bool rac = nodeProps.model == "RAC";
     const bool heating = mode == OperationMode::Heating;
@@ -146,14 +144,6 @@ bool finishDuctCapacityTrial(const std::string& key, const VertexProperties& uni
         return false;
     recordCapacityTrial(key, unit, current, target, flow, false, proposals);
     return true;
-}
-
-bool usesRoomEnthalpy(const VertexProperties& nodeProps, bool standardLoads,
-                      bool compareLoads, bool checkEnthalpy, double flow) {
-    // Explicit HVAC comparisons retain the legacy RAC enthalpy basis.
-    const bool comparison = nodeProps.model == "RAC" && compareLoads;
-    return checkEnthalpy && (standardLoads || comparison) && directCoolingOrTemperature(nodeProps) &&
-        flow > aircon::tol::kHasFlowM3s;
 }
 
 bool canReopenHumiditySearch(const VertexProperties& unit, double flow,
@@ -324,12 +314,6 @@ struct AirconController::CapacityCandidate {
 std::vector<AirconController::CapacityCandidate> AirconController::collectCapacityCandidates(
     ThermalNetwork& thermalNetwork, const SimulationConstants& constants,
     const FlowRateMap& flowRates, std::size_t& runningUnits) const {
-    const bool compareLoads = coupled_solver::TrialMode(coupling_options::requestedMode()).coupledHvac();
-    // The equipment's enthalpy rise/drop is independent of how the air
-    // flow is found. Fixed-volume circuits also provide a dry-air mass flow
-    // through prepareRuntimeContext; pressure solving is not a prerequisite.
-    const bool checkEnthalpy = constants.humidityCalc && constants.temperatureCalc;
-    const bool standardLoads = aircon::capacity::directCapacityEnabled();
     std::vector<CapacityCandidate> candidates;
     const auto& keys = getAirconKeys();
     // Evaluate the whole fleet from one state, then apply boundaries together.
@@ -341,13 +325,12 @@ std::vector<AirconController::CapacityCandidate> AirconController::collectCapaci
         ++runningUnits;
         if (aircon::humidity_control::idealRoomLoad(nodeProps)) continue;
         auto context = prepareRuntimeContext(airconKey, thermalNetwork, nodeProps, flowRates);
-        // Re-evaluate #291 with the settled intake humidity and flow, even
-        // after an ordinary fallback or a fan correction. The existing bracket
-        // re-solves the network at a relaxed setpoint instead of clipping T.
+        // Coil duty uses actual return air even when a remote room sets the target.
+        const bool roomCoil = constants.temperatureCalc && roomCoilControl(nodeProps) &&
+            context.airFlowRate > aircon::tol::kHasFlowM3s;
         nodeProps.aircon_step.rac_enthalpy_load =
-            usesRoomEnthalpy(nodeProps, standardLoads, compareLoads, checkEnthalpy, context.airFlowRate) ||
-            (constants.humidityCalc && (aircon::capacity::heatingConstraintEnabled(nodeProps) ||
-                                        usesDuctEnthalpy(nodeProps))) ||
+            (constants.humidityCalc && (roomCoil || usesDuctEnthalpy(nodeProps) ||
+                                        aircon::capacity::heatingConstraintEnabled(nodeProps))) ||
             ThermalSolverLinearDirect::usesCoolingConstraint(thermalNetwork, airconKey, constants);
         if (candidates.empty()) candidates.reserve(keys.size());
         candidates.push_back({airconKey, context, evaluateLoads(context, nodeProps)});

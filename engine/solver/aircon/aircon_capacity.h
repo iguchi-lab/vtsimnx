@@ -36,10 +36,14 @@ struct DuctRatings {
 
 DuctRatings ductRatings(const AirconSpec& spec, const std::string& mode);
 
+inline bool roomUnit(const VertexProperties& ac) {
+    return ac.model == "RAC" || ac.model == "CRIEPI";
+}
+
 // Direct equipment controls the same room from which it draws air.
 // Eligibility of the pressure and moisture equations is checked separately.
 inline bool directRoomUnit(const VertexProperties& ac) {
-    return ac.in_node == ac.set_node && (ac.model == "RAC" || ac.model == "CRIEPI");
+    return ac.in_node == ac.set_node && roomUnit(ac);
 }
 
 inline bool directRoomTemperatureControl(const VertexProperties& ac) {
