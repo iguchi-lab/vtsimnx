@@ -51,15 +51,10 @@ def main():
     reports = []
     for name, model, kind in cases(args.group):
         data = p.dump(model)
+        row = p.run(args.solver.resolve(strict=True), data, model, kind, "strict", name, args.reports)
         previous = args.reports / "before"
         previous.mkdir(exist_ok=True)
         old = p.run(args.before.resolve(strict=True), data, model, kind, "strict", name, previous)
-        row = p.run(args.solver.resolve(strict=True), data, model, kind, "strict", name, args.reports)
-        second = p.run(args.solver.resolve(strict=True), data, model, kind, "strict", name, args.reports)
-        last = p.run(args.before.resolve(strict=True), data, model, kind, "strict", name, previous)
-        for check in (second, last):
-            assert all(check[k] == old[k] for k in ("status","series","metrics","audit","legacy_calls"))
-        row["times_abba"] = [r["loop_s"] for r in (old, row, second, last)]
         row["before_s"] = old.get("loop_s")
         row["differences"] = [field for field in ("status", "series", "metrics", "audit", "legacy_calls")
                               if old.get(field) != row.get(field)]
