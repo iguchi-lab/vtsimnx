@@ -81,6 +81,13 @@ std::vector<SupplyOutlet> supplyOutlets(
     return candidates;
 }
 
+double supplyHumidityLimit(const ThermalNetwork& network, const VertexProperties& ac) {
+    double limit = std::numeric_limits<double>::infinity();
+    for (const auto& outlet : supplyOutlets(network, ac))
+        if (outlet.supplyXUpperBound) limit = std::min(limit, *outlet.supplyXUpperBound);
+    return limit;
+}
+
 double getFlowRate(const FlowRateMap& flowRates,
                    const std::string& source,
                    const std::string& target) {

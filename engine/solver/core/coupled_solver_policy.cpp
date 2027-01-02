@@ -92,7 +92,7 @@ const char* selectedMode(const VentilationNetwork&, const ThermalNetwork& therma
     const char* mode = coupling_options::requestedMode();
     const bool water = constants.needsCoupledHumidity();
     if (mode && !(water && TrialMode(mode).automatic())) return mode;
-    if (water) return !coupling_options::moistSequentialReference() && supportsWaterElimination(constants)
+    if (water) return supportsWaterElimination(constants)
         ? TrialMode::moistName : nullptr;
     // Concentration is transported after the accepted thermal state.
     // The configured temperature relaxation bounds the coupled Newton step.

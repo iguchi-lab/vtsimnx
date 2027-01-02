@@ -95,8 +95,9 @@ namespace aircon::latent {
 
 LatentProcessResult evaluateCoolingCoil(
         const VertexProperties& node, double inlet, double outlet,
-        double x, double mass, bool enthalpy, CoilPartials* partials) {
+        double x, double mass, bool enthalpy, CoilPartials* partials, double supplyLimit) {
     AirconValidationData data{};
+    data.additionalSupplyXUpperBound = supplyLimit;
     data.indoorTemp = inlet;
     data.airconTemp = outlet;
     data.indoorX = x;

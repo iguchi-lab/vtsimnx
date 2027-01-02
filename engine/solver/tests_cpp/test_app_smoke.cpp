@@ -304,18 +304,16 @@ int main() {
         using coupled_solver::TrialMode;
         for (auto name : {"auto_hvac", "newton_hvac"}) {
             const TrialMode mode(name);
-            expectTrue(mode.usesHvacLoads() && mode.coupledHvac() && mode.method() == Method::CoupledNewton,
+            expectTrue(mode.coupledHvac() && mode.method() == Method::CoupledNewton,
                        "HVAC comparison uses equipment loads and coupled Newton");
         }
-        const TrialMode sequential("sequential_hvac"), moist("newton_moist_coupled");
-        expectTrue(sequential.usesHvacLoads() && !sequential.coupledHvac() && !sequential.method(),
-                   "sequential comparison retains only equipment loads");
-        expectTrue(!moist.usesHvacLoads() && !moist.coupledHvac() && moist.method() == Method::CoupledNewton,
+        const TrialMode moist("newton_moist_coupled");
+        expectTrue(!moist.coupledHvac() && moist.method() == Method::CoupledNewton,
                    "moist PTX does not request the HVAC comparison controls");
         expectTrue(TrialMode("newton").coupled() && TrialMode("newton").method() == Method::DirectNewton &&
                    TrialMode("newton_direct").method() == Method::DirectNewton, "one complete PT method");
-        for (auto name : {"", "0", "unknown"})
-            expectTrue(!TrialMode(name).usesHvacLoads() && !TrialMode(name).method(), "no Newton trial");
+        for (auto name : {"", "0", "unknown", "sequential_hvac", "moist_sequential"})
+            expectTrue(!TrialMode(name).coupledHvac() && !TrialMode(name).method(), "no Newton trial");
     }
 
     // Exercise the real zero-based outer loop; a direct call to predict() cannot
@@ -360,13 +358,13 @@ int main() {
         model["simulation"]["index"]["length"] = 16;
         model["simulation"]["index"]["end"] = "2026-01-01 15:00:00";
         std::ofstream(input) << model.dump();
-        for (std::string mode : {"auto_hvac", "sequential_hvac"}) {
+        for (std::string mode : {"auto_hvac", "sequential_hvac", "moist_sequential"}) {
             const auto output = base / (mode + ".json");
             setenv("VTSIMNX_BETA_COUPLING",mode.c_str(),1);
             const auto status = runVtsimnxSolverApp(input.c_str(),output.c_str());
             unsetenv("VTSIMNX_BETA_COUPLING");
             const auto result = json::parse(readAll(output));
-            if (mode == "sequential_hvac") {
+            if (mode != "auto_hvac") {
                 expectTrue(result.value("status","")=="error" &&
                            result.value("error_code","")=="coupling_unavailable",
                            "removed sequential mode must not silently accept a PT step");

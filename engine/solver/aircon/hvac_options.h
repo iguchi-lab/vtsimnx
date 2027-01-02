@@ -22,15 +22,14 @@ struct DuctOptions {
         if (!raw && !constraints.specified() && !value) return;
 
         const coupled_solver::TrialMode mode(raw);
-        refineFan = mode.usesHvacLoads();
+        refineFan = mode.coupledHvac();
         coupleFan = refineFan && constraints.enabled();
         const std::string_view duct = value ? value : "";
         const bool heat = duct == "heating" || duct == "both";
         const bool cool = duct == "cooling" || duct == "both";
         useNewton = coupleFan && (duct == "1" || heat || cool);
-        const bool limits = useNewton && mode.coupledHvac();
-        heatingLimit = limits && heat;
-        coolingLimit = limits && cool;
+        heatingLimit = useNewton && heat;
+        coolingLimit = useNewton && cool;
     }
 
     // Cooling needs the moisture balance to evaluate latent load. Heating

@@ -21,8 +21,6 @@ struct TrialMode {
     bool automatic() const { return name == automaticName; }
     bool moist() const { return name == moistName; }
     bool coupledHvac() const { return automatic() || name == hvacName; }
-    // Sequential comparisons keep the load basis without a coupled trial.
-    bool usesHvacLoads() const { return coupledHvac() || name == "sequential_hvac"; }
     // The retired pressure-seed CLI name now requests a complete PT
     // solution. There is no separate pressure prediction step.
     bool direct() const { return name == directName || name == "newton"; }

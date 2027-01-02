@@ -22,6 +22,8 @@ struct SupplyOutlet {
 std::vector<SupplyOutlet> supplyOutlets(
     const ThermalNetwork& thermalNetwork, const VertexProperties& airconNode);
 
+double supplyHumidityLimit(const ThermalNetwork& network, const VertexProperties& ac);
+
 double getFlowRate(const FlowRateMap& flowRates,
                    const std::string& source,
                    const std::string& target);

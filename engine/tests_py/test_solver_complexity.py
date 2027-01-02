@@ -75,7 +75,7 @@ LIMITS = [
     ("aircon/aircon_network_utils.cpp", "supplyOutlets", 17, 3),
     ("simulation_timestep_state.cpp", "void advanceTimestep", 15, 3),
     ("simulation_timestep_state.cpp", "selectAutomaticTrial", 14, 3),
-    ("simulation_timestep_state.cpp", "void finish", 4, 1),
+    ("simulation_timestep_state.cpp", "void recordAutomaticTrial", 4, 1),
     (COUPLED, "bool solveCoolingRows", 4, 2),
     (COUPLED, "DensityStep resolveDensity", 17, 2),
     (COUPLED, "bool restoreReducedHumidity", 3, 1),

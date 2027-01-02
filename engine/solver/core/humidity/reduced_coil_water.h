@@ -63,6 +63,7 @@ struct CoolingWaterUnit {
     bool variableMass=false;
     bool enthalpy=true;
     double prescribedInletX=0.;
+    double supplyLimit=std::numeric_limits<double>::infinity();
 };
 
 struct ReducedFleetWater {
@@ -90,7 +91,7 @@ inline bool evaluateFleetWater(const Graph& graph, const HumiditySolverContext& 
         const auto& node=graph[unit.unit];
         auto& loads=fleet.loads[k];
         auto& d=fleet.partials[k];
-        loads=aircon::latent::evaluateCoolingCoil(node,unit.ti,unit.to,inletX,unit.mass,unit.enthalpy,&d);
+        loads=aircon::latent::evaluateCoolingCoil(node,unit.ti,unit.to,inletX,unit.mass,unit.enthalpy,&d,unit.supplyLimit);
         if (!std::isfinite(d.dInX) || !std::isfinite(d.dInT) ||
             !std::isfinite(d.dOutT) || !std::isfinite(d.dMass)) return false;
         if (!std::isfinite(loads.condensationRateKgPerS) || loads.condensationRateKgPerS<0.) return false;
