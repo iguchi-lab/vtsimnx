@@ -377,6 +377,10 @@ struct CoupledSystem {
 
     // Eliminate a purely advective outlet on its heat and water balances.
     // At saturation Xac = r Xsat(Tp) and h(Tac,Xac) = h(Tp,Xsat(Tp)).
+    static bool temperatureRoundoff(double delta, double t) {
+        return std::abs(delta) <= 8.*std::numeric_limits<double>::epsilon()*std::max(1.,std::abs(t));
+    }
+
     // At equal mass flows the two saturation surfaces are the same row.
     static bool bindPassiveLimit(core::humidity::CoolingWaterUnit& unit, double ratio) {
         using namespace aircon::latent;
@@ -390,7 +394,7 @@ struct CoupledSystem {
             const double slope=heat.dTargetT+(heat.dTargetX+ratio*heat.dSourceX)*dx;
             // Difference form avoids subtracting two nearly equal enthalpies.
             const double step=((t-unit.to)*heat.dTargetT+heat.dSourceX*(ratio-1.)*x)/slope;
-            if (std::abs(step)<=8.*std::numeric_limits<double>::epsilon()*std::max(1.,std::abs(t))) {
+            if (temperatureRoundoff(step,t)) {
                 if (ratio*x<unit.supplyLimit) {
                     unit.supplyLimit=ratio*x;
                     unit.limitSlope=-ratio*dx*heat.dSourceT/slope;
@@ -1032,13 +1036,13 @@ struct CoupledSystem {
 
     bool checkFull(const Vec& y, const Evaluation& ev, Result& result) {
         if (!walls.expand(y,np,nt,x)) return false;
-        // Adjacent floating-point temperatures have no representable value
-        // between them. Use zero lift before checking heat and equipment rows.
+        // Remove roundoff in the lift of two independently solved temperatures.
+        // Check the resulting state against all heat and equipment constraints.
         for (int i : outlets) {
             const auto inlet = airconInlet(i);
             if (!inlet) continue;
             const double t = temperatureAt(*inlet,x);
-            if (std::isfinite(x[i]) && std::nextafter(x[i],t) == t) x[i] = t;
+            if (temperatureRoundoff(x[i]-t,t)) x[i] = t;
         }
         std::vector<double> residual(x.size());
         for (std::size_t i=0; i<x.size(); ++i) {
