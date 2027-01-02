@@ -56,7 +56,7 @@ const char* moistPtMode(const SimulationConstants& c) {
 bool supportsWaterElimination(const SimulationConstants& c) {
     return (c.pressureCalc || c.temperatureCalc) && (c.pressureCalc || !c.ventilationMoistDensity) &&
            (!c.moistEnthalpyEnabled || c.temperatureCalc) && c.humidityCouplingActive() &&
-           (!c.temperatureCalc || c.temperatureRelaxation == 1.) &&
+           (!c.temperatureCalc || (c.temperatureRelaxation>0. && c.temperatureRelaxation<=1.)) &&
            c.humidityRelaxation > 0. && c.humidityRelaxation <= 1.;
 }
 
@@ -100,8 +100,7 @@ const char* selectedMode(const VentilationNetwork&, const ThermalNetwork& therma
     if (mode && !(water && TrialMode(mode).automatic())) return mode;
     if (water) return moistPtMode(constants);
     // Concentration is transported after the accepted thermal state.
-    if (constants.temperatureCalc && constants.temperatureRelaxation != 1.0)
-        return nullptr;
+    // The configured temperature relaxation bounds the coupled Newton step.
     // A downstream humidity solve is not a coupled unknown.
     const bool moist = constants.humidityCouplingActive();
     // The reduced water solution is exact; the shared outer humidity

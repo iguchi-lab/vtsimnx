@@ -67,9 +67,9 @@ inline bool sufficientDecrease(double previous, double next, double scale) {
 // Each probe starts from the same state. The caller can project the trial
 // point and accepts it only after evaluating the applicable residual.
 template<class Accept>
-bool backtrack(Eigen::VectorXd& y, const Eigen::VectorXd& d, Accept accept) {
+bool backtrack(Eigen::VectorXd& y, const Eigen::VectorXd& d, Accept accept, double initialScale = 1.) {
     Eigen::VectorXd candidate(y.size());
-    for (double scale = 1.; scale >= 1./65536; scale *= 0.5) {
+    for (double scale = initialScale; scale >= initialScale/65536; scale *= 0.5) {
         candidate.head(d.size()) = y.head(d.size()) + scale*d;
         const auto fixed = y.size()-d.size();
         if (fixed) candidate.tail(fixed) = y.tail(fixed);

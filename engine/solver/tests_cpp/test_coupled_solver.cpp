@@ -63,6 +63,9 @@ void testReducedNewton() {
     y << 0., 0., 23.;
     check(newton::backtrack(y,d,[](const auto& z,double scale) { return z[0] <= .5 && scale <= .5; }) &&
           y[0]==.5 && y[1]==1. && y[2]==23., "pressure step keeps temperature fixed");
+    Eigen::VectorXd relaxed = Eigen::VectorXd::Zero(2);
+    check(newton::backtrack(relaxed,d,[](const auto&,double alpha) { return alpha<=.25; },.25) &&
+          relaxed.isApprox(.25*d), "configured step bound applies to the whole Newton direction");
     check(!newton::sufficientDecrease(1.,.9999,1.) &&
           newton::sufficientDecrease(1.,.9999,.0625) &&
           newton::sufficientDecrease(1.,.9,1.),
@@ -1820,6 +1823,11 @@ int main() {
                 auto y = run(c,Method::CoupledNewton,wind,fan,true);
                 for (size_t k=0;k<y.size();++k)
                     check(std::abs(ref[k]-y[k]) < 1e-5, "joint Newton modes disagree from different initial states");
+                auto damped=c;
+                damped.temperatureRelaxation=.5;
+                const auto relaxed=run(damped,Method::CoupledNewton,wind,fan,true);
+                for (size_t k=0;k<relaxed.size();++k)
+                    check(std::abs(ref[k]-relaxed[k])<1e-5, "damped coupled solution preserves the physical root");
             }
         }
     }

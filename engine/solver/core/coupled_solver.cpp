@@ -135,6 +135,7 @@ struct CoupledSystem {
     const Graph& vg;
     const Graph& tg;
     const bool pressureEnabled, temperatureEnabled;
+    const double stepScale;
     static Assembly& workspace(ThermalNetwork& net, bool wet) {
         auto& ctx = net.directTContext();
         auto& saved = wet ? ctx.moistAssembly : ctx.dryAssembly;
@@ -259,9 +260,11 @@ struct CoupledSystem {
     ThermalSolverLinearDirect::detail::LinearSystem& full;
 
     CoupledSystem(const VentilationNetwork& ventilation, ThermalNetwork& thermal,
-                  bool eliminateWater, bool solvePressure = true, bool solveTemperature = true)
+                  bool eliminateWater, bool solvePressure = true, bool solveTemperature = true,
+                  double temperatureStep = 1.)
         : vent(ventilation), vg(ventilation.getGraph()), tg(thermal.getGraph()),
           pressureEnabled(solvePressure), temperatureEnabled(solveTemperature),
+          stepScale(solveTemperature ? temperatureStep : 1.),
           plan(workspace(thermal,eliminateWater)),
           pi(plan.pi), ti(plan.ti), vertexAtRow(plan.vertexAtRow), full(plan.full) {}
 
@@ -1018,7 +1021,7 @@ bool valid(const Vec& y, int nt, bool duct = false) {
 // The residual used to accept a step depends on which system was assembled.
 template<class Evaluate, class Accept>
 bool tryDirection(const CoupledSystem& model, Vec& y, Evaluation& ev, const Vec& d,
-                  Evaluate evaluate, Accept accept) {
+                  Evaluate evaluate, Accept accept, double initialScale = 1.) {
     return newton::backtrack(y,d,[&](Vec& candidate, double scale) {
         if (model.duct && model.duct->useLimitStartup())
             candidate[model.np+model.nt+1] = std::min(candidate[model.np+model.nt+1],1.);
@@ -1035,7 +1038,7 @@ bool tryDirection(const CoupledSystem& model, Vec& y, Evaluation& ev, const Vec&
         }
         ev = std::move(trial);
         return true;
-    });
+    },initialScale);
 }
 
 // Water elimination can fail before the full residual is available.
@@ -1069,7 +1072,8 @@ bool seedPressure(const CoupledSystem& model, Vec& y, const std::vector<double>&
 bool tryCoupledStep(const CoupledSystem& model, Vec& y, Evaluation& ev, Result& result, const Vec& d) {
     return d.size() && tryDirection(model,y,ev,d,
         [&](const Vec& trial) { return model.evaluate(trial,result,ev.norm()); },
-        [&](const Evaluation& trial,double scale) { return newton::sufficientDecrease(ev.norm(),trial.norm(),scale); });
+        [&](const Evaluation& trial,double scale) { return newton::sufficientDecrease(ev.norm(),trial.norm(),scale); },
+        model.stepScale);
 }
 
 // A rejected Newton segment can cross a flow, coil or equipment active
@@ -1578,7 +1582,7 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
     std::optional<ventilation::PassiveDeadEndReduction> reduction;
     if (constants.pressureCalc && !inputs.solveDuct) reduction.emplace(vg);
     CoupledSystem model(inputs.vent, inputs.thermal, eliminateWater,
-                        constants.pressureCalc, constants.temperatureCalc);
+                        constants.pressureCalc, constants.temperatureCalc, constants.temperatureRelaxation);
     if (auto reason = prepareTrial(inputs, model, result, eliminateWater)) return reject(reason);
     Vec y(model.unknownCount());
     DuctTrial ductTrial{model, y, result, inputs.refresh};
@@ -1642,7 +1646,8 @@ static Result solveWithHumidityPolicy(const TrialInputs& inputs) {
         rejected.rejection = "unsupported_mode";
         return rejected;
     }
-    if (!(c.ventilationTolerance > 0) || !(effectiveThermalBalanceToleranceW(c) > 0)) {
+    if (!(c.ventilationTolerance > 0) || !(effectiveThermalBalanceToleranceW(c) > 0) ||
+        (c.temperatureCalc && !(c.temperatureRelaxation>0. && c.temperatureRelaxation<=1.))) {
         rejected.rejection = "invalid_tolerance";
         return rejected;
     }
