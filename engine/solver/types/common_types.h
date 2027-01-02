@@ -2,6 +2,7 @@
 
 #include <archenv.h>
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -10,6 +11,12 @@
 #include <stdexcept>
 #include <utility>
 #include <vector>
+
+// Apply after each equation has normalized its residual in its own units.
+// Preserve zero and equality at the limit, and reject NaN on either side.
+inline bool residualAccepted(double residual, double limit) {
+    return std::isfinite(residual) && residual <= limit;
+}
 
 // === 物理定数 ===
 namespace PhysicalConstants {

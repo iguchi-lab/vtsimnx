@@ -123,10 +123,7 @@ inline bool acceptMassBalance(const BalanceMetrics& metrics,
     if (!(metrics.nodeCount > 0 && metrics.complete && metrics.finite && std::isfinite(metrics.maxAbs))) {
         return false;
     }
-    if (massBalanceRelativeTolerance <= 0.0) {
-        return metrics.maxAbs <= massBalanceMaxAbs;
-    }
-    if (!metrics.relativeToleranceEvaluated) {
+    if (massBalanceRelativeTolerance <= 0.0 || !metrics.relativeToleranceEvaluated) {
         return metrics.maxAbs <= massBalanceMaxAbs;
     }
     return metrics.massBalanceMaxAdjustedResidual <= massBalanceMaxAbs;
@@ -145,7 +142,7 @@ struct PressureSolutionEvaluation {
     // Mixed P/Q and coordinate seeds must also pass the strict absolute check.
     bool passesStrictBalance(double limit) const {
         const double residual = solvedNodeMetrics.maxAbs;
-        return flowOk && accepted && std::isfinite(residual) && residual <= limit;
+        return flowOk && accepted && residualAccepted(residual, limit);
     }
 };
 

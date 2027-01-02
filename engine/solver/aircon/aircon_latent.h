@@ -91,8 +91,6 @@ bool applySupplyHumidityToAirconNode(ThermalNetwork& thermalNetwork,
 
 // OFF（または送風のみ）: 除湿量を 0 にする。湿度は室と同時に求解する。
 // 固定境界から未知数へ変わる場合 true（外側ループ再計算要求用）。
-bool applyPassthroughHumidityToAirconNode(ThermalNetwork& thermalNetwork,
-                                          const std::string& airconKey,
-                                          double humidityAbsTol = aircon::tol::kSupplyX);
+bool applyPassthroughHumidityToAirconNode(VertexProperties& node);
 
 } // namespace aircon::latent

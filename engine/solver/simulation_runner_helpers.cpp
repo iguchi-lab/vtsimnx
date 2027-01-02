@@ -1,4 +1,3 @@
-#include "output_series.h"
 #include "core/humidity/material_phase.h"
 #include "simulation_data_profile.h"
 #include "simulation_runner_helpers.h"
@@ -13,10 +12,6 @@
 
 namespace simulation {
 namespace detail {
-void convertDoublesToF32(std::vector<float>& dst, const std::vector<double>& src) {
-    writeOutputSeries(dst, src.size(), [&](std::size_t i) { return src[i]; });
-}
-
 double calculatePressureChange(const VentilationNetwork& vent, const std::vector<double>& previous) {
     simulation::data_profile::Timer dataTimer(simulation::data_profile::Phase::Convergence);
     const auto& vertices = vent.pressureVerticesInKeyOrder();
@@ -216,4 +211,3 @@ void relaxHumidityByVertex(Graph& graph,
 
 } // namespace detail
 } // namespace simulation
-

@@ -100,7 +100,7 @@ bool acceptedHumidityConverged(Context& ctx, const TimestepInitialState& initial
     if (!terms.updateVertices.empty()) {
         waterRelativeResidual = core::humidity::relativeResidual(std::sqrt(residualSquared), linear.rhs.norm());
         const double linearTolerance = core::humidity::linearTolerance(ctx.constants.humiditySolverTolerance);
-        if (!std::isfinite(waterRelativeResidual) || waterRelativeResidual > linearTolerance) {
+        if (!residualAccepted(waterRelativeResidual, linearTolerance)) {
             std::ostringstream message;
             message << "最終水分収支未達: relative=" << waterRelativeResidual
                     << ", tolerance=" << linearTolerance;
@@ -122,7 +122,7 @@ bool acceptedLatentConverged(Context& ctx, const SeparatedHeatSources& heatSourc
         const double defect = std::abs(raw[i] - heatSources.humidityLatent[i]);
         const double tolerance = couplingLatentTolW(
             ctx.constants, std::max(std::abs(raw[i]), std::abs(heatSources.humidityLatent[i])));
-        if (!std::isfinite(defect) || defect > tolerance) return false;
+        if (!residualAccepted(defect, tolerance)) return false;
         latentDefect = std::max(latentDefect, defect);
     }
     return true;

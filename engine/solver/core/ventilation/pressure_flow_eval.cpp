@@ -60,16 +60,6 @@ VertexPressures PressureFlowEval::extractVertexPressures(
     return out;
 }
 
-VertexPressures PressureFlowEval::vertexPressuresFromMap(const PressureMap& pressureMap) const {
-    const auto& graph = network_.getGraph();
-    VertexPressures out(graph.vertexCount(), std::numeric_limits<double>::quiet_NaN());
-    for (auto vertex : graph.vertices()) {
-        const auto it = pressureMap.find(graph[vertex].key);
-        if (it != pressureMap.end()) out[vertex] = it->second;
-    }
-    return out;
-}
-
 PressureMap PressureFlowEval::toPressureMap(const VertexPressures& pressures) const {
     const auto& graph = network_.getGraph();
     PressureMap out;
@@ -109,10 +99,10 @@ std::optional<double> PressureFlowEval::calculateFlowForEdge(const VertexPressur
     return flow;
 }
 
-PressureFlowEval::FlowComputationResult PressureFlowEval::calculateFlowRates(
-        const VertexPressures& pressures, bool keepBranchFlows) const {
-    FlowComputationResult result;
-
+ventilation::PressureSolutionEvaluation PressureFlowEval::evaluatePressureSolution(
+        const VertexPressures& pressures, double massBalanceMaxAbs,
+        bool keepBranchFlows, double massBalanceRelativeTolerance) const {
+    ventilation::PressureSolutionEvaluation result;
     const auto& graph = network_.getGraph();
     const bool mass = ventilation::flow_curve::massBalance();
     if (keepBranchFlows) result.branchFlows.reserve(graph.edgeCount());
@@ -130,11 +120,10 @@ PressureFlowEval::FlowComputationResult PressureFlowEval::calculateFlowRates(
         const auto& targetNode = graph[graph.target(edge)];
         auto flowOpt = calculateFlowForEdge(pressures, edge);
         if (!flowOpt) {
-            result.ok = false;
+            result.branchFlows.clear();
             result.detail = "missing_or_nonfinite_flow:" + sourceNode.key + "->" + targetNode.key;
             writeDomainLog(logFile_, "圧力", "[ERROR] 風量評価失敗（圧力欠落または非有限） - " +
                      sourceNode.key + " → " + targetNode.key);
-            result.flows.clear();
             return result;
         }
 
@@ -143,64 +132,18 @@ PressureFlowEval::FlowComputationResult PressureFlowEval::calculateFlowRates(
             ventilation::dryDensity(sourceNode.current_t, sourceNode.current_x), ventilation::dryDensity(targetNode.current_t, targetNode.current_x)) : 0.0;
         sums.add(index++, *flowOpt, massFlow);
         if (keepBranchFlows && !result.branchFlows.emplace(graph[edge].unique_id, *flowOpt).second) {
-            result.ok = false;
+            result.branchFlows.clear();
             result.detail = "duplicate_branch_id:" + graph[edge].unique_id;
             writeDomainLog(logFile_, "圧力", "[ERROR] 換気枝IDの重複: " + graph[edge].unique_id);
             return result;
         }
     }
 
-    sums.finish(mass, result.flows, result.balances);
+    sums.finish(mass, result.flows, result.allNodeBalances);
+    result.flowOk = true;
+    result.solvedNodeMetrics = ventilation::computePressureUnknownBalanceMetrics(
+        result.allNodeBalances, graph, &result.flows, massBalanceRelativeTolerance);
+    result.accepted = ventilation::acceptMassBalance(
+        result.solvedNodeMetrics, massBalanceMaxAbs, massBalanceRelativeTolerance);
     return result;
-}
-
-ventilation::PressureSolutionEvaluation PressureFlowEval::evaluatePressureSolution(
-        const VertexPressures& pressures,
-        double massBalanceMaxAbs,
-        bool keepBranchFlows,
-        double massBalanceRelativeTolerance) const {
-    ventilation::PressureSolutionEvaluation eval;
-    FlowComputationResult flowComp = calculateFlowRates(pressures, keepBranchFlows);
-    if (!flowComp.ok) {
-        eval.flowOk = false;
-        eval.accepted = false;
-        eval.detail = flowComp.detail;
-        return eval;
-    }
-    eval.flowOk = true;
-    eval.flows = std::move(flowComp.flows);
-    eval.branchFlows = std::move(flowComp.branchFlows);
-    // mass: Σṁ/ρ0 [m³/s 相当] で判定する。相対許容の Σ|Q| は体積流量のまま。
-    eval.allNodeBalances = std::move(flowComp.balances);
-    eval.solvedNodeMetrics = ventilation::computePressureUnknownBalanceMetrics(
-        eval.allNodeBalances,
-        network_.getGraph(),
-        &eval.flows,
-        massBalanceRelativeTolerance);
-    eval.accepted = ventilation::acceptMassBalance(
-        eval.solvedNodeMetrics, massBalanceMaxAbs, massBalanceRelativeTolerance);
-    return eval;
-}
-
-std::optional<std::map<std::string, double>> PressureFlowEval::calculateIndividualFlowRates(
-    const VertexPressures& pressures) const {
-    std::map<std::string, double> individualFlowRates;
-
-    const auto& graph = network_.getGraph();
-    const auto& edge_range = graph.edges();
-
-    for (auto edge : edge_range) {
-        const auto& edgeData = graph[edge];
-        auto flowOpt = calculateFlowForEdge(pressures, edge);
-        if (!flowOpt) {
-            auto sourceVertex = graph.source(edge);
-            auto targetVertex = graph.target(edge);
-            writeDomainLog(logFile_, "圧力", "[ERROR] 個別風量評価失敗 - " + edgeData.unique_id +
-                     " (" + graph[sourceVertex].key + " → " + graph[targetVertex].key + ")");
-            return std::nullopt;
-        }
-        individualFlowRates[edgeData.unique_id] = *flowOpt;
-    }
-
-    return individualFlowRates;
 }

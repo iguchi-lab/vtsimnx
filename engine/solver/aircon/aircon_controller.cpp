@@ -462,7 +462,6 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
                                          double tolerance,
                                          std::ostream& logFile,
                                          bool* supplyHumidityChanged,
-                                         double humidityAbsTol,
                                          std::vector<AirconStateProposal>* outProposals,
                                          const FlowRateMap* flowRates,
                                          double restartBandFloorK,
@@ -496,7 +495,7 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
             d.load.apply(unit, d.result.on);
         }
         writeDomainLog(logFile, "空調", d.result.logMessage);
-        const auto reasons = applyOnOffControlResult(thermalNetwork, d.key, unit, d.result, humidityAbsTol);
+        const auto reasons = applyOnOffControlResult(unit, d.result);
         changes |= reasons;
         recordChange(outProposals, d.key, unit, reasons);
         // A provisional stop and its minimum-speed retry are candidates
@@ -563,10 +562,10 @@ bool AirconController::controlAllAircons(ThermalNetwork& thermalNetwork,
         timestep_.fanSpeedFixedPoint.clear();
         for (const auto& d : pending) {
             auto& unit = d.unit;
-            if (d.humidistat && d.result.stateChanged()) timestep_.humidityFanTrialDone.erase(d.key);
+            if (d.humidistat && d.result.stateChanged()) timestep_.humidity[d.key].fanDone = false;
             if (unit.aircon_step.humidity_overcool_hold) {
                 unit.aircon_step.humidity_search = {};
-                timestep_.humiditySearchRebase.erase(d.key);
+                timestep_.humidity[d.key].rebase = false;
             }
         }
     }

@@ -63,7 +63,7 @@ bool finishSolve(DirectTSolverContext& ctx, const Eigen::VectorXd& b, Eigen::Vec
         method = cached ? "LU(cached-fallback)" : "LU(fallback)";
         error = residual();
     }
-    if (!std::isfinite(error) || !(error <= limit)) {
+    if (!residualAccepted(error, limit)) {
         std::ostringstream message;
         message << "[ERROR] DirectT: residual too large: max|Ax-b|=" << std::scientific
                 << std::setprecision(6) << error << " > tol=" << limit

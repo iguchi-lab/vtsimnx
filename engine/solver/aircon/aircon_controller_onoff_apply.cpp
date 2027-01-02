@@ -1,5 +1,3 @@
-#include "simulation_error.h"
-#include "network/humidity_network.h"
 #include "aircon/aircon_controller.h"
 #include "aircon/aircon_onoff.h"
 #include "aircon/aircon_capacity.h"
@@ -7,27 +5,14 @@
 #include "aircon/aircon_tolerances.h"
 #include "aircon/aircon_latent.h"
 #include "aircon/aircon_humidity_control.h"
-#include "aircon/aircon_network_utils.h"
-#include "aircon/aircon_saturation.h"
-
 #include "network/thermal_network.h"
-#include "network/ventilation_network.h"
-#include "archenv/include/archenv.h"
-#include "core/thermal/thermal_moist_air.h"
-#include "utils/utils.h"
-#include "acmodel/acmodel.h"
-#include "acmodel/duct_central_model.h"
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
 #include <iomanip>
 #include <limits>
 #include <optional>
 #include <sstream>
-#include <stdexcept>
-#include <unordered_map>
-#include <utility>
 
 void AirconController::applyHumidistatOnOffOverride(
     ThermalNetwork& thermalNetwork,
@@ -52,13 +37,13 @@ void AirconController::applyHumidistatOnOffOverride(
     const double heatingNeededW = flowRates
         ? calculateHeatCapacity(thermalNetwork, "HEATING", nodeProps.in_node, airconKey, *flowRates)
         : std::max(0.0, nodeProps.required_heat_w);
+    auto& blocked = timestep_.humidity[airconKey].floorBlocked;
     // The on/off deadband must not authorize reverse coil duty at the floor.
     if (!reheat && nodeProps.on && heatingNeededW > aircon::tol::kCoilLimitW &&
         nodeProps.current_pre_temp <= floor + aircon::tol::kTempBandK) {
-        timestep_.humidityFloorBlocked.insert(airconKey);
+        blocked = true;
     }
     // Do not heat an already cold room in humidity-priority mode.
-    const bool blocked = timestep_.humidityFloorBlocked.count(airconKey);
     const bool mayCool = !blocked && currentTemp >= floor - aircon::tol::kTempBandK;
     const auto request = coolingRequest(thermalNetwork, nodeProps, result.on,
         humidityTrial, mayCool, blocked, flowRates, configuredRestartFloorK);
@@ -102,8 +87,8 @@ void AirconController::applyHumidistatOnOffOverride(
 }
 
 AirconRecomputeReason AirconController::applyOnOffControlResult(
-    ThermalNetwork& network, const std::string& key, VertexProperties& unit,
-    const AirconControlResult& result, double humidityAbsTol) {
+    VertexProperties& unit,
+    const AirconControlResult& result) {
     using Reason = AirconRecomputeReason;
     auto reasons = Reason::None;
     if (result.stateChanged()) {
@@ -113,10 +98,10 @@ AirconRecomputeReason AirconController::applyOnOffControlResult(
     }
     if (!unit.on) {
         unit.aircon_control_state = AirconControlState::Off;
-        timestep_.capacityLimitBracket.erase(key);
+        timestep_.capacityLimitBracket.erase(unit.key);
         unit.aircon_step.humidity_search = {};
         unit.current_pre_temp = unit.current_requested_pre_temp;
-        if (aircon::latent::applyPassthroughHumidityToAirconNode(network, key, humidityAbsTol))
+        if (aircon::latent::applyPassthroughHumidityToAirconNode(unit))
             reasons |= Reason::SupplyHumidityChanged;
     } else if (unit.aircon_control_state != AirconControlState::CapacityLimited) {
         const double previous = unit.current_pre_temp;

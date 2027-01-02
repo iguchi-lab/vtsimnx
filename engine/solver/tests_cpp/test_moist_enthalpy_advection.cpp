@@ -868,7 +868,7 @@ void testPassthroughHumidityOnOffClearsDrySupply() {
     thermal.addNode(IN);
     thermal.addNode(AC);
 
-    const bool boundaryChanged = aircon::latent::applyPassthroughHumidityToAirconNode(thermal, "AC", 1e-9);
+    const bool boundaryChanged = aircon::latent::applyPassthroughHumidityToAirconNode(thermal.getNode("AC"));
     expectTrue(!boundaryChanged, "OFF has no fixed humidity boundary to change");
     expectNear(thermal.getNode("AC").current_x, 0.008, 0.0, "OFF humidity is left to the mixing solve");
     expectNear(thermal.getNode("AC").aircon_moisture_removal_kg_s, 0.0, 0.0, "OFF clears removal");
@@ -878,7 +878,7 @@ void testPassthroughHumidityOnOffClearsDrySupply() {
                "OFF mixing adds no fixed supply humidity retry");
 
     thermal.getNode("IN").current_x = 0.012 + 5e-5;
-    expectTrue(!aircon::latent::applyPassthroughHumidityToAirconNode(thermal, "AC", 1e-9),
+    expectTrue(!aircon::latent::applyPassthroughHumidityToAirconNode(thermal.getNode("AC")),
                "sub-floor passthrough drift must not request recompute");
     expectNear(thermal.getNode("AC").current_x, 0.008, 0.0,
                "passthrough never overwrites solved humidity with inlet drift");

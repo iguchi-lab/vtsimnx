@@ -107,7 +107,7 @@ std::optional<double> AirconController::dryFanSetpoint(
         aircon::operating_point::Score score) const {
     if (!score.feasible() ||
         !node.on || node.control_mode != AirconControlMode::HumidityPriority ||
-        !timestep_.humidityFanTrialDone.count(node.key)) return {};
+        !timestep_.fanDone(node.key)) return {};
     const auto context = prepareRuntimeContext(node.key, thermal, node, flows);
     if (!aircon::latent::settledDryFanTrial(node, context.validData, evaluateLoads(context, node), true)) return {};
     return node.current_requested_pre_temp;
@@ -253,7 +253,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
         const aircon::operating_point::AirflowPoint solved{
             search.ratio, node.current_pre_temp, node.on, node.aircon_step.humidity_overcool_hold,
             node.aircon_control_state == AirconControlState::CapacityLimited,
-            timestep_.humidityFanTrialDone.count(key) != 0};
+            timestep_.fanDone(key)};
         // With no reheat, keep the achieved temperature. Resetting a cold room
         // straight to the request can force unrequested heating at lower flow.
         const bool hold = !simultaneous;
@@ -278,7 +278,7 @@ bool AirconController::advanceHumidityAirflowSearch(ThermalNetwork& thermal,
                 << ", effective_T=" << node.current_pre_temp
                 << ", state=" << airconControlStateName(node.aircon_control_state)
                 << ", hold=" << node.aircon_step.humidity_overcool_hold << ", demand=" << node.aircon_step.humidity_demand
-                << ", fan_trial=" << timestep_.humidityFanTrialDone.count(key)
+                << ", fan_trial=" << timestep_.fanDone(key)
                 << ", next_T=" << next->setpoint << ", next_hold=" << next->humidityHold
                 << ", restore=" << search.restoring;
             if (score.powerW) message << ", power_W=" << *score.powerW << ", requirements_met=" << score.feasible();

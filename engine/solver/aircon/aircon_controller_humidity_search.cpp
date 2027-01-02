@@ -128,9 +128,9 @@ bool AirconController::advanceHumidityOvercoolSearch(const std::string& airconKe
     if (!std::isfinite(bracket.low)) bracket = {floor, requested};
     const double old = nodeProps.current_pre_temp;
     const double fanOnlyError = context.validData.airconTemp - context.validData.indoorTemp;
-    bool fanDone = timestep_.humidityFanTrialDone.count(airconKey) != 0;
+    auto& trial = timestep_.humidity[airconKey];
+    auto& fanDone = trial.fanDone;
     const auto finishFan = [&](double upper) {
-        timestep_.humidityFanTrialDone.insert(airconKey);
         fanDone = true;
         bracket = {floor, upper};
     };
@@ -150,7 +150,7 @@ bool AirconController::advanceHumidityOvercoolSearch(const std::string& airconKe
     const bool dryFanTrial = singleFanTrial && aircon::humidity_control::coupledEnabled() &&
         airconHumidityPassthrough(nodeProps);
     const double next = nextHumiditySetpoint(bracket, floor, requested, old, error,
-        timestep_.humiditySearchRebase.erase(airconKey) != 0, dryFanTrial, dryTarget,
+        std::exchange(trial.rebase, false), dryFanTrial, dryTarget,
         !singleFanTrial);
     if (!fanDone && step.humidity_demand &&
         std::abs(next-old) <= aircon::tol::kSetpointK && std::abs(fanOnlyError) <= aircon::tol::kTempSearchK) {

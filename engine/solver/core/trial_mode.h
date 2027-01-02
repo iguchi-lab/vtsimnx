@@ -27,7 +27,7 @@ struct TrialMode {
     bool coupled() const { return coupledHvac() || moist() || direct(); }
     std::optional<Method> method() const {
         if (direct()) return Method::DirectNewton;
-        if (coupled()) return Method::CoupledNewton;
+        if (coupledHvac() || moist()) return Method::CoupledNewton;
         return std::nullopt;
     }
 };

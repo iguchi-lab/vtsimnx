@@ -38,14 +38,10 @@ public:
     // 評価用。vertexToParameterIndex は頂点番号 -> 未知圧の添字（無ければ -1）。
     VertexPressures extractVertexPressures(const std::vector<double>& pressures,
                                            const std::vector<int>& vertexToParameterIndex) const;
-    VertexPressures vertexPressuresFromMap(const PressureMap& pressureMap) const;
     // 全頂点を出す。NaN もそのまま残す。
     PressureMap toPressureMap(const VertexPressures& pressures) const;
 
     std::optional<double> calculateFlowForEdge(const VertexPressures& pressures, Edge edge) const;
-
-    std::optional<std::map<std::string, double>> calculateIndividualFlowRates(
-        const VertexPressures& pressures) const;
 
     ventilation::PressureSolutionEvaluation evaluatePressureSolution(
         const VertexPressures& pressures,
@@ -54,16 +50,6 @@ public:
         double massBalanceRelativeTolerance = 0.0) const;
 
 private:
-    struct FlowComputationResult {
-        FlowRateMap flows;
-        FlowBalanceMap balances;
-        ventilation::BranchFlowRateMap branchFlows;
-        bool ok = true;
-        std::string detail;
-    };
-
-    FlowComputationResult calculateFlowRates(const VertexPressures& pressures, bool keepBranchFlows) const;
-
     VentilationNetwork& network_;
     std::ostream& logFile_;
 };

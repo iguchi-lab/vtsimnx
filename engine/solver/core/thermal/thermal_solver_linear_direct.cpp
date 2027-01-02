@@ -475,17 +475,7 @@ DirectTCacheStats getDirectTCacheStats() {
 }
 
 DirectTCacheStats getDirectTCacheStats(detail::DirectTSolverContext& ctx) {
-    const auto& stats = ctx.stats;
-    DirectTCacheStats s;
-    s.calls = stats.calls;
-    s.coeffSigChanged = stats.coeffSigChanged;
-    s.rhsPrecomputeRebuild = stats.rhsPrecomputeRebuild;
-    s.rhsOnlyBuild = stats.rhsOnlyBuild;
-    s.fullBuild = stats.fullBuild;
-    s.solveCached = stats.solveCached;
-    s.solveFull = stats.solveFull;
-    s.luFactorize = stats.luFactorize;
-    return s;
+    return ctx.stats;
 }
 
 void resetDirectTSolverContext() {

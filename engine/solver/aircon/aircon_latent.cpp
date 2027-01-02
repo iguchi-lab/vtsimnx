@@ -650,11 +650,7 @@ bool applySupplyHumidityToAirconNode(ThermalNetwork& thermalNetwork,
     return changed || limitChanged;
 }
 
-bool applyPassthroughHumidityToAirconNode(ThermalNetwork& thermalNetwork,
-                                          const std::string& airconKey,
-                                          double humidityAbsTol) {
-    auto& node = thermalNetwork.getNode(airconKey);
-    (void)humidityAbsTol;
+bool applyPassthroughHumidityToAirconNode(VertexProperties& node) {
     const bool changed = !airconHumidityPassthrough(node) || node.aircon_step.humidity_capacity_limited;
     node.aircon_step.humidity_capacity_limited = false;
     node.aircon_moisture_removal_kg_s = 0.0;

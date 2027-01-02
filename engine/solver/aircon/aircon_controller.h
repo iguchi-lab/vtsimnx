@@ -149,8 +149,8 @@ private:
     // controlAllAircons の decide 後処理（ON/OFF 反映・湿度パススルー・proposal）。
     // set_node.calc_t は変更しない（fixed-row 条件を壊さないため）。
     AirconRecomputeReason applyOnOffControlResult(
-        ThermalNetwork& network, const std::string& key, VertexProperties& unit,
-        const AirconControlResult& result, double humidityAbsTol);
+        VertexProperties& unit,
+        const AirconControlResult& result);
 
     // humidistat 有効時: 温度 ON/OFF 結果を冷却要求で上書きし、min_process フラグも更新する。
     void applyHumidistatOnOffOverride(ThermalNetwork& thermalNetwork,
@@ -294,7 +294,6 @@ public:
                            double tolerance,
                            std::ostream& logFile,
                            bool* supplyHumidityChanged = nullptr,
-                           double humidityAbsTol = aircon::tol::kSupplyX,
                            std::vector<AirconStateProposal>* outProposals = nullptr,
                            const FlowRateMap* flowRates = nullptr,
                            double restartBandFloorK = aircon::onoff::kRestartBandK,

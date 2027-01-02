@@ -534,7 +534,7 @@ bool AirconController::advanceFleet(const CapacityPass& pass,
                                      const std::vector<CapacityCandidate>& candidates) {
     const auto rebaseOthers = [&](const std::string& key) {
         for (const auto& other : candidates)
-            if (other.key != key) timestep_.humiditySearchRebase.insert(other.key);
+            if (other.key != key) timestep_.humidity[other.key].rebase = true;
     };
     // The first eligible candidate in fleet order owns the one recovery
     // allowed after all free humidistats have settled. No more sorting here.

@@ -32,7 +32,6 @@ inline nlohmann::json collect() {
         "VTSIMNX_AIRCON_PROFILE",
         "VTSIMNX_COUPLING_PROFILE",
         "VTSIMNX_COUPLING_TRACE",
-        "VTSIMNX_NEWTON_PROFILE",
         "VTSIMNX_TIMINGS",
     }) {
         const char* value = std::getenv(key);

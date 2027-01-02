@@ -121,22 +121,19 @@ void logHumiditySolverNotConverged(std::ostream& logs,
             ", active=" + std::to_string(stats.activeVertices));
 }
 
-void logPressureFallbackStop(std::ostream& logs, bool logEnabled) {
-    if (!logEnabled) return;
-    writeDomainLog(logs, "連成", "[ERROR] フォールバック後も未収束のため停止します（最終通常解の再試行は無効化）");
-}
-
-void logInnerCouplingNotNeeded(std::ostream& logs, bool logEnabled) {
-    if (!logEnabled) return;
-    writeDomainLog(logs, "連成", "内側連成反復は不要です（有効状態量が1つ以下）");
-}
-
-void logInnerCouplingDelta(std::ostream& logs,
-                           bool logEnabled,
-                           const CoupledDelta& delta,
-                           double latentAppliedW,
+void logInnerCouplingTrial(std::ostream& logs, bool logEnabled, std::size_t coupledIter,
+                           const InnerCouplingEval& eval, double latentAppliedW,
                            const core::humidity::HumiditySolveStats& humidityStats) {
     if (!logEnabled) return;
+    if (eval.action == InnerCouplingAction::ThrowPressureNonConvergence) {
+        writeDomainLog(logs, "連成", "[ERROR] フォールバック後も未収束のため停止します（最終通常解の再試行は無効化）");
+        return;
+    }
+    if (eval.action == InnerCouplingAction::BreakNoNeed) {
+        writeDomainLog(logs, "連成", "内側連成反復は不要です（有効状態量が1つ以下）");
+        return;
+    }
+    const auto& delta = eval.delta;
     writeDomainLog(
         logs,
         "連成",
@@ -147,20 +144,7 @@ void logInnerCouplingDelta(std::ostream& logs,
             " W, 潜熱反映: " + std::to_string(latentAppliedW) +
             " W, 湿気反復: " + std::to_string(humidityStats.iterations) +
             ", 湿気相対残差: " + std::to_string(humidityStats.finalRelativeResidual));
-}
-
-void logInnerCouplingConverged(std::ostream& logs, bool logEnabled, std::size_t coupledIter) {
-    if (!logEnabled) return;
-    writeDomainLog(logs, "連成", "空気-熱-湿気 連成計算が収束しました (" + std::to_string(coupledIter) + "回)");
-}
-
-void logInnerCouplingMaxIteration(std::ostream& logs,
-                                  bool logEnabled,
-                                  std::size_t coupledIter,
-                                  const InnerCouplingEval& eval,
-                                  double latentAppliedW,
-                                  const core::humidity::HumiditySolveStats& humidityStats) {
-    if (!logEnabled) return;
+    if (eval.action != InnerCouplingAction::ThrowMaxIteration) return;
     std::ostringstream oss;
     oss << "連成計算が最大反復回数に到達: iter=" << coupledIter
         << ", dominant=" << eval.dominant
@@ -171,6 +155,10 @@ void logInnerCouplingMaxIteration(std::ostream& logs,
         << ", humidityIter=" << humidityStats.iterations
         << ", humidityRelativeResidual=" << humidityStats.finalRelativeResidual;
     writeDomainLog(logs, "連成", oss.str());
+}
+
+void logInnerCouplingConverged(std::ostream& logs, bool logEnabled, std::size_t coupledIter) {
+    if (logEnabled) writeDomainLog(logs, "連成", "空気-熱-湿気 連成計算が収束しました (" + std::to_string(coupledIter) + "回)");
 }
 
 void logAirconRecompute(std::ostream& logs, bool logEnabled) {
