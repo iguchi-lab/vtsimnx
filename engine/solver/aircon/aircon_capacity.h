@@ -126,17 +126,17 @@ inline double boundedSearchTargetW(double rating) {
         (rating-kCapacityConvergenceAbsTol)/(1.+kCapacityConvergenceRelTol)));
 }
 
-// Coupled capacity equations use the same feasible-side target for every
-// fan command. The 10 mW reserve is inside the physical rating, not a
-// relaxation of the capacity acceptance test.
+// The residual allowance is unchanged. The equation's feasible-side
+// target reserves twice its maximum, independently of the fan command.
+constexpr double kCapacityMaxResidualW = 1e-3;
 inline double coupledCapacityTargetW(double rating) {
-    return std::max(0., rating - .01);
+    return std::max(0., rating - 2.*kCapacityMaxResidualW);
 }
 
 // Allow only a solver-residual-sized error (at most 1 mW), not the
 // watt-scale search band above the equipment rating.
 inline double capacityResidualToleranceW(double rating) {
-    return std::max(1e-8, std::min(1e-3, 1e-6*std::abs(rating)));
+    return std::max(1e-8, std::min(kCapacityMaxResidualW, 1e-6*std::abs(rating)));
 }
 
 inline bool physicalCapacityExceedsLimit(double currentQ, double rating) {

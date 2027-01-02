@@ -1435,7 +1435,7 @@ void directCapacityBound(SimulationConstants c, bool wet, bool guard, const std:
           " Troom="+std::to_string(tr)+" Tin="+std::to_string(ti)+" Tout="+std::to_string(to)+
           " duty="+std::to_string(q)+" balance="+std::to_string(thermal.getLastThermalMaxBalance()));
     if (guard) check(std::abs(to-bound)<1e-5,"outlet bound binds");
-    else check(std::abs(q-(rating*1000.-.01))<1e-5,"rating row binds");
+    else check(std::abs(q-(rating*1000.-.002))<1e-5,"rating row binds");
     coupled_solver::test::checkReducedJacobian(vent,thermal,c,false,false,&humidity);
 }
 
@@ -1597,7 +1597,7 @@ void directCoolingWater(SimulationConstants c, const std::string& latent="rh95",
         const double q=m*thermal_moist_air::enthalpyRise(unit.current_t,xo,tr,xi);
         const auto loads=aircon::latent::evaluateCoolingCoil(unit,tr,unit.current_t,xi,m);
         check(q>0. && q<=rating*1000. && loads.coilTemp>=surfaceFloor,"direct cooling physical limits");
-        if (rating<1.) check(std::abs(q-(rating*1000.-.01))<1e-5,"rating row binding");
+        if (rating<1.) check(std::abs(q-(rating*1000.-.002))<1e-5,"rating row binding");
         if (surfaceFloor>5.) check(loads.coilTemp-surfaceFloor<1e-6,"surface row binding");
         coupled_solver::test::checkReducedJacobian(vent,thermal,c,false,false,&humidity);
     } else {
