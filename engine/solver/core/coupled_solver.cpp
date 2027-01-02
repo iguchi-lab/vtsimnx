@@ -103,10 +103,6 @@ Flow branchFlow(const EdgeProperties& e, double ps, double pt, double ts, double
     return f;
 }
 
-static bool isDirectMethod(Method method) {
-    return method != Method::Newton;
-}
-
 namespace {
 // Non-overlapping wall-clock intervals, including unsuccessful trials.
 // Only the CLI opt-in path creates a profile. No shared counters across runs.
@@ -963,7 +959,7 @@ struct CoupledSystem {
         return true;
     }
 
-    bool addTransportBalance(const Evaluation& ev, bool direct, std::vector<double>& residual) const {
+    bool addTransportBalance(const Evaluation& ev, std::vector<double>& residual) const {
         // Wall recovery only fills eliminated temperatures. No ventilation
         // endpoint is eliminated, so its mass flow is exactly the evaluated one.
         if (ev.flows.size() != vg.edgeCount()) return false;
@@ -974,14 +970,14 @@ struct CoupledSystem {
             const double tb = ti[b] >= 0 ? x[ti[b]] : vg[b].current_t;
             const auto& f = ev.flows[k++];
             if (!std::isfinite(f.volume) || !std::isfinite(f.mass)) return false;
-            if (direct && !std::isfinite(f.ratio)) return false;
+            if (!std::isfinite(f.ratio)) return false;
             const int to=heatReceiver(a,b,f,ti,heatRows);
             if (to>=0) residual[to] += branchHeat(ev,a,b,ta,tb,f.mass).residualW;
         }
         return true;
     }
 
-    bool checkFull(const Vec& y, const Evaluation& ev, Result& result, bool direct) {
+    bool checkFull(const Vec& y, const Evaluation& ev, Result& result) {
         if (!walls.expand(y,np,nt,x)) return false;
         std::vector<double> residual(x.size());
         for (std::size_t i=0; i<x.size(); ++i) {
@@ -994,7 +990,7 @@ struct CoupledSystem {
         if (duct && duct->limited) residual[outlets.front()] = ev.coilHeat - duct->maximum;
         for (const auto& cap : capacityRows)
             residual[cap.outlet]=ev.residual[np+cap.outlet];
-        if (!addTransportBalance(ev, direct, residual)) return false;
+        if (!addTransportBalance(ev, residual)) return false;
         if (!recoveryRows().checkOutlets(x,ev,residual,result)) return false;
         for (double r : residual) {
             if (!std::isfinite(r)) return false;
@@ -1207,7 +1203,7 @@ struct DuctTrial {
 };
 
 // Short-lived view of one fully expanded candidate. Verification only reads
-// the network. A rejected direct solve must not seed the sequential fallback.
+// the network. A rejected solve must not modify the physical state.
 struct TrialCandidate {
     const CoupledSystem& model;
     const Vec& y;
@@ -1434,48 +1430,45 @@ struct TrialCandidate {
                 const SimulationConstants& constants, Method method, bool refresh,
                 const PressureMap* expanded=nullptr) const {
         auto& graph = vent.getGraph();
-        const bool direct = isDirectMethod(method);
-        if (direct && !commitDirect(thermal, graph, method == Method::CoupledNewton, refresh)) return;
+        if (!commitDirect(thermal, graph, method == Method::CoupledNewton, refresh)) return;
         const int np = model.np;
         for (auto v : graph.vertices()) {
             if (expanded) graph[v].current_p=expanded->at(graph[v].key);
             else if (model.pi[v]>=0) graph[v].current_p=y[model.pi[v]];
             if (model.ti[v]>=0) graph[v].current_t=y[np+model.ti[v]];
         }
-        if (direct) {
-            // HRV outlet humidity is a boundary for the ordinary water
-            // update; commit only these derived boundaries after all checks.
-            commitRecoveryHumidity(vent,thermal);
-            if (constants.pressureCalc) {
-                vent.refreshDensityCache();
-                vent.setLastPressureConverged(true);
-            }
-            thermal.syncFlowRatesFromVentilationNetwork(vent);
-            // A solved PTX coil is the boundary of the following water solve.
-            // A conventional equipment deadband may exceed the requested
-            // coupling tolerance, so publish its solved value in that case.
-            const double xTol=constants.couplingHumidityTolerance;
-            const double supplyTol=model.water && xTol>0. && xTol<aircon::tol::kSupplyX
-                ? std::numeric_limits<double>::epsilon() : aircon::tol::kSupplyX;
-            for (std::size_t k=0;k<model.reducedCooling.size();++k) {
-                const auto& ac=model.tg[model.vertexAtRow[model.reducedCooling[k].outlet]];
-                aircon::latent::applySupplyHumidityToAirconNode(
-                    thermal,ac.key,ev.reducedCoolingLoads[k],supplyTol,1.);
-            }
-            if (result.ductCoolingLimited && !model.water && !constants.moistureCouplingEnabled) {
-                // Feed the solved boundary into the upcoming moisture
-                // solve. The controller checks it again at the new return x.
-                const auto& ac = model.tg[model.vertexAtRow[model.outlets.front()]];
-                aircon::latent::applySupplyHumidityToAirconNode(
-                    thermal, ac.key, ev.coolingLoads, aircon::tol::kSupplyX, 1.);
-            }
-            // The water-reduced trial does not apply room/material humidity
-            // here. The ordinary humidity update reuses the matrix/solution
-            // when the assembled system matches and applies X through its existing
-            // state/diagnostic path before acceptance.
-            // The outer accepted-state check computes heat rates and thermal diagnostics.
+        // HRV outlet humidity is a boundary for the ordinary water
+        // update; commit only these derived boundaries after all checks.
+        commitRecoveryHumidity(vent,thermal);
+        if (constants.pressureCalc) {
+            vent.refreshDensityCache();
+            vent.setLastPressureConverged(true);
         }
-        if (direct && model.water) {
+        thermal.syncFlowRatesFromVentilationNetwork(vent);
+        // A solved PTX coil is the boundary of the following water solve.
+        // A conventional equipment deadband may exceed the requested
+        // coupling tolerance, so publish its solved value in that case.
+        const double xTol=constants.couplingHumidityTolerance;
+        const double supplyTol=model.water && xTol>0. && xTol<aircon::tol::kSupplyX
+            ? std::numeric_limits<double>::epsilon() : aircon::tol::kSupplyX;
+        for (std::size_t k=0;k<model.reducedCooling.size();++k) {
+            const auto& ac=model.tg[model.vertexAtRow[model.reducedCooling[k].outlet]];
+            aircon::latent::applySupplyHumidityToAirconNode(
+                thermal,ac.key,ev.reducedCoolingLoads[k],supplyTol,1.);
+        }
+        if (result.ductCoolingLimited && !model.water && !constants.moistureCouplingEnabled) {
+            // Feed the solved boundary into the upcoming moisture
+            // solve. The controller checks it again at the new return x.
+            const auto& ac = model.tg[model.vertexAtRow[model.outlets.front()]];
+            aircon::latent::applySupplyHumidityToAirconNode(
+                thermal, ac.key, ev.coolingLoads, aircon::tol::kSupplyX, 1.);
+        }
+        // The water-reduced trial does not apply room/material humidity
+        // here. The ordinary humidity update reuses the matrix/solution
+        // when the assembled system matches and applies X through its existing
+        // state/diagnostic path before acceptance.
+        // The outer accepted-state check computes heat rates and thermal diagnostics.
+        if (model.water) {
             auto& ctx = model.water->network.humiditySolverContext();
             for (Vertex v : ctx.updateVertices) ctx.coupledTrialX.emplace_back(v,ev.humidity[v]);
         }
@@ -1530,10 +1523,9 @@ static const char* prepareTrial(const TrialInputs& in, CoupledSystem& model,
 // All trials pass through one full-state verification and commit path.
 static void verifyAndCommit(const TrialInputs& in, TrialCandidate& candidate,
                             ventilation::PassiveDeadEndReduction* reduction) {
-    const bool direct=isDirectMethod(in.method);
     const auto& c=in.constants;
-    if (direct && !candidate.verifyDirect(c)) return;
-    if (direct && in.profile) in.profile->enter(NewtonProfile::Commit);
+    if (!candidate.verifyDirect(c)) return;
+    if (in.profile) in.profile->enter(NewtonProfile::Commit);
     PressureMap expanded;
     if (reduction && !reduction->empty() &&
         !candidate.recoverPressure(*reduction,expanded,c.ventilationTolerance)) {
@@ -1564,12 +1556,11 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
         result.rejection = reason;
         return result;
     };
-    const bool direct = isDirectMethod(inputs.method);
     // Fixed-command pressure trials share the ventilation solver's exact
     // dead-end reduction; a variable fan must retain its full topology.
     auto& vg=inputs.vent.getGraph();
     std::optional<ventilation::PassiveDeadEndReduction> reduction;
-    if (direct && constants.pressureCalc && !inputs.solveDuct) reduction.emplace(vg);
+    if (constants.pressureCalc && !inputs.solveDuct) reduction.emplace(vg);
     CoupledSystem model(inputs.vent, inputs.thermal, eliminateWater,
                         constants.pressureCalc, constants.temperatureCalc);
     if (auto reason = prepareTrial(inputs, model, result, eliminateWater)) return reject(reason);
@@ -1589,14 +1580,14 @@ static Result solveTrial(const TrialInputs& inputs, bool eliminateWater, int bud
         result.heatResidual = ev.heat;
         if (ev.assemblyFailure) return reject(ev.assemblyFailure);
         if (!std::isfinite(ev.norm())) return reject("nonfinite_residual");
-        if (ev.converged(direct,constants)) {
+        if (ev.converged(constants)) {
             if (profile) profile->enter(NewtonProfile::Verify);
             if (inputs.solveDuct) {
                 const auto action = ductTrial.check(ev);
                 if (action == DuctTrial::Action::Reevaluate) continue;
                 if (action == DuctTrial::Action::Reject) return result;
             }
-            if (ev.provisionalTemperature || !model.checkFull(y,ev,result,direct))
+            if (ev.provisionalTemperature || !model.checkFull(y,ev,result))
                 return reject("full_balance");
             TrialCandidate candidate{model, y, ev, result, inputs.controlOnly};
             verifyAndCommit(inputs,candidate,reduction ? &*reduction : nullptr);
@@ -1635,8 +1626,7 @@ static Result solveWithHumidityPolicy(const TrialInputs& inputs) {
         rejected.rejection = "unsupported_mode";
         return rejected;
     }
-    if (isDirectMethod(inputs.method) && (!(c.ventilationTolerance > 0) ||
-                                         !(effectiveThermalBalanceToleranceW(c) > 0))) {
+    if (!(c.ventilationTolerance > 0) || !(effectiveThermalBalanceToleranceW(c) > 0)) {
         rejected.rejection = "invalid_tolerance";
         return rejected;
     }

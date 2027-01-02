@@ -317,15 +317,17 @@ void coupledMoistDensityAnalyticJacobian() {
     ventilation::flow_curve::resetRuntimeTuningToDefaults();
 }
 
-std::array<double,4> run(SimulationConstants c, Method method, double wind, bool fan) {
+std::array<double,4> run(SimulationConstants c, Method method, double wind, bool fan,
+                         bool alternateInitialState = false) {
     std::vector<VertexProperties> nodes;
     for (std::string key : {"A","B","L","R"}) {
         VertexProperties v{};
         v.key = key;
         v.type = "normal";
         v.calc_p = v.calc_t = key=="A" || key=="B";
-        v.current_t = v.calc_t ? 21 : 8;
-        v.current_p = key=="L" ? wind : key=="R" ? -wind : 0.;
+        v.current_t = v.calc_t ? (alternateInitialState ? 24 : 21) : 8;
+        v.current_p = key=="L" ? wind : key=="R" ? -wind :
+            alternateInitialState ? (key=="A" ? .5 : -.5) : 0.;
         nodes.push_back(v);
     }
     std::vector<EdgeProperties> flows = {
@@ -346,7 +348,9 @@ std::array<double,4> run(SimulationConstants c, Method method, double wind, bool
     thermal.buildFromData(nodes,{a,b},flows,c,logs);
     auto off = c;
     off.humidityCalc = true;
-    check(!predict(vent,thermal,off,method).accepted && vent.getNode("A").current_t == 21,
+    check(!predict(vent,thermal,off,Method::DirectNewton).accepted &&
+          vent.getNode("A").current_t == nodes[0].current_t &&
+          thermal.getNode("A").current_t == nodes[0].current_t,
           "unsupported case must leave state unchanged");
     auto r = predict(vent,thermal,c,method);
     std::cout << "mass=" << c.ventilationMassBalance << " wind=" << wind
@@ -355,18 +359,19 @@ std::array<double,4> run(SimulationConstants c, Method method, double wind, bool
               << " massErr=" << r.massResidual
               << " heatErr=" << r.heatResidual << std::endl;
     check(r.accepted && r.massResidual <= 1e-9 && r.heatResidual <= 1e-5, "joint balance");
-    if (method == Method::DirectNewton) {
-        const auto& graph = vent.getGraph();
-        for (auto e : graph.edges()) {
-            const auto& a = graph[graph.source(e)];
-            const auto& b = graph[graph.target(e)];
-            const auto f = branchFlow(graph[e],a.current_p,b.current_p,a.current_t,b.current_t);
-            check(graph[e].flow_rate == f.volume && graph[e].advection_density_ratio == f.ratio &&
-                  std::abs(archenv::DENSITY_DRY_AIR * graph[e].advection_density_ratio *
-                           graph[e].flow_rate - f.mass) < 1e-13,
-                  "accepted flow and density must match final iterate");
-        }
-    } else check(thermal.getNode("A").current_t == 21, "do not advance thermal history");
+    const auto& graph = vent.getGraph();
+    for (auto e : graph.edges()) {
+        const auto& a = graph[graph.source(e)];
+        const auto& b = graph[graph.target(e)];
+        const auto f = branchFlow(graph[e],a.current_p,b.current_p,a.current_t,b.current_t);
+        check(graph[e].flow_rate == f.volume && graph[e].advection_density_ratio == f.ratio &&
+              std::abs(archenv::DENSITY_DRY_AIR * graph[e].advection_density_ratio *
+                       graph[e].flow_rate - f.mass) < 1e-13,
+              "accepted flow and density must match final iterate");
+    }
+    check(thermal.getNode("A").current_t == vent.getNode("A").current_t &&
+          thermal.getNode("B").current_t == vent.getNode("B").current_t &&
+          r.fullHeatResidual <= 1e-5, "committed thermal state and full heat balance");
     return {vent.getNode("A").current_p,vent.getNode("B").current_p,
             vent.getNode("A").current_t,vent.getNode("B").current_t};
 }
@@ -405,14 +410,12 @@ std::array<double,4> mixed(SimulationConstants c, Method method, bool condense) 
         check(r.reusedWallFactor==reuse,"wall factor invalidation");
         check(vent.getNode("P").current_t==21 && vent.getNode("B").current_p==2,
               "fixed values");
-        if (method==Method::DirectNewton) {
-            check(vent.getLastPressureConverged() &&
-                  thermal.getNode("A").current_t==vent.getNode("A").current_t &&
-                  std::abs(thermal.getNode("W").current_t-thermal.getNode("U").current_t)<1e-6,
-                  "direct state and wall recovery");
-            check(ThermalSolverLinearDirect::validateCurrentState(thermal,c,1e-6,logs),
-                  "independent final heat check");
-        } else check(thermal.getNode("W").current_t==21,"warm start modified history");
+        check(vent.getLastPressureConverged() &&
+              thermal.getNode("A").current_t==vent.getNode("A").current_t &&
+              std::abs(thermal.getNode("W").current_t-thermal.getNode("U").current_t)<1e-6,
+              "direct state and wall recovery");
+        check(ThermalSolverLinearDirect::validateCurrentState(thermal,c,1e-6,logs),
+              "independent final heat check");
         return vent.getNode("A").current_t;
     };
     const double start = solve(false);
@@ -425,15 +428,13 @@ std::array<double,4> mixed(SimulationConstants c, Method method, bool condense) 
         if (g[*it].type=="conductance") g[*it].conductance *= 1.5;
     const double finalT = solve(false);
     check(finalT < changed,"conductance not refreshed");
-    if (method==Method::DirectNewton) {
-        coupled_solver::test::checkReducedJacobian(vent,thermal,c);
-        const auto oldFlows = vent.collectFlowRateValues();
-        const auto oldT = thermal.getNode("W").current_t;
-        thermal.getNode("W").heat_source = 1e10;
-        check(!predict(vent,thermal,c,method).accepted &&
-              thermal.getNode("W").current_t==oldT && vent.collectFlowRateValues()==oldFlows &&
-              vent.getNode("A").current_t==finalT,"rejected candidate leaked");
-    }
+    coupled_solver::test::checkReducedJacobian(vent,thermal,c);
+    const auto oldFlows = vent.collectFlowRateValues();
+    const auto oldT = thermal.getNode("W").current_t;
+    thermal.getNode("W").heat_source = 1e10;
+    check(!predict(vent,thermal,c,method).accepted &&
+          thermal.getNode("W").current_t==oldT && vent.collectFlowRateValues()==oldFlows &&
+          vent.getNode("A").current_t==finalT,"rejected candidate leaked");
     return {start, changed, finalT, vent.getNode("P").current_p};
 }
 
@@ -713,7 +714,7 @@ void hvac(SimulationConstants c) {
               controlOnly,"guard and rating violations are never final duct states");
     }
     ac.current_mode=AirconRequestedMode::Heating;
-    // A failed direct trial must leave the physical state for the fallback solver intact.
+    // A failed trial must leave the physical state intact for the next joint trial.
     auto snapshot = [&]() {
         std::vector<double> state;
         const auto& vg = vent.getGraph();
@@ -1769,18 +1770,18 @@ int main() {
         hvac(c);
         unbalancedMixer(c,true);
         unbalancedMixer(c,false);
-        const auto reference = mixed(c,Method::Newton,false);
-        for (auto m : {Method::Newton,Method::DirectNewton}) {
+        const auto reference = mixed(c,Method::DirectNewton,false);
+        for (auto m : {Method::DirectNewton,Method::CoupledNewton}) {
             const auto reduced = mixed(c,m,true);
             for (size_t i=0;i<reference.size();++i)
                 check(std::abs(reduced[i]-reference[i])<1e-5,"Schur comparison");
         }
         for (double wind : {-2.,2.}) {
             for (bool fan : {false,true}) {
-                auto ref = run(c,Method::Newton,wind,fan);
-                auto y = run(c,Method::DirectNewton,wind,fan);
+                auto ref = run(c,Method::DirectNewton,wind,fan);
+                auto y = run(c,Method::CoupledNewton,wind,fan,true);
                 for (size_t k=0;k<y.size();++k)
-                    check(std::abs(ref[k]-y[k]) < 1e-5, "warm-start/direct Newton disagree");
+                    check(std::abs(ref[k]-y[k]) < 1e-5, "joint Newton modes disagree from different initial states");
             }
         }
     }

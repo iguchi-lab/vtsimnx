@@ -58,8 +58,8 @@ struct Result {
     double heatResidual = 0.0;
 };
 
-// Warm starts only seed ventilation. DirectNewton and CoupledNewton also commit thermal unknowns
-// and transport on success. Fixed boundaries and previous-step nodes stay fixed.
+// Both modes verify and commit the complete coupled solution, including transport.
+// Fixed boundaries and previous-step nodes stay fixed.
 Result predict(VentilationNetwork& vent, ThermalNetwork& thermal,
                const SimulationConstants& constants, Method method);
 bool supportsWaterElimination(const SimulationConstants& constants);
@@ -75,7 +75,7 @@ bool fixedHumidityDuct(const ThermalNetwork& thermal);
 const char* selectedMode(const VentilationNetwork& vent, const ThermalNetwork& thermal,
                          const SimulationConstants& constants);
 
-// Returns true only for a complete direct solution. Other methods just seed the solver.
+// Returns true only for a verified complete coupled solution.
 bool tryPrediction(VentilationNetwork& vent, ThermalNetwork& thermal,
                    const SimulationConstants& constants, std::ostream& logs, TrialMode mode,
                    const char** rejection = nullptr, bool solveDuct = false,

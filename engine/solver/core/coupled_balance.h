@@ -40,10 +40,10 @@ struct Evaluation {
     }
 
     double norm() const { return std::max(mass / massTol, heat / heatTol); }
-    bool converged(bool direct, const SimulationConstants& constants) const {
-        return norm() <= 1. && (!direct ||
-            (mass <= constants.ventilationTolerance * archenv::DENSITY_DRY_AIR &&
-             heat <= effectiveThermalBalanceToleranceW(constants)));
+    bool converged(const SimulationConstants& constants) const {
+        return norm() <= 1. &&
+            mass <= constants.ventilationTolerance * archenv::DENSITY_DRY_AIR &&
+            heat <= effectiveThermalBalanceToleranceW(constants);
     }
 };
 

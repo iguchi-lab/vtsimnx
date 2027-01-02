@@ -5,7 +5,7 @@
 
 namespace coupled_solver {
 
-enum class Method { Newton, DirectNewton, CoupledNewton };
+enum class Method { DirectNewton, CoupledNewton };
 
 // Shared interpretation of legacy mode names. The solver passes its selected
 // trial; equipment comparisons pass only the explicit environment setting.
