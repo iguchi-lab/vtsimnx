@@ -99,12 +99,14 @@ def test_inactive_cooling_model_conserves_water(method, coupled, humidity_tolera
     assert read_series(art, out, "humidity_x", "AC")[0] == pytest.approx(x, abs=1e-8)
 
 
+@pytest.mark.parametrize("moist_enthalpy", [False, True])
 @pytest.mark.parametrize("relaxation", [0.5, 1e-6])
-def test_final_water_balance_checks_the_relaxed_state(relaxation):
+def test_final_water_balance_checks_the_relaxed_state(relaxation, moist_enthalpy):
     raw = heating_fan_case()
     raw["simulation"]["index"].update(end="2026-01-01T00:00:00", length=1)
     raw["simulation"]["calc_flag"]["x"] = True
-    raw["simulation"]["coupling"] = {"moisture_enabled": True, "humidity_relaxation": relaxation}
+    raw["simulation"]["coupling"] = {"moisture_enabled": True, "humidity_relaxation": relaxation,
+                                      "moist_enthalpy_enabled": moist_enthalpy}
     raw["nodes"][0].update(t=19.0, x=0.01)
     raw["nodes"][1].update(x=0.01, calc_x=True, v=30.0)
     raw["aircon"][0]["mode"] = "HEATING"
@@ -120,7 +122,11 @@ def test_final_water_balance_checks_the_relaxed_state(relaxation):
     else:
         out, art = result(build(raw))
         assert read_series(art, out, "humidity_x", "room")[0] == pytest.approx(0.0101, abs=1e-8)
-        assert "最終水分収支未達" in (art / "solver.log").read_text()
+        log = (art / "solver.log").read_text()
+        if moist_enthalpy:
+            assert "[beta-coupling] newton_moist_coupled accepted=1" in log
+        else:
+            assert "最終水分収支未達" in log
 
 
 @pytest.mark.parametrize("mode", ["HEATING", "COOLING"])

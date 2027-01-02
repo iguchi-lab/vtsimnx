@@ -56,7 +56,8 @@ const char* moistPtMode(const SimulationConstants& c) {
 bool supportsWaterElimination(const SimulationConstants& c) {
     return (c.pressureCalc || c.temperatureCalc) && (c.pressureCalc || !c.ventilationMoistDensity) &&
            (!c.moistEnthalpyEnabled || c.temperatureCalc) && c.humidityCouplingActive() &&
-           (!c.temperatureCalc || c.temperatureRelaxation == 1.) && c.humidityRelaxation == 1.;
+           (!c.temperatureCalc || c.temperatureRelaxation == 1.) &&
+           c.humidityRelaxation > 0. && c.humidityRelaxation <= 1.;
 }
 
 bool eligibleMoistState(const ThermalNetwork& thermal, FanCommand command) {
@@ -103,8 +104,10 @@ const char* selectedMode(const VentilationNetwork&, const ThermalNetwork& therma
         return nullptr;
     // A downstream humidity solve is not a coupled unknown.
     const bool moist = constants.humidityCouplingActive();
-    if (moist && (constants.humidityRelaxation != 1.0 || constants.latentCouplingMode != 0))
-        return nullptr;
+    // The reduced water solution is exact; the shared outer humidity
+    // update applies the user-specified relaxation and checks the final
+    // physical state. Relaxation does not change the equation set.
+    if (moist && constants.latentCouplingMode != 0) return nullptr;
     const auto& units = thermal.nodeGroups().aircons;
     // A prescribed P or T removes its balance rows, not the water system.
     // prepareMoist validates the equipment before assembly.
