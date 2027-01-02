@@ -1318,7 +1318,12 @@ struct TrialCandidate {
     bool verifyDirect(const SimulationConstants& constants) {
         // A zero residual alone does not identify an unanchored network.
         if (result.fullHeatResidual > effectiveThermalBalanceToleranceW(constants)) return reject("full_heat");
-        if (!newton::fullRank(ev.jac)) return reject("full_jacobian");
+        if (!newton::fullRank(ev.jac)) {
+            for (Eigen::Index j=0;j<ev.jac.cols();++j)
+                if (ev.jac.col(j).isZero(0.))
+                    return reject(j<model.np ? "unbound_pressure" : "unbound_thermal_or_control");
+            return reject("full_jacobian");
+        }
         for (int i : model.outlets) {
             const auto& ac = model.tg[model.vertexAtRow[i]];
             if (!model.water && ac.calc_p && !aircon::capacity::directRoomUnit(ac)) continue;
