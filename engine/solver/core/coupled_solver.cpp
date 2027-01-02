@@ -375,24 +375,49 @@ struct CoupledSystem {
     }
 
 
-    core::humidity::CoolingWaterUnit coolingUnit(const CoolingRow& row, const Vec& y) const {
+    // Eliminate a purely advective outlet on its heat and water balances.
+    // At saturation Xac = r Xsat(Tp) and h(Tac,Xac) = h(Tp,Xsat(Tp)).
+    // At equal mass flows the two saturation surfaces are the same row.
+    static bool bindPassiveLimit(core::humidity::CoolingWaterUnit& unit, double ratio) {
+        using namespace aircon::latent;
+        if (ratio>=1.) return true;
+        double t=unit.to;
+        for (int iter=0;iter<16;++iter) {
+            const double x=saturationHumidityUpperBound(t);
+            const double dx=saturationHumidityUpperBoundSlope(t);
+            const auto heat=thermal_moist_air::linearizeTransport(
+                unit.to,ratio*x,t,x,1.,unit.enthalpy);
+            const double slope=heat.dTargetT+(heat.dTargetX+ratio*heat.dSourceX)*dx;
+            // Difference form avoids subtracting two nearly equal enthalpies.
+            const double step=((t-unit.to)*heat.dTargetT+heat.dSourceX*(ratio-1.)*x)/slope;
+            if (std::abs(step)<=8.*std::numeric_limits<double>::epsilon()*std::max(1.,std::abs(t))) {
+                if (ratio*x<unit.supplyLimit) {
+                    unit.supplyLimit=ratio*x;
+                    unit.limitSlope=-ratio*dx*heat.dSourceT/slope;
+                }
+                return true;
+            }
+            t-=step;
+        }
+        return false;
+    }
+
+    bool appendCoolingUnit(const CoolingRow& row, const Vec& y,
+                           std::vector<core::humidity::CoolingWaterUnit>& units) const {
         const auto& [i,inlet,plenums]=row;
         core::humidity::CoolingWaterUnit unit{
             vertexAtRow[i],inlet,temperatureAt(inlet,y,np),y[np+i],
             water->terms.inflow[vertexAtRow[i]].front().second,temperatureColumn(inlet,np),np+i,
             tg[vertexAtRow[i]].calc_p,moist.enabled};
+        double ratio=1.;
         for (const auto& outlet : plenums) {
             if (!outlet.supplyXUpperBound) continue;
-            const Vertex v=outlet.vertex;
-            const double ratio=outlet.massRatio;
-            const double t=temperatureAt(v,y,np);
-            const double limit=ratio*aircon::latent::saturationHumidityUpperBound(t);
-            if (limit>=unit.supplyLimit) continue;
-            unit.supplyLimit=limit;
-            unit.limitColumn=temperatureColumn(v,np);
-            unit.limitSlope=ratio*aircon::latent::saturationHumidityUpperBoundSlope(t);
+            if (tg[outlet.vertex].calc_t) ratio=std::min(ratio,outlet.massRatio);
+            else unit.supplyLimit=std::min(unit.supplyLimit,*outlet.supplyXUpperBound);
         }
-        return unit;
+        if (!bindPassiveLimit(unit,ratio)) return false;
+        units.push_back(unit);
+        return true;
     }
 
     bool solveCoolingRows(const Vec& y, Evaluation& out, CoolingResponse& cooling) const {
@@ -400,7 +425,8 @@ struct CoupledSystem {
         auto& ctx=water->network.humiditySolverContext();
         std::vector<core::humidity::CoolingWaterUnit> units;
         units.reserve(reducedCooling.size());
-        for (const auto& row : reducedCooling) units.push_back(coolingUnit(row,y));
+        for (const auto& row : reducedCooling)
+            if (!appendCoolingUnit(row,y,units)) return false;
         cooling=core::humidity::reduceCoolingFleet(tg,ctx,std::move(units),water->tolerance,out.humidity,&out.assemblyFailure);
         return cooling.has_value();
     }

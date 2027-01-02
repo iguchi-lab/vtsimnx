@@ -64,7 +64,6 @@ struct CoolingWaterUnit {
     bool enthalpy=true;
     double prescribedInletX=0.;
     double supplyLimit=std::numeric_limits<double>::infinity();
-    int limitColumn=-1;
     double limitSlope=0.;
 };
 
@@ -94,6 +93,8 @@ inline bool evaluateFleetWater(const Graph& graph, const HumiditySolverContext& 
         auto& loads=fleet.loads[k];
         auto& d=fleet.partials[k];
         loads=aircon::latent::evaluateCoolingCoil(node,unit.ti,unit.to,inletX,unit.mass,unit.enthalpy,&d,unit.supplyLimit);
+        if (loads.saturationLimited && loads.supplyX==unit.supplyLimit)
+            d.dOutT=unit.limitSlope;
         if (!std::isfinite(d.dInX) || !std::isfinite(d.dInT) ||
             !std::isfinite(d.dOutT) || !std::isfinite(d.dMass)) return false;
         if (!std::isfinite(loads.condensationRateKgPerS) || loads.condensationRateKgPerS<0.) return false;
@@ -205,10 +206,6 @@ inline bool applyReducedFleetSensitivity(const ReducedFleetWater& fleet,
         if (row>=0) rhs.row(k)=unit.mass*(1.-d.dInX)*sensitivity.row(row);
         if (!fixedTemperature && unit.tiColumn>=0) rhs(k,unit.tiColumn)-=unit.mass*d.dInT;
         if (!fixedTemperature && unit.toColumn>=0) rhs(k,unit.toColumn)-=unit.mass*d.dOutT;
-        const auto& loads=fleet.loads[k];
-        if (!fixedTemperature && unit.limitColumn>=0 && loads.saturationLimited &&
-            unit.supplyLimit==loads.supplyXUpperBound && loads.supplyX==unit.supplyLimit)
-            rhs(k,unit.limitColumn)-=unit.mass*unit.limitSlope;
         if (unit.variableMass) {
             if (!massSensitivity || massSensitivity->rows()!=n ||
                 massSensitivity->cols()!=sensitivity.cols()) return false;
