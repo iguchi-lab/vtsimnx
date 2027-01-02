@@ -537,10 +537,15 @@ coupled_solver::TrialMode selectInnerTrialMode(InnerCouplingContext& ctx) {
 
 const VertexProperties* activeDuctFan(const ThermalNetwork& thermal) {
     const auto& graph = thermal.getGraph();
-    for (auto v : thermal.nodeGroups().aircons)
-        if (graph[v].on && graph[v].calc_p && aircon::airflow::isDuctCentralModel(graph[v]))
-            return &graph[v];
-    return nullptr;
+    const VertexProperties* active=nullptr;
+    for (auto v : thermal.nodeGroups().aircons) {
+        if (!graph[v].on) continue;
+        // Joint fan Newton has exactly one controlled outlet. Other
+        // active coils use the same prescribed-command solve.
+        if (active || !graph[v].calc_p || !aircon::airflow::ductTemperatureControl(graph[v])) return nullptr;
+        active=&graph[v];
+    }
+    return active;
 }
 
 void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState& state,
@@ -549,8 +554,7 @@ void initializeNewtonTrial(InnerCouplingContext& ctx, detail::InnerCouplingState
     const bool speedOwned = ctx.holdFanSpeed || (ctx.fanSearch && ctx.fanSearch->ownsSpeed());
     const auto* duct = activeDuctFan(ctx.thermal);
     state.solveDuct = mode.coupled() && !speedOwned && aircon::DuctOptions{}.useNewton &&
-        (!mode.moist() || ctx.constants.moistEnthalpyEnabled) && duct &&
-        !coupled_solver::fixedHumidityDuct(ctx.thermal);
+        (!mode.moist() || ctx.constants.moistEnthalpyEnabled) && duct;
     // Refresh follows the actual active control state, not a prior trial.
     ctx.refreshDuctLimit = state.solveDuct &&
         duct->aircon_control_state==AirconControlState::CapacityLimited;

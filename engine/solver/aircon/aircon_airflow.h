@@ -39,7 +39,9 @@ bool isDuctCentralModel(const VertexProperties& nodeProps);
 // command whether the return is direct or remote. Topology is checked
 // by the trial, not by the location of the requested temperature.
 inline bool ductTemperatureControl(const VertexProperties& ac) {
-    return ac.control_mode == AirconControlMode::TemperaturePriority && isDuctCentralModel(ac);
+    // Humidity demand is a cooling constraint, not a heating command.
+    return isDuctCentralModel(ac) &&
+           (ac.control_mode==AirconControlMode::TemperaturePriority || ac.current_mode==AirconRequestedMode::Heating);
 }
 inline bool remoteDuctTemperatureControl(const VertexProperties& ac) {
     return ductTemperatureControl(ac) && ac.in_node!=ac.set_node;
@@ -63,9 +65,9 @@ inline bool eligibleDuctTrial(const VertexProperties& ac, bool refresh, bool cap
 }
 
 inline bool solvedDuctSetpoint(const VertexProperties& ac) {
-    return ac.on && ac.control_mode == AirconControlMode::TemperaturePriority &&
+    return ac.on && ductTemperatureControl(ac) &&
            ac.aircon_control_state == AirconControlState::SetpointControlled &&
-           atRequestedSetpoint(ac) && std::isfinite(ac.required_heat_w) && isDuctCentralModel(ac);
+           atRequestedSetpoint(ac) && std::isfinite(ac.required_heat_w);
 }
 
 std::optional<double> designFlowM3s(const VertexProperties& unit, OperationMode mode);

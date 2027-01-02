@@ -75,7 +75,7 @@ static void checkState(VentilationNetwork& vent, ThermalNetwork& thermal,
     require(!wet || model.prepareReducedHumidity(thermal,c,humidity,c.latentCouplingActive()?&prior:nullptr),
             "Jacobian audit: humidity model");
     require(model.build(thermal,result,true,nullptr), "Jacobian audit: model build");
-    require(!duct || model.bindDuct(false,c.humidityCalc), "Jacobian audit: duct model");
+    require(!duct || model.bindDuct(thermal,false,c.humidityCalc), "Jacobian audit: duct model");
     if (!duct) model.bindCapacityConstraints(thermal,c.humidityCalc);
     Vec y(model.unknownCount());
     model.restoreNetwork(y);

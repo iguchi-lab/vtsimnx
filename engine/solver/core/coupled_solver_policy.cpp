@@ -27,7 +27,8 @@ bool eligibleMoistAircon(const VertexProperties& node, bool refreshDuctLimit, bo
     // The assembled topology still proves fixed, forward circulation.
     const bool fixedFlow = !node.calc_p;
     if (!node.calc_t || node.v != 0. || node.moisture_capacity != 0. ||
-        (node.control_mode != AirconControlMode::TemperaturePriority && !fixedFan && !fixedFlow)) return false;
+        (node.control_mode != AirconControlMode::TemperaturePriority &&
+         !aircon::airflow::ductTemperatureControl(node) && !fixedFan && !fixedFlow)) return false;
 
     const bool duct = aircon::airflow::isDuctCentralModel(node);
     const bool refresh = duct && refreshDuctLimit && node.on;
@@ -88,7 +89,7 @@ bool fixedHumidityDuct(const ThermalNetwork& thermal) {
 static bool eligibleHvacUnit(const VertexProperties& ac, const ThermalNetwork& thermal) {
     return !ac.calc_p ||
            (aircon::airflow::isDuctCentralModel(ac) &&
-            (ac.control_mode == AirconControlMode::TemperaturePriority || fixedHumidityDuct(thermal)));
+            (aircon::airflow::ductTemperatureControl(ac) || fixedHumidityDuct(thermal)));
 }
 
 const char* selectedMode(const VentilationNetwork&, const ThermalNetwork& thermal,

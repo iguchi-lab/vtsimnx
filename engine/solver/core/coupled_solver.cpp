@@ -182,9 +182,10 @@ struct CoupledSystem {
         // A prescribed fan may still have an active capacity row. Let the
         // outer airflow controller select it; never approximate its duty
         // by an effective temperature guessed from a loose bracket.
-        const bool fixedTemperatureCommand = ac.control_mode==AirconControlMode::TemperaturePriority &&
-            (!ac.calc_p || (aircon::airflow::ductTemperatureControl(ac) &&
-                           ac.aircon_control_state==AirconControlState::CapacityLimited));
+        const bool ductCommand=aircon::airflow::ductTemperatureControl(ac);
+        const bool fixedTemperatureCommand =
+            (!ac.calc_p && (ac.control_mode==AirconControlMode::TemperaturePriority || ductCommand)) ||
+            (ductCommand && ac.aircon_control_state==AirconControlState::CapacityLimited);
         if ((!fixedTemperatureCommand && !reheat) ||
             !rating || !(aircon::capacity::coupledCapacityTargetW(*rating)>0.) || !std::isfinite(ac.current_requested_pre_temp) ||
             (ac.aircon_control_state!=AirconControlState::CapacityLimited &&

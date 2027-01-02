@@ -945,7 +945,8 @@ void moistWallReuse(SimulationConstants c) {
 // Real pressure, heat and reduced-water solver with the fan speed as
 // another unknown. Compare its accepted load/speed to the common outer
 // controller law and audit the room and coil balances independently.
-void moistDuctFan(SimulationConstants c, bool direct=false) {
+void moistDuctFan(SimulationConstants c, bool direct=false,
+                  AirconControlMode control=AirconControlMode::TemperaturePriority) {
     const TrialMode pt("auto_hvac"), ptx("newton_moist_coupled");
     check(pt.coupled() && ptx.coupled() && pt.method()==ptx.method(),
           "automatic PT and explicit PTX always use the same coupled Newton solver");
@@ -956,6 +957,7 @@ void moistDuctFan(SimulationConstants c, bool direct=false) {
         for (bool asymmetric : {false,true}) for (bool density : {false,true})
         for (bool heating : {true,false}) for (double x : {.004,heating?.010:.020,.015,.019}) {
         if (direct && latent!="rh95") continue;
+        if (control!=AirconControlMode::TemperaturePriority && !heating) continue;
         // Probe intermediate humidity near the dry-to-wet transition.
         if ((x==.015 || x==.019) && (heating || !asymmetric || latent=="none")) continue;
         // Keep the exactly balanced fixture (with zero pressure at the
@@ -978,7 +980,7 @@ void moistDuctFan(SimulationConstants c, bool direct=false) {
             v.current_p=key=="RET"?-1.:key=="AC"?1.:0.;
             if(key=="R") v.v=50.;
             if(key=="AC") {
-                v.model="DUCT_CENTRAL";v.on=true;
+                v.model="DUCT_CENTRAL";v.on=true;v.control_mode=control;
                 v.in_node=inlet;v.set_node="R";v.outside_node="OA";
                 v.current_mode=heating?AirconRequestedMode::Heating:AirconRequestedMode::Cooling;
                 v.current_pre_temp=v.current_requested_pre_temp=set;
@@ -1018,7 +1020,7 @@ void moistDuctFan(SimulationConstants c, bool direct=false) {
         thermal.buildFromData(nodes,{wall},flows,c,logs);
         // The builder may leave equipment input state to updateForTimestep.
         auto& ac=thermal.getNode("AC");
-        ac.model="DUCT_CENTRAL";ac.on=true;
+        ac.model="DUCT_CENTRAL";ac.on=true;ac.control_mode=control;
         ac.current_mode=heating?AirconRequestedMode::Heating:AirconRequestedMode::Cooling;
         ac.aircon_control_state=AirconControlState::SetpointControlled;
         ac.current_pre_temp=ac.current_requested_pre_temp=set;
@@ -1806,6 +1808,8 @@ int main() {
             }
             moistDirect(c); moistWorkspaceReuse(c);
             moistWallReuse(c); moistDuctFan(c); moistDuctFan(c,true);
+            for (const auto control : {AirconControlMode::HumidityPriority, AirconControlMode::TemperatureHumidity})
+                moistDuctFan(c,true,control);
             for (const std::string kind : {"gap", "pressure_loss", "simple_opening"}) {
                 zeroFlowWater(c, kind, false, false);
                 zeroFlowWater(c, kind, true, false);
