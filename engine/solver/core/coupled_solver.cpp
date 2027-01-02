@@ -185,7 +185,7 @@ struct CoupledSystem {
             (!ac.calc_p || (aircon::airflow::remoteDuctTemperatureControl(ac) &&
                            ac.aircon_control_state==AirconControlState::CapacityLimited));
         if ((!fixedTemperatureCommand && !reheat) ||
-            !rating || !(*rating>.01) || !std::isfinite(ac.current_requested_pre_temp) ||
+            !rating || !(aircon::capacity::coupledCapacityTargetW(*rating)>0.) || !std::isfinite(ac.current_requested_pre_temp) ||
             (ac.aircon_control_state!=AirconControlState::CapacityLimited &&
              ac.current_pre_temp!=ac.current_requested_pre_temp)) return;
         // The water model has already proved this topology. A dry trial
@@ -199,7 +199,7 @@ struct CoupledSystem {
         auto intake=massTerms(vg,ac.in_node,ac.key);
         intake.erase(std::remove_if(intake.begin(),intake.end(),
             [](const auto& term){ return term.second<0.; }),intake.end());
-        capacityRows.push_back({i,room,*inlet,*rating-.01,
+        capacityRows.push_back({i,room,*inlet,aircon::capacity::coupledCapacityTargetW(*rating),
             ac.current_requested_pre_temp,heating ? 1. : -1.,cooling,reheat,humidity,std::move(intake)});
     }
 

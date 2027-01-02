@@ -139,7 +139,8 @@ bool finishDuctCapacityTrial(const std::string& key, const VertexProperties& uni
                              const aircon::capacity::CapacityBracketMap& brackets) {
     const auto maximum = aircon::capacity::resolveMaxHeatCapacity(unit, mode);
     if (!maximum) return false;
-    if (std::abs(current - *maximum) > aircon::capacity::capacityResidualToleranceW(*maximum)) {
+    if (std::abs(current - aircon::capacity::coupledCapacityTargetW(*maximum)) >
+        aircon::capacity::capacityResidualToleranceW(*maximum)) {
         refresh = true;
         return true;
     }

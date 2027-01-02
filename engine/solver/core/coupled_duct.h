@@ -104,7 +104,8 @@ inline std::optional<Duct> selectDuct(const Graph& vg, const Graph& tg, const As
     const auto& supply = vg.outEdges(v);
     if (supply.size() != 1 || vg[supply.front()].type == "fan" ||
         vg[vg.target(supply.front())].key == ac.in_node) return {};
-    Duct duct{fan, *intake, heating ? 1. : -1., rated, minimum, maximum};
+    Duct duct{fan, *intake, heating ? 1. : -1., rated, minimum,
+              aircon::capacity::coupledCapacityTargetW(maximum)};
     duct.humidHeating = heating && humidity && capacityEnabled;
     duct.capacityEnabled = capacityEnabled && maximum > aircon::onoff::kLoadDeadbandW;
     return duct;
