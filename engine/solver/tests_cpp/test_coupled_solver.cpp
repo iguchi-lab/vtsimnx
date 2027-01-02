@@ -1652,7 +1652,9 @@ void moistDirect(SimulationConstants c) {
     const char* automatic = selectedMode(vent,thermal,c);
     check(automatic && std::string(automatic) == "newton_moist_coupled", "default moist PTX");
     setenv("VTSIMNX_BETA_COUPLING","moist_sequential",1);
-    check(!selectedMode(vent,thermal,c), "sequential comparison");
+    const auto retired = selectedMode(vent,thermal,c);
+    check(retired && std::string(retired)=="moist_sequential" && !coupled_solver::TrialMode(retired).method(),
+          "explicit retired mode cannot silently select a default method");
     auto sensible = c;
     sensible.moistEnthalpyEnabled = false;
     const char* ordinaryMode = selectedMode(vent,thermal,sensible);

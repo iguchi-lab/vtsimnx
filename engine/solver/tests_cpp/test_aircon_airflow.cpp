@@ -177,7 +177,7 @@ void testDuctSwitches() {
     setenv(keys[2], "both", 1);
     check(true, true, true, true, true, "compact both");
     setenv(keys[0], "sequential_hvac", 1);
-    check(true, true, true, false, false, "compact sequential excludes limits");
+    check(false, false, false, false, false, "retired mode cannot enable fan control or limits");
     setenv(keys[0], "auto_hvac", 1);
     setenv(keys[2], "0", 1);
     check(true, true, false, false, false, "fan coupling without Newton excludes limits");
@@ -956,8 +956,9 @@ int main() {
         expectTrue(correctFan(0.1009), "default refines the low-speed curve");
         expectNear(vg[edge].p_max, 80 * 0.10045 * 0.10045, 1e-12, "default pressure affinity");
         vg[edge] = fan;
-        for (const char* mode : {"sequential_hvac", "newton_hvac", "auto_hvac"}) {
-            setenv("VTSIMNX_BETA_COUPLING", mode, 1);
+        for (const char* mode : {"", "newton_hvac", "auto_hvac"}) {
+            if (*mode) setenv("VTSIMNX_BETA_COUPLING", mode, 1);
+            else unsetenv("VTSIMNX_BETA_COUPLING");
             expectTrue(!correctFan(0.100005, aircon::airflow::kFanRatioTol),
                        "beta also accepts a residual within final tolerance");
             expectTrue(correctFan(0.10009, aircon::airflow::kFanRatioTol),

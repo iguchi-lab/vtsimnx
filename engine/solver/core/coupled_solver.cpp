@@ -158,7 +158,7 @@ struct CoupledSystem {
     struct CoolingRow {
         int outlet;
         Vertex inlet;
-        double supplyLimit;
+        std::vector<aircon::network_utils::SupplyOutlet> outlets;
     };
     std::vector<CoolingRow> reducedCooling;
     struct CapacityRow {
@@ -375,15 +375,34 @@ struct CoupledSystem {
     }
 
 
+    void bindSupplyLimit(core::humidity::CoolingWaterUnit& unit,
+                         const std::vector<aircon::network_utils::SupplyOutlet>& plenums,
+                         const Vec& y) const {
+        for (const auto& outlet : plenums) {
+            if (!outlet.supplyXUpperBound) continue;
+            const Vertex v=outlet.vertex;
+            const double ratio=outlet.massRatio;
+            const double t=temperatureAt(v,y,np);
+            const double limit=ratio*aircon::latent::saturationHumidityUpperBound(t);
+            if (limit>=unit.supplyLimit) continue;
+            unit.supplyLimit=limit;
+            unit.limitColumn=temperatureColumn(v,np);
+            unit.limitSlope=ratio*aircon::latent::saturationHumidityUpperBoundSlope(t);
+        }
+    }
+
     bool solveCoolingRows(const Vec& y, Evaluation& out, CoolingResponse& cooling) const {
         if (reducedCooling.empty()) return true;
         auto& ctx=water->network.humiditySolverContext();
         std::vector<core::humidity::CoolingWaterUnit> units;
         units.reserve(reducedCooling.size());
-        for (const auto& [i,inlet,limit] : reducedCooling)
-            units.push_back({vertexAtRow[i],inlet,temperatureAt(inlet,y,np),y[np+i],
-                             water->terms.inflow[vertexAtRow[i]].front().second,temperatureColumn(inlet,np),np+i,
-                             tg[vertexAtRow[i]].calc_p,moist.enabled,0.,limit});
+        for (const auto& [i,inlet,plenums] : reducedCooling) {
+            auto& unit=units.emplace_back(core::humidity::CoolingWaterUnit{
+                vertexAtRow[i],inlet,temperatureAt(inlet,y,np),y[np+i],
+                water->terms.inflow[vertexAtRow[i]].front().second,temperatureColumn(inlet,np),np+i,
+                tg[vertexAtRow[i]].calc_p,moist.enabled});
+            bindSupplyLimit(unit,plenums,y);
+        }
         cooling=core::humidity::reduceCoolingFleet(tg,ctx,std::move(units),water->tolerance,out.humidity,&out.assemblyFailure);
         return cooling.has_value();
     }
@@ -724,9 +743,8 @@ struct CoupledSystem {
                 !aircon::humidity_control::idealRoomLoad(ac)) {
                 const auto inlet=airconInlet(i);
                 if (!inlet) return false;
-                // Freeze the same downstream water constraint as the outer control
-                // for this Newton solve. Re-evaluate it after transport changes.
-                reducedCooling.push_back({i,*inlet,aircon::network_utils::supplyHumidityLimit(net,ac)});
+                // Retain flow ratios, but evaluate saturation at each trial temperature.
+                reducedCooling.push_back({i,*inlet,aircon::network_utils::supplyOutlets(net,ac)});
             }
             constrain(i,j,ac.current_pre_temp);
         }

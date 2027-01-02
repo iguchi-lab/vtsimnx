@@ -21,7 +21,7 @@ OperationMode fanMode(const VertexProperties& node) {
 
 
 namespace {
-std::optional<double> passiveSupplyLimit(const ThermalNetwork& network, Vertex av, Vertex outlet) {
+std::optional<double> passiveSupplyLimit(const ThermalNetwork& network, Vertex av, Vertex outlet, double& ratio) {
     const auto& graph = network.getGraph();
     double inflow = 0.0, outflow = 0.0;
     for (auto e : network.incidentEdges(outlet)) {
@@ -49,8 +49,8 @@ std::optional<double> passiveSupplyLimit(const ThermalNetwork& network, Vertex a
     // The humidity equation is m_out*x_out = m_in*x_AC. Pressure may be
     // accepted with a small mass residual, so x_out need not equal x_AC.
     // Enforce the outlet constraint upstream, then solve water again.
-    return outletLimit * outflow / inflow *
-        (1.0 - 16.0 * std::numeric_limits<double>::epsilon());
+    ratio = outflow / inflow * (1.0 - 16.0 * std::numeric_limits<double>::epsilon());
+    return outletLimit * ratio;
 }
 } // namespace
 
@@ -76,7 +76,11 @@ std::vector<SupplyOutlet> supplyOutlets(
             node.v > 0.0 || node.moisture_capacity > 0.0 || node.heat_source != 0.0) continue;
         if (std::none_of(candidates.begin(), candidates.end(),
                          [target](const auto& c) { return c.vertex == target; }))
-            candidates.push_back({target, passiveSupplyLimit(network, av, target)});
+        {
+            double ratio=1.;
+            const auto limit=passiveSupplyLimit(network, av, target, ratio);
+            candidates.push_back({target, limit, ratio});
+        }
     }
     return candidates;
 }
