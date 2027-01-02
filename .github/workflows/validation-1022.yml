@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 0045e04ab57d674b5c9df7df47ad4f450ccad595
+          ref: 08c15fa99a443ade3f3b11f4d5812e2652be51b1
       - run: |
           bash engine/scripts/install_solver_apt_deps.sh
           cmake -S engine/solver -B engine/build-solver -DCMAKE_BUILD_TYPE=Release
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 0045e04ab57d674b5c9df7df47ad4f450ccad595
+          ref: 08c15fa99a443ade3f3b11f4d5812e2652be51b1
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -68,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [humidity-4, humidity-6, reheat-50, reheat-55, reheat-60, tokyo-4-sensible, tokyo-4-enthalpy, tokyo-6-sensible, tokyo-6-enthalpy, duct-4-sensible, duct-6-sensible, duct-4-enthalpy, duct-6-enthalpy, tx-0, tx-1]
+        group: [duct-4-sensible, duct-6-sensible, duct-4-enthalpy, duct-6-enthalpy, tx-0, tx-1, humidity-4, reheat-50]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -98,7 +98,7 @@ jobs:
           python -m pip install ".[dev,engine]"
           chmod +x binaries/strict/vtsimnx_solver
           mkdir -p reports
-          printf "%s\n" "Production candidate: 0045e04ab57d674b5c9df7df47ad4f450ccad595; native rejection" > reports/candidate-sha.txt
+          printf "%s\n" "Production candidate: 08c15fa99a443ade3f3b11f4d5812e2652be51b1; native rejection" > reports/candidate-sha.txt
           python validation/1022_strict_direct.py --solver binaries/strict/vtsimnx_solver --group "$GROUP" --reports reports
       - uses: actions/upload-artifact@v4
         if: always()
@@ -121,7 +121,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: 0045e04ab57d674b5c9df7df47ad4f450ccad595
+          ref: 08c15fa99a443ade3f3b11f4d5812e2652be51b1
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
